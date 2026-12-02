@@ -63,6 +63,8 @@ The product tests also check every portable agent definition against the agent
 contract in `product/factory/bin/factory_contract.py`. Run that check on its
 own with `python3 -B product/factory/bin/factory_contract.py`.
 
+The Job Ledger moves jobs: `python3 -B product/factory/bin/factory_ledger.py move <job> <stage>`.
+
 ## Conventions
 
 - Every product tool behavior has a test that never touches real job folders,
