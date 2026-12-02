@@ -59,6 +59,10 @@ Host-loaded files are rendered from the portable definitions with
 `python3 -B product/factory/bin/factory_render.py --target product/claude`;
 the freshness check (`--check`) runs in the product tests.
 
+The product tests also check every portable agent definition against the agent
+contract in `product/factory/bin/factory_contract.py`. Run that check on its
+own with `python3 -B product/factory/bin/factory_contract.py`.
+
 ## Conventions
 
 - Every product tool behavior has a test that never touches real job folders,
