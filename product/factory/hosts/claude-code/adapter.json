@@ -1,7 +1,8 @@
 {
   "name": "claude-code",
   "capabilities": ["H1", "H2", "H3", "H4", "H5", "H6", "H7", "H8", "H9", "H10", "H11", "H12", "H13"],
-  "usage_categories": ["input", "output", "cache_write_5m", "cache_write_1h", "cache_read"],
+  "short_name": "^claude-([^-]+)",
+  "usage_categories":["input", "output", "cache_write_5m", "cache_write_1h", "cache_read"],
   "tool_classes": {
     "Read": "read",
     "Grep": "search",
