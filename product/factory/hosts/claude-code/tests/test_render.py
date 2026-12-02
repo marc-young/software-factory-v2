@@ -1,0 +1,156 @@
+"""Conformance tests for rendering with the Claude Code adapter (spec 024 US1).
+
+They render the shared neutral fixture definitions (product/tests/fixtures/
+definitions/) with the shipped adapter and the shipped `models` into a
+temporary target, and compare each file byte for byte with
+fixtures/render/<path>. They never touch the real .claude/ folder.
+"""
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import io
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+ADAPTER_DIR = Path(__file__).resolve().parent.parent
+HOSTS_DIR = ADAPTER_DIR.parent
+EXPECTED = Path(__file__).resolve().parent / "fixtures" / "render"
+PRODUCT_DIR = ADAPTER_DIR.parents[2]
+DEFINITIONS = PRODUCT_DIR / "tests" / "fixtures" / "definitions"
+sys.path.insert(0, str(HOSTS_DIR.parent / "bin"))
+
+import factory_render
+
+AGENT_KEYS = ["name", "description", "tools", "model", "hooks"]
+SKILL_KEYS = ["name", "description"]
+
+
+def frontmatter_keys(text):
+    lines = text.split("\n")
+    keys = []
+    for line in lines[1:lines.index("---", 1)]:
+        if line[:1].isalpha():
+            keys.append(line.split(":", 1)[0])
+    return keys
+
+
+class TestCase(unittest.TestCase):
+    def enter(self, cm):
+        # Like TestCase.enterContext, which needs Python 3.11; the stack allows 3.10.
+        result = cm.__enter__()
+        self.addCleanup(cm.__exit__, None, None, None)
+        return result
+
+    def render(self, hosts_dir=HOSTS_DIR, check=False, target=None):
+        tmp = Path(self.enter(tempfile.TemporaryDirectory()))
+        target = tmp / "target" if target is None else target
+        project = tmp / "project"
+        project.mkdir()
+        err = io.StringIO()
+        code = factory_render.render(
+            definitions_dir=DEFINITIONS,
+            target=target,
+            check=check,
+            local_path=tmp / "config.local.json",
+            hosts_dir=hosts_dir,
+            project_root=project,
+            out=io.StringIO(),
+            err=err,
+        )
+        self.assertEqual(list(project.iterdir()), [])
+        return code, err.getvalue(), target
+
+
+class RenderTest(TestCase):
+    def test_us1_rendered_files_match_the_expected_files(self):
+        code, err, target = self.render()
+        self.assertEqual((code, err), (0, ""))
+        rendered = sorted(p.relative_to(target) for p in target.rglob("*") if p.is_file())
+        expected = sorted(p.relative_to(EXPECTED) for p in EXPECTED.rglob("*") if p.is_file())
+        self.assertEqual(rendered, expected)
+        for relative in expected:
+            with self.subTest(file=str(relative)):
+                self.assertEqual((target / relative).read_bytes(), (EXPECTED / relative).read_bytes())
+
+    def test_us1_1_reviewer_code(self):
+        _, _, target = self.render()
+        text = (target / "agents" / "reviewer-code.md").read_text(encoding="utf-8")
+        self.assertIn("\nname: reviewer-code\n", text)
+        self.assertIn("\ntools: Read, Grep, Glob, Bash\n", text)
+        self.assertIn("\nmodel: sonnet\n", text)
+        source = (DEFINITIONS / "reviewer-code.md").read_text(encoding="utf-8")
+        self.assertTrue(text.endswith(source.split("---\n", 2)[2]))
+
+    def test_us1_1_host_notes_follow_the_instructions(self):
+        hosts = Path(self.enter(tempfile.TemporaryDirectory()))
+        shutil.copytree(ADAPTER_DIR, hosts / ADAPTER_DIR.name, ignore=shutil.ignore_patterns("tests"))
+        notes = hosts / ADAPTER_DIR.name / "notes"
+        notes.mkdir(exist_ok=True)
+        (notes / "reviewer-code.md").write_text("Run the checks with the Bash tool.\n", encoding="utf-8")
+        code, err, target = self.render(hosts_dir=hosts)
+        self.assertEqual((code, err), (0, ""))
+        text = (target / "agents" / "reviewer-code.md").read_text(encoding="utf-8")
+        self.assertTrue(text.endswith("with your verdict.\n\nRun the checks with the Bash tool.\n"))
+
+    def test_us1_2_finish_hook_is_a_stop_command_hook(self):
+        text = (EXPECTED / "agents" / "builder.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: ",
+            text,
+        )
+
+    def test_us1_5_entry_point_is_a_skill(self):
+        _, _, target = self.render()
+        text = (target / "skills" / "factory" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertEqual(frontmatter_keys(text), SKILL_KEYS)
+
+    def test_expected_files_pass_the_metadata_rule(self):
+        declared = json.loads((ADAPTER_DIR / "adapter.json").read_text(encoding="utf-8"))["render"]
+        self.assertEqual(list(declared["agent_metadata"]), AGENT_KEYS)
+        self.assertEqual(list(declared["entry_point_metadata"]), SKILL_KEYS)
+        for path in sorted(EXPECTED.rglob("*.md")):
+            with self.subTest(file=str(path.relative_to(EXPECTED))):
+                text = path.read_text(encoding="utf-8")
+                self.assertEqual(text.split("\n", 1)[0], "---")
+                if path.name == "SKILL.md":
+                    allowed, name = SKILL_KEYS, path.parent.name
+                else:
+                    allowed, name = AGENT_KEYS, path.stem
+                keys = frontmatter_keys(text)
+                # hooks is the one optional key.
+                self.assertEqual(keys, [k for k in allowed if k != "hooks" or "hooks" in keys])
+                self.assertIn(f"\nname: {name}\n", text)
+
+    def test_us1_4_check_passes_on_the_expected_files(self):
+        code, err, _ = self.render(check=True, target=EXPECTED)
+        self.assertEqual((code, err), (0, ""))
+
+
+class FreshnessTest(unittest.TestCase):
+    """The product's rendered files in product/claude/ are current (US1.4, US1.5).
+
+    It lives here, not in the core tests, because the target folder is named
+    after this host. It renders the real definitions with the shipped
+    configuration and writes nothing.
+    """
+
+    def test_rendered_files_are_current(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            err = io.StringIO()
+            code = factory_render.render(
+                target=PRODUCT_DIR / "claude",
+                check=True,
+                local_path=Path(tmp) / "config.local.json",
+                out=io.StringIO(),
+                err=err,
+            )
+        self.assertEqual(code, 0, f"stale rendered files; render again:\n{err.getvalue()}")
+
+
+if __name__ == "__main__":
+    unittest.main()

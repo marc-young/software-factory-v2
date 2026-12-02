@@ -55,6 +55,10 @@ Nothing to install. You need Python 3.10 or later, git and `gh` on `PATH`.
 `bash factory/checks.sh`: the same checks the gate runs. They run
 `product/`'s tests and the product's definition checks.
 
+Host-loaded files are rendered from the portable definitions with
+`python3 -B product/factory/bin/factory_render.py --target product/claude`;
+the freshness check (`--check`) runs in the product tests.
+
 ## Conventions
 
 - Every product tool behavior has a test that never touches real job folders,
