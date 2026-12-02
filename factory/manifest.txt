@@ -1,0 +1,26 @@
+# The files software-factory ships, one repo-relative path per line.
+# factory/bin/update writes these; it never touches project-owned files.
+.claude/skills/factory/SKILL.md
+.claude/agents/intake.md
+.claude/agents/spec-writer.md
+.claude/agents/builder.md
+.claude/agents/reviewer-code.md
+.claude/agents/reviewer-security.md
+.claude/agents/reviewer-ux.md
+.claude/agents/reviewer-ui.md
+.claude/agents/approver.md
+.claude/agents/diagnostician.md
+factory/config.json
+factory/bin/job
+factory/bin/gate
+factory/bin/route
+factory/bin/statusline
+factory/bin/resume-at
+factory/bin/unattended
+factory/bin/update
+factory/bin/health
+factory/bin/factory_config.py
+factory/bin/factory_changelog.py
+factory/dashboard.html
+factory/manifest.txt
+.claude/settings.json

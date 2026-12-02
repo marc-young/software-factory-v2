@@ -1,0 +1,663 @@
+#!/usr/bin/env python3
+"""Merge a new software-factory version into this project, on a new branch.
+
+Usage: update [--ref REF] [--from URL] [--base SHA] [--check [--force] | --pr]
+
+Run it from a clean tree whose HEAD has every commit of origin/<base_branch>
+(`base_branch` in the factory config); it fetches that branch from origin and
+refuses to start, exit 2, when HEAD is missing any of them. It fetches REF (default `main`) from URL (default:
+`upstream_url` in the factory config, else UPSTREAM_URL below), creates the
+branch factory-update/<short-sha> from HEAD and updates every file in the new
+factory/manifest.txt there:
+
+  added      the project didn't have it
+  updated    the project's copy matched the base version, so it is replaced
+  merged     both sides changed it; git merge-file merged them cleanly
+  conflict   both sides changed it; committed with conflict markers to resolve
+  manual     factory/bin/gate always protects it and upstream changed it, so it
+             is not written; a human applies it in a direct PR to the base branch
+
+Files the base manifest lists and the new one doesn't are deleted if the
+project never changed them (`deleted`), otherwise left alone (`kept`); a
+gate-protected one is never deleted (`manual`). The base is factory/UPSTREAM,
+or --base for an install that predates that file. The result is committed with
+factory/UPSTREAM set to the new commit; nothing is pushed. Exit 1 if any file
+has a conflict, 2 on an error. `manual` files don't change the exit code.
+
+Upstream's CHANGELOG.md, read from the base and new commits (it is never
+shipped), has one `## #<PR>: <title>` entry per change. An entry may list the
+steps a project must do by hand under `### Manual steps`. The steps of the
+entries the new commit adds print as `manual step #<PR>: <text>` after the
+commit. They don't change the exit code either.
+
+An entry may also list data steps under `### Applied steps` (parsed by
+factory_changelog.py): ``- allow `<entry>` `` adds <entry> to permissions.allow
+in .claude/settings.json, and ``- gitignore `<line>` `` adds <line> to
+.gitignore. For the entries the new commit adds, oldest first, update applies
+them in its commit, to the files as they are at HEAD, adding only what is
+missing and leaving every other entry, key and line as it is. Each prints as
+`applied step #<PR>: added ...` or `applied step #<PR>: ... already in ...`
+before the commit line. factory/bin/gate lets the branch make exactly these
+.claude/settings.json additions. Applied steps never make a file `manual`, and
+a change upstream made to .claude/settings.json itself is still `manual`. A
+malformed applied step in a new entry, or a settings file that isn't a JSON
+object with an object `permissions` and a list `allow`, is exit 2 before any
+branch is made or issue filed.
+
+After those, for each factory-rule marker in factory/local/<agent>.md of an
+agent whose .claude/agents/<agent>.md upstream changed, it prints `local rule
+<id> in factory/local/<agent>.md: ...`. That is only a reminder to check the
+rule still applies; the local file is never changed.
+
+With --pr, it then pushes factory-update/<short-sha> to origin and opens a pull
+request from it to the branch it started on, through `gh`. The body lists the
+upstream commits, the manual files, the applied steps, the manual steps and any
+conflicts. A
+conflicted update still opens the PR, and exits 1.
+
+With --check, it only fetches upstream and compares it with the base, which it
+reads from factory/UPSTREAM on origin/<base_branch>, never from the working tree
+(--base still wins). If upstream is newer, no open issue with the queue label is
+titled "Update the factory from software-factory", and no closed one with that
+title has the line `- New: <new short sha>`, it files one through `gh`, with the
+same sections as a --pr body. FACTORY_GH, a Python script, runs in place of `gh`
+when set. When factory/update.off exists, --check prints one line and exits 0
+without fetching anything; --force runs it anyway. --check never creates
+branches or changes files, and needs no clean tree.
+"""
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+# Windows: run in UTF-8 mode, as factory/bin/job does.
+if os.name == "nt" and not sys.flags.utf8_mode:
+    os.environ["PYTHONUTF8"] = "1"
+    sys.exit(subprocess.run([sys.executable, *sys.argv]).returncode)
+
+sys.dont_write_bytecode = True  # no __pycache__ in factory/bin/
+import factory_changelog  # noqa: E402
+import factory_config  # noqa: E402
+
+UPSTREAM_URL = "https://github.com/marc-young/software-factory.git"
+FACTORY = Path(__file__).resolve().parents[1]
+REPO = FACTORY.parent
+MANIFEST = "factory/manifest.txt"
+UPSTREAM = "factory/UPSTREAM"
+CHANGELOG = "CHANGELOG.md"
+UPDATE_OFF = "factory/update.off"
+SETTINGS = ".claude/settings.json"
+GITIGNORE = ".gitignore"
+DECODER = json.JSONDecoder()
+# Never written by an update. Compared case-folded, like factory/bin/gate's paths.
+PROJECT_OWNED = {"factory/checks.sh", "factory/config.local.json", UPSTREAM.casefold(), "factory/local",
+                 "factory/metrics.sh", "factory/rerun.sh"}
+# Mirrors FACTORY_FILES in factory/bin/gate: the gate fails any branch that changes one of these, so an
+# update never writes or deletes them (`manual`). fnmatch patterns, matched case-folded, as the gate does.
+GATE_PROTECTED = [".claude/settings.json", "factory/checks.sh", "factory/config.json",
+                  "factory/config.local.json", "factory/local", "factory/local/*", "factory/metrics.sh",
+                  "factory/rerun.sh"]
+REGULAR = {"100644", "100755"}
+ISSUE_TITLE = "Update the factory from software-factory"
+
+
+def die(msg):
+    print(f"update: {redact(msg)}", file=sys.stderr)
+    sys.exit(2)
+
+
+def redact(text):
+    """`text` with the userinfo (`user:token@`) of every scheme://...@host URL removed."""
+    return re.sub(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s]*@", r"\1", text)
+
+
+def public_url(url):
+    """`url` without credentials: no scheme:// userinfo, and no `user@` in scp form. Local paths unchanged."""
+    if "://" in url:
+        return redact(url)
+    return re.sub(r"^[^/\\:]*@(?=[^/\\:]+:)", "", url)
+
+
+def git(*args, input=None, check=True):
+    """Run git in the project; stdout as bytes. On failure: die, or None if check is False."""
+    res = subprocess.run(["git", "--literal-pathspecs", *args], cwd=REPO, input=input, capture_output=True)
+    if res.returncode != 0:
+        if not check:
+            return None
+        err = res.stderr.decode(errors="replace").strip()
+        for arg in args:
+            if public_url(arg) != arg:
+                err = err.replace(arg, public_url(arg))
+        die(f"`git {' '.join(public_url(arg) for arg in args)}` failed: {redact(err)}")
+    return res.stdout
+
+
+def gh(*args, input=None):
+    """Run gh (or FACTORY_GH) as an argument list; stdout as text. On failure: die."""
+    cmd = [sys.executable, os.environ["FACTORY_GH"], *args] if "FACTORY_GH" in os.environ else ["gh", *args]
+    try:
+        res = subprocess.run(cmd, cwd=REPO, input=input, capture_output=True, text=True, encoding="utf-8")
+    except OSError as e:
+        die(f"`gh {' '.join(args)}` failed: {e}")
+    if res.returncode != 0:
+        die(f"`gh {' '.join(args)}` failed: {(res.stderr or res.stdout).strip()}")
+    return res.stdout
+
+
+def commit_sha(rev):
+    out = git("rev-parse", "--verify", "-q", f"{rev}^{{commit}}", check=False)
+    return out.decode().strip() if out else None
+
+
+def fetch_origin(config):
+    """Fetch the base branch from origin; its commit sha, read before another fetch overwrites FETCH_HEAD."""
+    git("fetch", "-q", "--no-tags", "origin", config["base_branch"])
+    sha = commit_sha("FETCH_HEAD")
+    if not sha:
+        die(f"origin/{config['base_branch']} is not a commit")
+    return sha
+
+
+def tree(rev):
+    """{path: (mode, blob id)} for every file in the commit's tree."""
+    entries = {}
+    for item in git("ls-tree", "-r", "-z", rev).split(b"\0"):
+        if item:
+            meta, path = item.split(b"\t", 1)
+            mode, _, sha = meta.decode().split(" ")
+            entries[path.decode("utf-8", errors="surrogateescape")] = (mode, sha)
+    return entries
+
+
+def unsafe(path):
+    """Why a manifest entry may not be written, or None if it may."""
+    parts = path.split("/")
+    if path.startswith("/") or "\\" in path or re.match(r"[A-Za-z]:", path):
+        return "not a relative path with forward slashes"
+    if any(p in ("", ".", "..") for p in parts):
+        return "has an empty, '.' or '..' component"
+    if parts[0].casefold() == ".git":
+        return "is inside .git"
+    if any(re.search(r"~[0-9]", p) for p in parts):
+        return "has an 8.3 short name component"
+    if parts[0] not in (".claude", "factory"):
+        return "is outside .claude/ and factory/"
+    folded = path.casefold()
+    if folded in PROJECT_OWNED or folded.startswith("factory/local/"):
+        return "is project-owned"
+    return None
+
+
+def gate_protected(path):
+    folded = path.casefold()
+    return any(fnmatch.fnmatch(folded, pattern.casefold()) for pattern in GATE_PROTECTED)
+
+
+def changed_upstream(path, base_files, new_files):
+    """Whether upstream's blob for `path` differs between base and new; absent at base counts as changed."""
+    return base_files.get(path, (None, None))[1] != new_files.get(path, (None, None))[1]
+
+
+def manifest(rev, files):
+    """The manifest's paths at `rev`, in order, or None if it has none."""
+    if MANIFEST not in files:
+        return None
+    try:
+        text = git("cat-file", "blob", files[MANIFEST][1]).decode("utf-8")
+    except UnicodeDecodeError:
+        die(f"{MANIFEST} at {rev[:7]} is not UTF-8")
+    paths = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and line not in paths:
+            paths.append(line)
+    return paths
+
+
+def write(path, mode, content):
+    """Store `content` as a blob with no filters, stage it, and check it out through git's eol rules."""
+    blob = git("hash-object", "-w", "--no-filters", "--stdin", input=content).decode().strip()
+    git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}")
+    git("checkout-index", "-f", "--", path)
+
+
+def blob(sha):
+    return git("cat-file", "blob", sha) if sha else b""
+
+
+def merge(ours, base, theirs, short):
+    """Three-way merge of blob contents: (merged bytes, clean?)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        names = []
+        for name, sha in (("ours", ours), ("base", base), ("theirs", theirs)):
+            p = Path(tmp) / name
+            p.write_bytes(blob(sha))
+            names.append(str(p))
+        res = subprocess.run(["git", "merge-file", "-p", "-L", "HEAD", "-L", "base", "-L", f"upstream {short}",
+                              *names], cwd=REPO, capture_output=True)
+    if res.returncode > 127:
+        die(f"git merge-file failed: {res.stderr.decode(errors='replace').strip()}")
+    return res.stdout, res.returncode == 0
+
+
+def manual_paths(base, new):
+    """The gate-protected manifest paths a run of `update` would print as `manual`, in its order."""
+    new_files, base_files, head_files = tree(new), tree(base), tree("HEAD")
+    paths = manifest(new, new_files) or []
+    out = [p for p in paths if unsafe(p) is None and gate_protected(p) and changed_upstream(p, base_files, new_files)]
+    for path in manifest(base, base_files) or []:
+        if path not in paths and path in head_files and unsafe(path) is None and gate_protected(path):
+            out.append(path)
+    return out
+
+
+def changelog(rev, files):
+    """The CHANGELOG.md text at `rev`, or None if it has none."""
+    if CHANGELOG not in files:
+        return None
+    try:
+        return blob(files[CHANGELOG][1]).decode("utf-8")
+    except UnicodeDecodeError:
+        die(f"{CHANGELOG} at {rev[:7]} is not UTF-8")
+
+
+def new_entries(base, new):
+    """The changelog entries `new` has and `base` doesn't, in the new file's order."""
+    return factory_changelog.new_entries(changelog(base, tree(base)), changelog(new, tree(new)))
+
+
+def manual_steps(entries):
+    """[(PR number, step)] for the manual steps of `entries`, in their order."""
+    return [(entry.number, step) for entry in entries for step in entry.manual]
+
+
+def applied_steps(entries):
+    """[(PR number, kind, value)] for the applied steps of `entries`, oldest entry first. Dies on a malformed one."""
+    try:
+        return factory_changelog.applied_steps(entries)
+    except factory_changelog.ChangelogError as e:
+        die(f"upstream's {CHANGELOG}: {e}")
+
+
+def head_blob(path, head_files):
+    """(mode, content) of `path` at HEAD, or (None, None) if absent. Dies unless it is a regular file."""
+    if path not in head_files:
+        return None, None
+    mode, sha = head_files[path]
+    if mode not in REGULAR:
+        die(f"{path} at HEAD is not a regular file")
+    return mode, blob(sha)
+
+
+def array_insert(text, start, values):
+    """`text` with `values` appended to the non-empty JSON array at text[start], in its separator style."""
+    elements, i = [], start + 1
+    while True:
+        i = skip_ws(text, i)
+        if text[i] == "]":
+            break
+        end = DECODER.raw_decode(text, i)[1]
+        elements.append((i, end))
+        i = skip_ws(text, end)
+        if text[i] == ",":
+            i += 1
+    if len(elements) > 1:
+        sep = text[elements[-2][1]:elements[-1][0]]
+    else:
+        lead = text[start + 1:elements[0][0]]
+        sep = "," + lead if "\n" in lead else ", "
+    end = elements[-1][1]
+    return text[:end] + "".join(sep + json.dumps(v, ensure_ascii=False) for v in values) + text[end:]
+
+
+def skip_ws(text, i):
+    while text[i] in " \t\r\n":
+        i += 1
+    return i
+
+
+def member(text, start, key):
+    """Where the value of the last `key` member of the JSON object at text[start] starts, or None."""
+    found, i = None, skip_ws(text, start + 1)
+    while text[i] != "}":
+        name, i = json.decoder.scanstring(text, i + 1)
+        i = skip_ws(text, skip_ws(text, i) + 1)
+        if name == key:
+            found = i
+        i = skip_ws(text, DECODER.raw_decode(text, i)[1])
+        if text[i] == ",":
+            i = skip_ws(text, i + 1)
+    return found
+
+
+def allow_change(content, steps):
+    """(new .claude/settings.json bytes, or None if every value is there; an `applied step` line per step).
+
+    `content` is HEAD's bytes (None: no file); `steps` is [(PR number, value)]."""
+    out = []
+    try:
+        text = content.decode("utf-8") if content is not None else "{}"
+        data = json.loads(text)
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        die(f"{SETTINGS} at HEAD is not valid JSON: {e}")
+    if not isinstance(data, dict):
+        die(f"{SETTINGS} at HEAD is not a JSON object")
+    permissions = data.get("permissions", {})
+    if not isinstance(permissions, dict):
+        die(f"permissions in {SETTINGS} at HEAD is not an object")
+    allow = permissions.get("allow", [])
+    if not isinstance(allow, list):
+        die(f"permissions.allow in {SETTINGS} at HEAD is not a list")
+    missing = []
+    for number, value in steps:
+        if value in allow or value in missing:
+            out.append(f"applied step #{number}: `{value}` already in permissions.allow in {SETTINGS}")
+        else:
+            missing.append(value)
+            out.append(f"applied step #{number}: added `{value}` to permissions.allow in {SETTINGS}")
+    if not missing:
+        return None, out
+    if content is not None and "allow" in permissions:
+        # Insert into the array itself, so every other byte of the file stays as it is.
+        start = member(text, member(text, skip_ws(text, 0), "permissions"), "allow")
+        if allow:
+            text = array_insert(text, start, missing)
+        else:
+            end = DECODER.raw_decode(text, start)[1]
+            text = text[:start] + json.dumps(missing, ensure_ascii=False) + text[end:]
+    else:
+        data.setdefault("permissions", {})["allow"] = missing
+        text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        if content is not None and b"\r\n" in content:
+            text = text.replace("\n", "\r\n")
+    return text.encode("utf-8"), out
+
+
+def gitignore_change(content, steps):
+    """(new .gitignore bytes, or None if every line is there; an `applied step` line per step).
+
+    `content` is HEAD's bytes (None: no file); `steps` is [(PR number, value)]."""
+    out, content = [], content or b""
+    eol = b"\r\n" if b"\r\n" in content else b"\n"
+    lines = {line[:-1] if line.endswith(b"\r") else line for line in content.split(b"\n")}
+    added = content
+    for number, value in steps:
+        line = value.encode("utf-8")
+        if line in lines:
+            out.append(f"applied step #{number}: `{value}` already in {GITIGNORE}")
+            continue
+        if added and not added.endswith(b"\n"):
+            added += eol
+        added += line + eol
+        lines.add(line)
+        out.append(f"applied step #{number}: added `{value}` to {GITIGNORE}")
+    return (added if added != content else None), out
+
+
+def apply_plan(steps, head_files):
+    """Work out the applied steps before anything is written: ([(path, mode, bytes)], [line per step, in order])."""
+    writes, lines = [], {}
+    for path, kind, change in ((SETTINGS, "allow", allow_change), (GITIGNORE, "gitignore", gitignore_change)):
+        mine = [i for i, step in enumerate(steps) if step[1] == kind]
+        if not mine:
+            continue
+        mode, content = head_blob(path, head_files)
+        new, out = change(content, [(steps[i][0], steps[i][2]) for i in mine])
+        if new is not None:
+            writes.append((path, mode or "100644", new))
+        lines.update(zip(mine, out))
+    return writes, [lines[i] for i in sorted(lines)]
+
+
+def report(intro, base, new, manual, steps, conflicts=(), applied=()):
+    """The body of the update issue or PR, as lines."""
+    log = git("log", "--format=%h %s", f"{base}..{new}").decode("utf-8", errors="replace")
+    # Longer than any backtick run in the log, so no commit subject can close the fence.
+    fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", log)), default=0))
+    body = [intro, "", f"- Base: {base[:7]}", f"- New: {new[:7]}", "", "## Upstream commits", "", fence,
+            *log.splitlines(), fence, "", "## Manual files", ""]
+    if manual:
+        body += ["Upstream changed these gate-protected files. `factory/bin/update` doesn't change them; a human "
+                 "applies each one in a direct PR to the base branch:", ""]
+        body += [f"- `{path}`: manual, needs a direct PR to the base branch" for path in manual]
+    else:
+        body.append("None: upstream changed no gate-protected file.")
+    body += ["", "## Applied steps", ""]
+    if applied:
+        body += ["`factory/bin/update` applies these steps from upstream's CHANGELOG.md in its commit, adding only "
+                 "what is missing:", ""]
+        body += [f"- #{number}: allow `{value}` in `{SETTINGS}`" if kind == "allow" else
+                 f"- #{number}: gitignore `{value}`" for number, kind, value in applied]
+    else:
+        body.append("None: the changelog lists no applied steps for these changes.")
+    body += ["", "## Manual steps", ""]
+    if steps:
+        body += ["Upstream's CHANGELOG.md lists these steps for a human to do by hand:", ""]
+        body += [f"- #{number}: {step}" for number, step in steps]
+    else:
+        body.append("None: the changelog lists no manual steps for these changes.")
+    if conflicts:
+        body += ["", "## Conflicts", "", "Resolve the conflict markers in these files on this branch:", ""]
+        body += [f"- `{path}`" for path in conflicts]
+    return body
+
+
+def check(url, ref, base, new):
+    """Upstream is newer than the base: file the update issue unless one is open. Changes no files."""
+    entries = new_entries(base, new)
+    applied = applied_steps(entries)
+    label = factory_config.load(FACTORY)["labels"]["queue"]
+    issues = json.loads(gh("issue", "list", "--label", label, "--state", "open", "--limit", "500",
+                           "--json", "number,title"))
+    for issue in issues:
+        if issue["title"] == ISSUE_TITLE:
+            print(f"upstream {new[:7]} is newer than {base[:7]}; issue #{issue['number']} is already open")
+            return 0
+    closed = json.loads(gh("issue", "list", "--label", label, "--state", "closed", "--limit", "500",
+                           "--json", "number,title,body"))
+    for issue in closed:
+        if issue["title"] == ISSUE_TITLE and f"- New: {new[:7]}" in (issue.get("body") or "").splitlines():
+            print(f"upstream {new[:7]} is newer than {base[:7]}; closed issue #{issue['number']} was already "
+                  "filed for it")
+            return 0
+    body = report(f"`factory/bin/update --check` found a newer software-factory: `{ref}` from {public_url(url)}",
+                  base, new, manual_paths(base, new), manual_steps(entries), applied=applied)
+    body += ["", "The factory builds this issue by running `factory/bin/update`.", ""]
+    out = gh("issue", "create", "--title", ISSUE_TITLE, "--label", label, "--body-file", "-", input="\n".join(body))
+    print(f"upstream {new[:7]} is newer than {base[:7]}; filed {out.strip()}")
+    return 0
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="update", description="Merge a new software-factory version into this "
+                                 "project on a factory-update/<short-sha> branch. Files factory/bin/gate always "
+                                 "protects are never written: each one upstream changed prints `manual <path>`, "
+                                 "for a human to apply in a direct PR to the base branch. The `### Applied steps` "
+                                 "of upstream's new CHANGELOG.md entries are applied in the commit, adding only "
+                                 "what is missing, and each prints `applied step #<PR>: ...`.")
+    ap.add_argument("--ref", default="main", help="branch or tag to update to (default: main)")
+    ap.add_argument("--from", dest="url", help="the software-factory repository (default: upstream_url in the "
+                    f"config, else {UPSTREAM_URL})")
+    ap.add_argument("--base", metavar="SHA",
+                    help="the hex SHA of the commit the project's factory came from (default: factory/UPSTREAM)")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true",
+                      help=f"only compare upstream with the base; if it is newer, file a \"{ISSUE_TITLE}\" issue "
+                      "unless one is open or a closed one names the same new commit. Reads the base from "
+                      "factory/UPSTREAM on origin/<base_branch>, and skips itself when factory/update.off exists. "
+                      "Changes no files and needs no clean tree")
+    mode.add_argument("--pr", action="store_true",
+                      help="after the commit, push factory-update/<short-sha> to origin and open a PR from it to "
+                      "the current branch through gh, listing the manual files, applied steps, manual steps and "
+                      "conflicts")
+    ap.add_argument("--force", action="store_true", help="run --check even when factory/update.off exists")
+    args = ap.parse_args(argv)
+
+    for name, value in (("--ref", args.ref), ("--from", args.url), ("--base", args.base)):
+        if value is not None and value.startswith("-"):
+            die(f"{name} must not start with '-'")
+    if ":" in args.ref:
+        die("--ref must be a branch or tag name, not a refspec")
+    if args.force and not args.check:
+        die("--force only applies to --check")
+    if args.check and not args.force and (REPO / UPDATE_OFF).exists():
+        print(f"update --check skipped: {UPDATE_OFF} exists; --force runs it anyway")
+        return 0
+    if not args.check and git("status", "--porcelain").strip():
+        die("the working tree has changes; commit or stash them first")
+    start = git("branch", "--show-current").decode().strip() if args.pr else None
+    if args.pr and not start:
+        die("--pr needs a checked-out branch to open the PR against, not a detached HEAD")
+    config = factory_config.load(FACTORY)
+    origin_base = f"origin/{config['base_branch']}"
+    base_rev = args.base
+    from_origin = base_rev is None and args.check
+    if from_origin:
+        # Read the base from origin, so a stale local checkout can't file an update that already merged.
+        out = git("show", f"{fetch_origin(config)}:{UPSTREAM}", check=False)
+        base_rev = out.decode("utf-8", errors="replace").strip() if out else ""
+        if not base_rev:
+            die(f"{UPSTREAM} is missing or empty on {origin_base}; pass --base <sha> with the commit this install "
+                "came from")
+    elif base_rev is None:
+        upstream_file = REPO / UPSTREAM
+        base_rev = upstream_file.read_text(encoding="utf-8").strip() if upstream_file.is_file() else ""
+        if not base_rev:
+            die(f"{UPSTREAM} is missing or empty; pass --base <sha> with the commit this install came from")
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", base_rev):
+        source = ("--base must be" if args.base is not None else
+                  f"{UPSTREAM} on {origin_base} must hold" if from_origin else f"{UPSTREAM} must hold")
+        die(f"{source} a 7 to 40 character hex commit SHA")
+    if not args.check:
+        origin_head = fetch_origin(config)
+        if git("merge-base", "--is-ancestor", origin_head, "HEAD", check=False) is None:
+            die(f"HEAD is missing commits from {origin_base}; pull it first")
+    url = args.url or config.get("upstream_url") or UPSTREAM_URL
+
+    git("fetch", "-q", "--no-tags", url, args.ref)
+    new = commit_sha("FETCH_HEAD")
+    if not new:
+        die(f"{args.ref} from {public_url(url)} is not a commit")
+    base = commit_sha(base_rev)
+    if not base:
+        git("fetch", "-q", "--no-tags", url, base_rev, check=False)
+        base = commit_sha(base_rev)
+    if not base:
+        die(f"base commit {base_rev} not found in {public_url(url)}")
+    short = new[:7]
+    if new == base:
+        print(f"already up to date at {short}")
+        return 0
+    if args.check:
+        return check(url, args.ref, base, new)
+
+    new_files, base_files, head_files = tree(new), tree(base), tree("HEAD")
+    paths = manifest(new, new_files)
+    if paths is None:
+        die(f"{short} has no {MANIFEST}")
+    for path in paths:
+        why = unsafe(path)
+        if why is None and new_files.get(path, ("",))[0] not in REGULAR:
+            why = f"is not a regular file in {short}"
+        if why:
+            die(f"refusing manifest entry {path!r}: it {why}")
+    branch = f"factory-update/{short}"
+    if git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", check=False):
+        die(f"branch {branch} already exists")
+    entries = new_entries(base, new)
+    steps = manual_steps(entries)
+    applied = applied_steps(entries)
+    applied_writes, applied_lines = apply_plan(applied, head_files)
+
+    git("checkout", "-q", "-b", branch)
+    conflicts, manual = [], []
+    for path in paths:
+        if gate_protected(path):
+            if changed_upstream(path, base_files, new_files):
+                print(f"manual {path}")
+                manual.append(path)
+            continue
+        mode, theirs = new_files[path]
+        ours = head_files.get(path, (None, None))[1]
+        base_blob = base_files.get(path, (None, None))[1]
+        if ours is None:
+            write(path, mode, blob(theirs))
+            status = "added"
+        elif ours == theirs:
+            continue
+        elif ours == base_blob:
+            write(path, mode, blob(theirs))
+            status = "updated"
+        else:
+            content, clean = merge(ours, base_blob, theirs, short)
+            write(path, mode, content)
+            status = "merged" if clean else "conflict"
+            if not clean:
+                conflicts.append(path)
+        print(f"{status} {path}")
+
+    old_paths = manifest(base, base_files)
+    if old_paths is None:
+        print(f"no manifest at base {base[:7]}; no files deleted")
+    else:
+        for path in old_paths:
+            if path in paths or path not in head_files:
+                continue
+            why = unsafe(path)
+            if why is None and base_files.get(path, ("",))[0] not in REGULAR:
+                why = f"is not a regular file in {base[:7]}"
+            if why:
+                print(f"update: skipping base manifest entry {path!r}: it {why}", file=sys.stderr)
+                continue
+            if gate_protected(path):
+                print(f"manual {path}")
+                manual.append(path)
+            elif head_files[path][1] == base_files[path][1]:
+                git("rm", "-q", "--", path)
+                print(f"deleted {path}")
+            else:
+                print(f"kept {path}")
+
+    for path, mode, content in applied_writes:
+        write(path, mode, content)
+    for line in applied_lines:
+        print(line)
+    write(UPSTREAM, "100644", f"{new}\n".encode())
+    git("commit", "-q", "-m", f"Update factory to {short}")
+    print(f"committed on branch {branch}; review it, resolve any conflicts there, then merge it")
+    if manual:
+        print("the manual files were not changed; apply upstream's change to each one by hand in a direct PR "
+              "to the base branch")
+    for number, step in steps:
+        print(f"manual step #{number}: {step}")
+    if steps:
+        print("do each manual step by hand; a step on a gate-protected file needs a direct PR to the base branch")
+    for path in paths:
+        agent = re.fullmatch(r"\.claude/agents/([^/]+)\.md", path)
+        if not agent or not changed_upstream(path, base_files, new_files):
+            continue
+        local = f"factory/local/{agent.group(1)}.md"
+        if not (REPO / local).is_file():
+            continue
+        for line in (REPO / local).read_text(encoding="utf-8", errors="replace").splitlines():
+            rule = re.fullmatch(r"<!-- factory-rule: (\S+) -->", line.strip())
+            if rule:
+                print(f"local rule {rule.group(1)} in {local}: {path} changed upstream; check it still applies")
+    if args.pr:
+        git("push", "-q", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
+        body = report(f"`factory/bin/update --pr` merged `{args.ref}` from {public_url(url)}", base, new, manual,
+                      steps, conflicts, applied)
+        out = gh("pr", "create", "--base", start, "--head", branch, "--title", f"Update factory to {short}",
+                 "--body-file", "-", input="\n".join(body + [""]))
+        print(f"opened {out.strip()}")
+    return 1 if conflicts else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

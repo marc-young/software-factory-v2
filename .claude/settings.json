@@ -1,0 +1,28 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git:*)",
+      "Bash(gh issue:*)",
+      "Bash(gh pr:*)",
+      "Bash(gh label:*)",
+      "Bash(factory/bin/job:*)",
+      "Bash(factory/bin/gate:*)",
+      "Bash(factory/bin/resume-at:*)",
+      "Bash(factory/bin/route:*)",
+      "Bash(factory/bin/update:*)",
+      "Bash(factory/bin/health:*)",
+      "Bash(factory/checks.sh:*)",
+      "Bash(bash factory/checks.sh:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(ls:*)",
+      "Read",
+      "Grep",
+      "Glob",
+      "Edit",
+      "Write",
+      "Agent",
+      "SendMessage"
+    ]
+  }
+}

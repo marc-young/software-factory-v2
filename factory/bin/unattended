@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Run one unattended `/factory run`, for an OS scheduler to start.
+
+Usage: unattended
+
+It takes no arguments and runs once:
+
+1. Takes the lock factory/logs/unattended.lock, JSON with the `pid` holding it
+   and when it `started` (UTC). While a live process holds it, it prints the
+   holder's PID and start time to stderr and exits 1 at once, writing no log.
+   A lock whose process is gone, or that can't be parsed, is stale: it is
+   replaced, and the log says so.
+2. Writes its own lines and the run's output to a new
+   factory/logs/unattended-<YYYYMMDD-HHMMSS>.log (local time).
+3. With factory/resume.off present, starts no run and exits 0.
+4. Needs the main checkout on `base_branch` (from the factory config) and runs
+   `git pull --ff-only origin <base_branch>` there. If either fails, it exits 1
+   without a run.
+5. Runs `claude -p "/factory run"` from the repo root, with stdin from the null
+   device and no permission flags: commands outside .claude/settings.json are
+   refused. It exits with that run's exit code, or 1 when `claude` isn't on
+   PATH.
+
+It removes the lock on every exit after taking it, if the lock still holds its
+own PID.
+
+FACTORY_CLAUDE, a path to a Python script, runs in place of `claude` (for tests).
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+# Windows: run in UTF-8 mode, as factory/bin/job does.
+if os.name == "nt" and not sys.flags.utf8_mode:
+    os.environ["PYTHONUTF8"] = "1"
+    sys.exit(subprocess.run([sys.executable, *sys.argv]).returncode)
+
+sys.dont_write_bytecode = True  # no __pycache__ in factory/bin/
+import factory_config  # noqa: E402
+
+FACTORY = Path(__file__).resolve().parents[1]
+REPO = FACTORY.parent
+LOGS = FACTORY / "logs"
+LOCK = LOGS / "unattended.lock"
+OFF = FACTORY / "resume.off"
+PROMPT = "/factory run"
+
+# Windows process access and exit code, for alive().
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+ERROR_ACCESS_DENIED = 5
+STILL_ACTIVE = 259
+
+
+def alive(pid):
+    """Whether process `pid` is running. Never os.kill on Windows: there it terminates the process."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            # Access denied: the process exists but belongs to someone else.
+            return ctypes.get_last_error() == ERROR_ACCESS_DENIED
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def read_lock():
+    """The lock's {"pid", "started"}, or None when it is missing or can't be parsed."""
+    try:
+        held = json.loads(LOCK.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(held, dict):
+        return None
+    pid = held.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return None
+    return held
+
+
+def take_lock():
+    """Take LOCK. Return (holder, stale): the live holder's lock when one holds it, else None
+    and the PID of a stale lock it replaced ("unreadable" for one it couldn't parse, None for none)."""
+    LOGS.mkdir(parents=True, exist_ok=True)
+    stale = None
+    for _ in range(2):
+        try:
+            fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            held = read_lock()
+            if held is not None and alive(held["pid"]):
+                return held, None
+            stale = held["pid"] if held is not None else "unreadable"
+            LOCK.unlink(missing_ok=True)
+            continue
+        started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"pid": os.getpid(), "started": started}, f)
+        return None, stale
+    # Another start took the lock between our removing a stale one and creating ours.
+    return read_lock() or {"pid": "unknown", "started": "unknown"}, None
+
+
+def release_lock():
+    held = read_lock()
+    if held is not None and held["pid"] == os.getpid():
+        LOCK.unlink(missing_ok=True)
+
+
+def git(*args):
+    return subprocess.run(["git", *args], cwd=REPO, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+
+
+def run(log, write):
+    """Everything after the lock. Return the exit code."""
+    if OFF.exists():
+        write("factory/resume.off is set; no run")
+        return 0
+    base = factory_config.load(FACTORY)["base_branch"]
+    branch = git("branch", "--show-current").stdout.strip()
+    if branch != base:
+        write(f"the main checkout is on '{branch or 'a detached HEAD'}', not '{base}'; no run")
+        return 1
+    write(f"git pull --ff-only origin {base}")
+    res = git("pull", "--ff-only", "origin", base)
+    out = (res.stdout + res.stderr).strip()
+    if out:
+        write(out)
+    if res.returncode != 0:
+        write(f"git pull failed (exit {res.returncode}); no run")
+        return 1
+    if "FACTORY_CLAUDE" in os.environ:
+        cmd = [sys.executable, os.environ["FACTORY_CLAUDE"], "-p", PROMPT]
+    else:
+        claude = shutil.which("claude")
+        if claude is None:
+            write("claude is not on PATH; no run")
+            return 1
+        cmd = [claude, "-p", PROMPT]
+    write("run: " + " ".join(cmd))
+    code = subprocess.run(cmd, cwd=REPO, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT).returncode
+    write(f"exit {code}")
+    return code
+
+
+def main(argv):
+    if argv:
+        print("usage: unattended", file=sys.stderr)
+        return 1
+    holder, stale = take_lock()
+    if holder is not None:
+        print(f"unattended: a run is already going (pid {holder['pid']}, started {holder.get('started')})",
+              file=sys.stderr)
+        return 1
+    try:
+        path = LOGS / f"unattended-{datetime.now():%Y%m%d-%H%M%S}.log"
+        with open(path, "a", encoding="utf-8") as log:
+            def write(line):
+                stamped = f"unattended: {line}"
+                print(stamped, flush=True)
+                log.write(stamped + "\n")
+                log.flush()
+            write(f"took {LOCK.relative_to(REPO).as_posix()} (pid {os.getpid()}); log {path.name}")
+            if stale is not None:
+                write(f"replaced a stale lock (pid {stale})")
+            return run(log, write)
+    finally:
+        release_lock()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

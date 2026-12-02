@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Say when the factory should resume after a usage limit.
+
+Usage: resume-at
+
+Reads factory/limits.json, which factory/bin/statusline saves, and prints one
+line:
+
+    <cron>\t<local time>\t<reason>
+
+<cron> is a one-shot, 5-field cron expression in local time, 3 minutes after
+the reset the factory has to wait for: the 7-day window's when it is at 95% or
+more (a 5-hour reset wouldn't help then), otherwise the 5-hour window's.
+Without a usable snapshot, or when its resets have passed, it falls back to 5
+hours from now, the longest a 5-hour window can still have to run.
+
+The orchestrator books a one-shot `/factory run` at <cron> in its own session.
+FACTORY_NOW, in epoch seconds, replaces the current time (for tests).
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+# Windows: run in UTF-8 mode, as factory/bin/job does.
+if os.name == "nt" and not sys.flags.utf8_mode:
+    os.environ["PYTHONUTF8"] = "1"
+    sys.exit(subprocess.run([sys.executable, *sys.argv]).returncode)
+
+FACTORY = Path(__file__).resolve().parents[1]
+LIMITS = FACTORY / "limits.json"
+WEEKLY_FULL_PCT = 95     # at or above this, wait for the 7-day reset
+MARGIN_S = 3 * 60        # resume just after the reset, not on it
+FALLBACK_S = 5 * 60 * 60
+
+
+def window(limits, name):
+    """(used percentage, reset epoch seconds) for a usable window, else None."""
+    w = limits.get(name)
+    if not isinstance(w, dict):
+        return None
+    used, resets = w.get("used_percentage"), w.get("resets_at")
+    if not isinstance(used, (int, float)) or isinstance(used, bool) or not isinstance(resets, str):
+        return None
+    try:
+        reset = datetime.strptime(resets, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None
+    return float(used), reset
+
+
+def target(now):
+    """The epoch second to resume at, and why."""
+    try:
+        limits = json.loads(LIMITS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        limits = None
+    week = five = None
+    if isinstance(limits, dict):
+        week, five = window(limits, "seven_day"), window(limits, "five_hour")
+    if week is None and five is None:
+        return now + FALLBACK_S, "no usable rate-limit snapshot in factory/limits.json; 5 hours from now"
+    if week is not None and week[0] >= WEEKLY_FULL_PCT and week[1] > now:
+        return week[1] + MARGIN_S, f"7-day window at {week[0]:.0f}%; its reset"
+    if five is not None and five[1] > now:
+        return five[1] + MARGIN_S, f"5-hour window at {five[0]:.0f}%; its reset"
+    return now + FALLBACK_S, "the snapshot's resets have passed; 5 hours from now"
+
+
+def main(argv):
+    if argv:
+        print("usage: resume-at", file=sys.stderr)
+        return 1
+    now = float(os.environ["FACTORY_NOW"]) if "FACTORY_NOW" in os.environ else time.time()
+    when, reason = target(now)
+    at = datetime.fromtimestamp(when)  # local time, as cron expects
+    print(f"{at.minute} {at.hour} {at.day} {at.month} *\t{at:%Y-%m-%d %H:%M}\t{reason}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,763 @@
+#!/usr/bin/env python3
+"""Flag agent failures that repeat across jobs, and file or apply proposed fixes for them.
+
+Usage: health [--last <n>] [--json] [--all] | health proposals | health propose <diagnosis>
+       | health propose --upstream <diagnosis> | health apply <diagnosis> [--yes] | health mode <diagnosis>
+       | health rules
+
+Adds up the failures in each job's agent-runs.json and files over the last <n>
+jobs (default: `window` in the `health` config block, or 30), per agent/model
+and failure kind. Prints a PATTERN line for each row with at least `min_count`
+failures (default 3) in at least `min_jobs` jobs (default 2), or HEALTH: OK.
+A pattern with a merged fix (a job under factory/jobs/, in the window or not,
+with stage merged whose issue.md holds the pattern's factory-pattern marker)
+counts only the runs, rounds and jobs later than the fix job's `ended`, timed
+as `rules` times them; with two or more fixes, the latest `ended` wins. A fixed
+row with nothing after its fix is left out. --all ignores fixes and counts
+everything. --json prints every row, with `fixed_at` and `fix_job` (the fix
+job's `ended` and id, or null when no fix filtered the row), plus
+`transcripts_dir`, where Claude Code keeps this repo's subagent transcripts.
+Plain health reads files only and never calls gh.
+
+`proposals` lists the open issues labelled factory:proposed: a PROPOSAL line
+for each, with the pattern from its marker line, then SLOTS <free>/<max>, where
+<max> is `max_open_proposals` (default 2). It writes nothing.
+
+A diagnostician's file (factory/health/diagnoses/*.md) has a SCOPE: header
+line. SCOPE: factory (the default when the line is missing) ends with
+`## Issue`; SCOPE: project ends with `## Local change`, fenced blocks whose
+info string is the target path: factory/local/<agent>.md (text to append,
+starting with a `<!-- factory-rule: <diagnosis name> -->` line) or
+factory/config.local.json (a JSON object to merge).
+
+`propose` checks a SCOPE: factory diagnosis and files its `## Issue` as a
+GitHub issue labelled factory:proposed and nothing else, with the pattern in a
+marker line at the end of the body. It refuses an incomplete diagnosis, one
+with FIX: none, a SCOPE: project one, and one filed while `max_open_proposals`
+proposals are open. Only a human adds the queue label that builds it. In an
+install (factory/UPSTREAM exists), the fix changes files shipped from
+software-factory, so the body opens with a note that it belongs upstream and
+the printed line names `propose --upstream`.
+
+`propose --upstream`, run only by a human in an install, files the same
+diagnosis in the upstream repo (`upstream_url` in the config, else
+factory/bin/update's UPSTREAM_URL): its issue title and only its Root cause,
+Fix and Prediction sections, with no label. It shows the repo, title and body
+and always asks first; nothing skips the question.
+
+`apply`, run only by a human, checks a SCOPE: project diagnosis, allows only
+those two kinds of target, refuses a dirty tree and a rule already applied,
+shows the diff and asks before it writes the files and commits them on the
+current branch (--yes skips the question). It never calls gh. `propose` and
+`apply` are the only subcommands that write anything.
+
+`mode` makes apply's checks of a diagnosis that don't depend on the repo's
+state (the scope, the fences and the targets) and prints APPLY when its
+`## Local change` has fenced blocks, or MANUAL when it has none, so a human
+makes the fix by hand as its `## Fix` says. It dies with apply's message on
+anything else. It reads the diagnosis only, and never runs git or gh.
+
+`rules` checks each local rule against its diagnosis's prediction. It finds
+every `<!-- factory-rule: <id> -->` line in factory/local/*.md, takes the rule's
+start from the committer time of the oldest commit that added the marker under
+factory/local/ (`git log -S`), and reads factory/health/diagnoses/<id>.md: its
+PATTERN: header and the first line of its ## Prediction section,
+`` `<who> <kind>`: <failures>/<runs> (<rate>) now, target <rate>, over <n> runs ``.
+It counts that row as plain health does, over every job, but only activity
+later than the start: runs by their `started`, a gate-fail round by its latest
+builder run's `started`, and escapes by the job's job.json `started`. It prints
+`RULE  <id>  <who> <kind>  <before> -> <now> (<failures>/<runs>)  target <t>  <status>`
+for each rule, sorted by id. The status is ok (the rate is at or below the
+target), missed (above it) or too-few-runs (fewer than <n> runs). A rule with
+no diagnosis file, no valid prediction line or no commit prints
+`RULE  <id>  no-diagnosis`, `no-prediction` or `uncommitted`. With no marker, it
+prints `RULES: none`. It reads files and runs git only, and never calls gh.
+
+FACTORY_GH, a path to a Python script, runs in place of `gh` (for tests).
+"""
+
+import difflib
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+# Windows: run in UTF-8 mode, as factory/bin/job does.
+if os.name == "nt" and not sys.flags.utf8_mode:
+    os.environ["PYTHONUTF8"] = "1"
+    sys.exit(subprocess.run([sys.executable, *sys.argv]).returncode)
+
+sys.dont_write_bytecode = True  # no __pycache__ in factory/bin/
+import factory_config  # noqa: E402
+
+FACTORY = Path(__file__).resolve().parents[1]
+REPO = FACTORY.parent
+DEFAULTS = {"window": 30, "min_count": 3, "min_jobs": 2, "max_open_proposals": 2}
+USAGE = ("health [--last <n>] [--json] [--all] | health proposals | health propose <diagnosis>"
+         " | health propose --upstream <diagnosis> | health apply <diagnosis> [--yes] | health mode <diagnosis>"
+         " | health rules")
+KINDS = ("no-result", "abnormal-end", "verdict-mismatch", "denials", "tool-errors", "looked-at-nothing",
+         "gate-fail", "escapes")
+PATTERN_RE = re.compile(r"([a-z0-9-]+/[a-z0-9?-]+) (" + "|".join(KINDS) + ")")
+MARKER_RE = re.compile(r"<!-- factory-pattern: (\S+ \S+) -->")
+PROPOSED = "factory:proposed"
+UPDATE_TITLE = "Update the factory from software-factory"  # factory/bin/update's ISSUE_TITLE
+SECTIONS = ("Summary", "Evidence", "Root cause", "Category", "Fix", "Prediction")
+LAST_SECTION = {"factory": "Issue", "project": "Local change"}  # by SCOPE
+LOCAL_RULE_RE = re.compile(r"factory/local/[a-z0-9][a-z0-9-]*\.md")
+LOCAL_CONFIG = "factory/config.local.json"
+UPSTREAM_SECTIONS = ("Root cause", "Fix", "Prediction")  # all that propose --upstream sends
+RULE_RE = re.compile(r"<!-- factory-rule: (\S+) -->")  # as factory/bin/update scans them
+RATE = r"\d+(?:\.\d+)?"
+PREDICTION_RE = re.compile(rf"`([^`]+)`: (\d+)/(\d+) \(({RATE})\) now, target ({RATE}), over (\d+) runs\.?")
+GITHUB_URL_RE = re.compile(r"(?:https://github\.com/|git@github\.com:)"
+                           r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?")
+
+
+def die(msg):
+    print(f"health: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def positive_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def thresholds(config):
+    block = config.get("health", {})
+    if not isinstance(block, dict):
+        die(f"health in factory/config.json or factory/config.local.json must be an object, not {json.dumps(block)}")
+    out = dict(DEFAULTS)
+    for key in DEFAULTS:
+        if key in block:
+            if not positive_int(block[key]):
+                die(f"health.{key} must be a positive integer, not {json.dumps(block[key])}")
+            out[key] = block[key]
+    return out
+
+
+def parse_args(argv, window):
+    last, as_json, raw = window, False, False
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--json":
+            as_json = True
+        elif arg == "--all":
+            raw = True
+        elif arg == "--last":
+            if i + 1 >= len(argv):
+                die("--last needs a positive integer")
+            value = argv[i + 1]
+            if not re.fullmatch(r"\d+", value) or int(value) <= 0:
+                die(f"--last must be a positive integer, not {value!r}")
+            last = int(value)
+            i += 1
+        else:
+            die(f"unknown argument {arg!r}; usage: {USAGE}")
+        i += 1
+    return last, as_json, raw
+
+
+def short_model(model):
+    return model.removeprefix("claude-").split("-")[0] if model else "?"
+
+
+def read_text(job_id, path):
+    try:
+        return path.read_text()
+    except (OSError, UnicodeDecodeError) as e:
+        die(f"{job_id}: {path.relative_to(FACTORY / 'jobs' / job_id).as_posix()} can't be read: {e}")
+
+
+def file_verdict(job_id, path):
+    """PASS or CHANGES from a review file's first line, or None."""
+    if not path.is_file():
+        return None
+    line = read_text(job_id, path).split("\n", 1)[0].strip()
+    m = re.fullmatch(r"VERDICT:\s*(PASS|CHANGES)", line)
+    return m.group(1) if m else None
+
+
+def header(job_id, path):
+    """KEY: value lines at the top of an agent's file, up to the first blank line."""
+    fields = {}
+    for line in read_text(job_id, path).splitlines():
+        if not line.strip():
+            break
+        key, _, value = line.partition(":")
+        fields[key.strip().upper()] = value.strip()
+    return fields
+
+
+def read_runs(job_id, path):
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        die(f"{job_id}: agent-runs.json can't be read: {e}")
+    if not isinstance(data, dict) or not isinstance(data.get("runs"), list) \
+            or not all(isinstance(r, dict) for r in data["runs"]):
+        die(f"{job_id}: agent-runs.json isn't a JSON object with a runs list")
+    return data["runs"]
+
+
+def who(run):
+    return f"{run.get('agent') or '?'}/{short_model(run.get('model'))}"
+
+
+def timestamp(value):
+    """A timezone-aware datetime from an ISO string, or None. Python 3.10's fromisoformat takes no `Z`
+    and only 3 or 6 fractional digits, so both are normalized first."""
+    if not isinstance(value, str):
+        return None
+    value = re.sub(r"\.(\d+)", lambda m: "." + (m.group(1) + "00000")[:6], value.replace("Z", "+00:00"))
+    try:
+        t = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return t if t.tzinfo is not None else None
+
+
+def job_started(d):
+    """The started value of a job folder's job.json, or None."""
+    try:
+        job = json.loads((d / "job.json").read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    return job.get("started") if isinstance(job, dict) else None
+
+
+def tally(window, since=None, cutoffs=None):
+    """{(who, kind): [runs, failures, set of short job ids]} over the jobs in the window. With since (a
+    timezone-aware datetime), only runs, rounds and jobs whose timestamp is later than it count. cutoffs
+    ({(who, kind): datetime}) applies the same rule to its rows only."""
+    rows = {}
+
+    def count(key, failed, short, started=None):
+        cutoff = since if since is not None else (cutoffs or {}).get(key)
+        if cutoff is not None and not ((t := timestamp(started)) and t > cutoff):
+            return
+        row = rows.setdefault(key, [0, 0, set()])
+        row[0] += 1
+        if failed:
+            row[1] += 1
+            row[2].add(short)
+
+    for d in window:
+        job_id = d.name
+        short = job_id.split("-", 1)[0]
+        runs = read_runs(job_id, d / "agent-runs.json")
+        for r in runs:
+            w, started = who(r), r.get("started")
+            if r.get("file_first_try") is not None:
+                count((w, "no-result"), r["file_first_try"] is False, short, started)
+            count((w, "abnormal-end"), r.get("end") != "handback", short, started)
+            if r.get("verdict") and r.get("file"):
+                v = file_verdict(job_id, d / r["file"])
+                if v:
+                    count((w, "verdict-mismatch"), v != r["verdict"], short, started)
+            count((w, "denials"), (r.get("denials") or 0) > 0, short, started)
+            count((w, "tool-errors"), (r.get("tool_errors") or 0) > 0, short, started)
+            if r.get("looked_at") is not None:
+                count((w, "looked-at-nothing"), str(r["looked_at"]).startswith("nothing"), short, started)
+        for p in sorted(d.glob("round-*/checks.md")):
+            if not re.fullmatch(r"round-\d+", p.parent.name):
+                continue
+            gate = header(job_id, p).get("GATE")
+            if gate is None:
+                continue
+            n = int(p.parent.name.removeprefix("round-"))
+            builders = sorted((r for r in runs if r.get("agent") == "builder" and r.get("round") == n),
+                              key=lambda r: (r.get("started") or "", r.get("id") or ""))
+            count((who(builders[-1]) if builders else "builder/?", "gate-fail"), gate == "FAIL", short,
+                  builders[-1].get("started") if builders else None)
+        count(("job/-", "escapes"), any(d.glob("feedback-*.md")), short,
+              job_started(d) if since is not None or cutoffs else None)
+    return rows
+
+
+def issue_pattern(text):
+    """The last valid factory-pattern marker under an issue.md's ## Body, as the dashboard's patternOf()
+    reads it, or None."""
+    pattern, in_body = None, False
+    for line in text.split("\n"):
+        if line.startswith("## "):
+            in_body = line.strip() == "## Body"
+            continue
+        if not in_body:
+            continue
+        m = MARKER_RE.fullmatch(re.sub(r"^> *", "", line).strip())
+        if m and PATTERN_RE.fullmatch(m.group(1)):
+            pattern = m.group(1)
+    return pattern
+
+
+def merged_fixes(jobs_dir):
+    """{(who, kind): (ended datetime, ended string, job id)}: per pattern, the merged job with the latest
+    ended whose issue.md holds its marker. Unreadable or incomplete folders record nothing."""
+    fixes = {}
+    for d in sorted(jobs_dir.iterdir(), key=lambda d: d.name) if jobs_dir.is_dir() else []:
+        if not d.is_dir():
+            continue
+        try:
+            job = json.loads((d / "job.json").read_bytes().decode("utf-8"))
+            text = (d / "issue.md").read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        if not isinstance(job, dict) or job.get("stage") != "merged":
+            continue
+        ended = timestamp(job.get("ended"))
+        pattern = issue_pattern(text)
+        if ended is None or pattern is None:
+            continue
+        key = tuple(pattern.split(" "))
+        if key not in fixes or ended >= fixes[key][0]:
+            fixes[key] = (ended, job["ended"], d.name)
+    return fixes
+
+
+def transcripts_dir():
+    """Where Claude Code keeps this repo's transcripts, as factory/bin/job's transcripts_dir() has it."""
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
+    return (config / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(REPO))).as_posix()
+
+
+def gh(*args, input=None):
+    """Run gh (or FACTORY_GH) as an argument list; stdout as text. On failure: die."""
+    cmd = [sys.executable, os.environ["FACTORY_GH"], *args] if "FACTORY_GH" in os.environ else ["gh", *args]
+    try:
+        res = subprocess.run(cmd, cwd=REPO, input=input, capture_output=True, text=True, encoding="utf-8")
+    except OSError as e:
+        die(f"`gh {' '.join(args)}` failed: {e}")
+    if res.returncode != 0:
+        die(f"`gh {' '.join(args)}` failed: {(res.stderr or res.stdout).strip()}")
+    return res.stdout
+
+
+def gh_json(*args):
+    try:
+        return json.loads(gh(*args))
+    except ValueError as e:
+        die(f"`gh {' '.join(args)}` printed no JSON: {e}")
+
+
+def open_proposals():
+    """[(number, "<who> <kind>" or None)] for each open issue labelled factory:proposed."""
+    issues = gh_json("issue", "list", "--label", PROPOSED, "--state", "open", "--json", "number,body",
+                     "--limit", "1000")
+    out = []
+    for issue in issues:
+        pattern = None
+        for line in (issue.get("body") or "").splitlines():
+            m = MARKER_RE.fullmatch(line.strip())
+            if m and PATTERN_RE.fullmatch(m.group(1)):
+                pattern = m.group(1)
+        out.append((issue["number"], pattern))
+    return out
+
+
+def proposals(limits):
+    found = open_proposals()
+    for number, pattern in found:
+        print(f"PROPOSAL  #{number}  {'  '.join((pattern or '? ?').split(' '))}")
+    print(f"SLOTS  {max(0, limits['max_open_proposals'] - len(found))}/{limits['max_open_proposals']}")
+
+
+def read_diagnosis(path):
+    """{pattern, scope, sections, title, body} (SCOPE: factory) or {pattern, scope, sections, local}
+    (SCOPE: project) from a diagnostician's file; sections maps each name to its stripped text. Dies on
+    anything incomplete."""
+    try:
+        text = Path(path).read_bytes().decode("utf-8")
+    except OSError as e:
+        die(f"{path} can't be read: {e}")
+    except UnicodeDecodeError as e:
+        die(f"{path} isn't UTF-8: {e}")
+    lines = text.replace("\r\n", "\n").split("\n")
+    fields = {}
+    for line in lines:
+        if not line.strip():
+            break
+        key, _, value = line.partition(":")
+        fields[key.strip().upper()] = value.strip()
+    for key in ("PATTERN", "JOBS", "FIX"):
+        if key not in fields:
+            die(f"{path} has no {key}: header line")
+    if not PATTERN_RE.fullmatch(fields["PATTERN"]):
+        die(f"{path}: PATTERN must be `<who> <kind>`, with kind one of {', '.join(KINDS)}, "
+            f"not {fields['PATTERN']!r}")
+    if fields["FIX"] == "none":
+        die(f"{path} proposes no fix (FIX: none)")
+    if fields["FIX"] != "yes":
+        die(f"{path}: FIX must be yes or none, not {fields['FIX']!r}")
+    scope = fields.get("SCOPE", "factory")
+    if scope not in LAST_SECTION:
+        die(f"{path}: SCOPE must be project or factory, not {scope!r}")
+    last = LAST_SECTION[scope]
+    # Everything after the last section belongs to it: an issue body may have `## ` headings of its own.
+    sections, name = {}, None
+    for line in lines:
+        if name != last and line.startswith("## "):
+            name = line[3:].strip()
+            sections.setdefault(name, [])
+        elif name is not None:
+            sections[name].append(line)
+    for section in (*SECTIONS, last):
+        if section not in sections:
+            die(f"{path} has no ## {section} section")
+        if not "\n".join(sections[section]).strip():
+            die(f"{path}: the ## {section} section is empty")
+    texts = {section: "\n".join(sections[section]).strip() for section in SECTIONS}
+    if scope == "project":
+        return {"pattern": fields["PATTERN"], "scope": scope, "sections": texts, "local": sections[last]}
+    first, _, body = "\n".join(sections["Issue"]).strip().partition("\n")
+    title = first[4:].strip() if first.startswith("### ") else ""
+    if not title:
+        die(f"{path}: ## Issue must start with a `### <issue title>` line")
+    if not body.strip():
+        die(f"{path}: ## Issue has a title but no body")
+    if title == UPDATE_TITLE:
+        die(f"{path}: the issue title {UPDATE_TITLE!r} is kept for factory updates")
+    return {"pattern": fields["PATTERN"], "scope": scope, "sections": texts, "title": title,
+            "body": body.strip()}
+
+
+def is_install():
+    return (REPO / "factory/UPSTREAM").is_file()
+
+
+def factory_diagnosis(path):
+    diag = read_diagnosis(path)
+    if diag["scope"] == "project":
+        die(f"{path} is SCOPE: project, a local fix that no job builds; a human applies it with "
+            f"health apply {path}")
+    return diag
+
+
+def propose(path, limits):
+    diag = factory_diagnosis(path)
+    pattern, title, body = diag["pattern"], diag["title"], diag["body"]
+    install = is_install()
+    if install:
+        body = (f"This fix changes files shipped from software-factory, so it belongs upstream: don't build it "
+                f"in this project. A human can file it upstream with "
+                f"`factory/bin/health propose --upstream <diagnosis>`.\n\n{body}")
+    found = open_proposals()
+    if len(found) >= limits["max_open_proposals"]:
+        die(f"{len(found)} issues labelled {PROPOSED} are open, and health.max_open_proposals is "
+            f"{limits['max_open_proposals']}; filed nothing")
+    labels = gh_json("label", "list", "--json", "name", "--limit", "1000")
+    if not any(label.get("name") == PROPOSED for label in labels):
+        gh("label", "create", PROPOSED, "--color", "c5def5",
+           "--description", "Proposed by factory/bin/health; a human must add the factory label to build it")
+    url = gh("issue", "create", "--title", title, "--label", PROPOSED, "--body-file", "-",
+             input=f"{body}\n\n<!-- factory-pattern: {pattern} -->").strip()
+    if install:
+        print(f"filed {url} (the fix belongs upstream in software-factory; a human can file it there with "
+              f"factory/bin/health propose --upstream {path})")
+    else:
+        print(f"filed {url}")
+
+
+def upstream_repo():
+    """owner/repo of the upstream: upstream_url in the config, else factory/bin/update's UPSTREAM_URL."""
+    url = factory_config.load(FACTORY).get("upstream_url")
+    if not url:
+        try:
+            text = (FACTORY / "bin" / "update").read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            die(f"factory/bin/update can't be read for UPSTREAM_URL: {e}")
+        m = re.search(r'^UPSTREAM_URL = "([^"]*)"', text, re.MULTILINE)
+        if not m:
+            die("no upstream_url in the config and no UPSTREAM_URL in factory/bin/update; filed nothing")
+        url = m.group(1)
+    m = GITHUB_URL_RE.fullmatch(url) if isinstance(url, str) else None
+    if not m:
+        die(f"the upstream URL {url!r} isn't a GitHub repository; filed nothing")
+    return f"{m.group(1)}/{m.group(2)}"
+
+
+def propose_upstream(path):
+    if not is_install():
+        die("there is no factory/UPSTREAM, so this is software-factory itself; file it here with "
+            f"health propose {path}")
+    diag = factory_diagnosis(path)
+    repo = upstream_repo()
+    title = diag["title"]
+    body = "\n\n".join(f"## {name}\n{diag['sections'][name]}" for name in UPSTREAM_SECTIONS)
+    print(f"Repo: {repo}\nTitle: {title}\n\n{body}\n")
+    sys.stdout.write(f"Check the text above for project data. File this issue in {repo}? [y/N] ")
+    sys.stdout.flush()
+    if sys.stdin.readline().strip().lower() not in ("y", "yes"):
+        die("filed nothing")
+    url = gh("issue", "create", "--repo", repo, "--title", title, "--body-file", "-", input=body).strip()
+    print(f"filed {url}")
+
+
+def local_blocks(path, lines):
+    """[(target, content)] from the fenced blocks of a ## Local change section, or [] when it has none. Prose
+    outside them is ignored."""
+    blocks, fence = [], None
+    for line in lines:
+        if fence is None:
+            m = re.match(r"(`{3,})(.*)", line)
+            if m:
+                fence, target, content = m.group(1), m.group(2).strip(), []
+                if not target:
+                    die(f"{path}: a fence in ## Local change names no target path")
+        elif line.rstrip() == fence:
+            if any(t == target for t, _ in blocks):
+                die(f"{path}: ## Local change has two blocks for {target}")
+            blocks.append((target, "\n".join(content) + "\n"))
+            fence = None
+        else:
+            content.append(line)
+    if fence is not None:
+        die(f"{path}: the {fence} {target} block in ## Local change has no closing {fence}")
+    return blocks
+
+
+def project_blocks(path):
+    """(diagnosis, blocks) of a SCOPE: project diagnosis whose every block has a target apply allows; blocks
+    is [] when ## Local change has no fenced block. Dies on anything else. Reads the diagnosis only."""
+    diag = read_diagnosis(path)
+    if diag["scope"] != "project":
+        die(f"{path} is SCOPE: factory, a fix for the factory to build; file it with health propose {path}")
+    blocks = local_blocks(path, diag["local"])
+    for target, _ in blocks:
+        if target != LOCAL_CONFIG and not LOCAL_RULE_RE.fullmatch(target):
+            die(f"{path}: {target!r} can't be applied; a block may target only {LOCAL_CONFIG} "
+                f"or factory/local/<agent>.md")
+        if not (REPO / target).resolve().is_relative_to(FACTORY):
+            die(f"{path}: {target} resolves outside factory/")
+    return diag, blocks
+
+
+def mode(path):
+    """APPLY when health apply can apply the diagnosis, MANUAL when a human makes its fix by hand."""
+    _, blocks = project_blocks(path)
+    print("APPLY" if blocks else "MANUAL")
+
+
+def git(*args):
+    """git in REPO; stdout as text. On failure: die."""
+    res = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, encoding="utf-8")
+    if res.returncode != 0:
+        die(f"`git {' '.join(args)}` failed: {(res.stderr or res.stdout).strip()}")
+    return res.stdout
+
+
+def read_target(target):
+    """The current text of a target file, or None when it doesn't exist."""
+    file = REPO / target
+    if not file.exists():
+        return None
+    try:
+        return file.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        die(f"{target} can't be read: {e}")
+
+
+def apply(path, yes):
+    diag, blocks = project_blocks(path)
+    if not blocks:
+        die(f"{path}: ## Local change has no fenced block, so there is nothing to apply; read ## Fix")
+    marker = f"<!-- factory-rule: {Path(path).stem} -->"
+    changes = []
+    for target, content in blocks:
+        old = read_target(target)
+        if target == LOCAL_CONFIG:
+            try:
+                block = json.loads(content)
+            except ValueError as e:
+                die(f"{path}: the {target} block isn't JSON: {e}")
+            if not isinstance(block, dict):
+                die(f"{path}: the {target} block must be a JSON object, not {type(block).__name__}")
+            try:
+                existing = {} if old is None else json.loads(old)
+            except ValueError as e:
+                die(f"{target} isn't JSON: {e}")
+            if not isinstance(existing, dict):
+                die(f"{target} must be a JSON object, not {type(existing).__name__}")
+            merged = factory_config.merge(existing, block)
+            if merged == existing:
+                die(f"{path}: the {target} block changes nothing (already applied)")
+            new = json.dumps(merged, indent=2) + "\n"
+        else:
+            if content.split("\n", 1)[0] != marker:
+                die(f"{path}: the {target} block must start with the line {marker}")
+            if old is not None and marker in old.replace("\r\n", "\n").split("\n"):
+                die(f"{path}: {target} already holds {marker} (already applied)")
+            new = content if not old else old + ("" if old.endswith("\n") else "\n") + content
+        changes.append((target, old, new))
+    if git("status", "--porcelain", "--untracked-files=no").strip():
+        die("the working tree has uncommitted changes to tracked files; commit or stash them first")
+    for target, old, _ in changes:
+        if old is not None and not git("ls-files", "--", target).strip():
+            die(f"{target} exists but isn't tracked; commit it or move it away first")
+    for target, old, new in changes:
+        for line in difflib.unified_diff((old or "").splitlines(), new.splitlines(),
+                                         f"a/{target}", f"b/{target}", lineterm=""):
+            print(line)
+    if not yes:
+        sys.stdout.write("Apply and commit? [y/N] ")
+        sys.stdout.flush()
+        if sys.stdin.readline().strip().lower() not in ("y", "yes"):
+            die("nothing applied")
+    for target, _, new in changes:
+        file = REPO / target
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(new.encode("utf-8"))
+    targets = [target for target, _, _ in changes]
+    git("add", "--", *targets)
+    resolved = Path(path).resolve()
+    shown = resolved.relative_to(REPO).as_posix() if resolved.is_relative_to(REPO) else path
+    res = subprocess.run(["git", "commit", "-q", "-m", f"Local rule: {diag['pattern']}", "-m", shown],
+                         cwd=REPO, capture_output=True, text=True, encoding="utf-8")
+    if res.returncode != 0:
+        die(f"`git commit` failed: {(res.stderr or res.stdout).strip()}; "
+            f"{', '.join(targets)} are written but not committed")
+    print(f"applied {path}: {git('rev-parse', '--short', 'HEAD').strip()}")
+
+
+def local_rule_ids():
+    """The sorted distinct ids of the factory-rule markers in factory/local/*.md."""
+    ids = set()
+    local = FACTORY / "local"
+    for path in sorted(local.glob("*.md")) if local.is_dir() else []:
+        try:
+            text = path.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            die(f"factory/local/{path.name} can't be read: {e}")
+        for line in text.splitlines():
+            m = RULE_RE.fullmatch(line.strip())
+            if m:
+                ids.add(m.group(1))
+    return sorted(ids)
+
+
+def read_prediction(rule_id):
+    """(pattern, before, target, n) from a rule's diagnosis, or the status no-diagnosis or no-prediction.
+    Unlike read_diagnosis, it never dies."""
+    if "/" in rule_id or "\\" in rule_id or rule_id in (".", ".."):
+        return "no-diagnosis"
+    path = FACTORY / "health" / "diagnoses" / f"{rule_id}.md"
+    if not path.is_file():
+        return "no-diagnosis"
+    try:
+        lines = path.read_bytes().decode("utf-8").replace("\r\n", "\n").split("\n")
+    except (OSError, UnicodeDecodeError):
+        return "no-prediction"
+    pattern = None
+    for line in lines:
+        if not line.strip():
+            break
+        key, _, value = line.partition(":")
+        if key.strip().upper() == "PATTERN":
+            pattern = value.strip()
+    if pattern is None or not PATTERN_RE.fullmatch(pattern):
+        return "no-prediction"
+    first = None
+    for i, line in enumerate(lines):
+        if line.startswith("## ") and line[3:].strip() == "Prediction":
+            first = next((rest.strip() for rest in lines[i + 1:] if rest.strip()), None)
+            break
+    m = PREDICTION_RE.fullmatch(first) if first else None
+    if not m or m.group(1) != pattern or int(m.group(6)) < 1:
+        return "no-prediction"
+    return pattern, float(m.group(4)), float(m.group(5)), int(m.group(6))
+
+
+def rules():
+    ids = local_rule_ids()
+    if not ids:
+        print("RULES: none")
+        return
+    jobs_dir = FACTORY / "jobs"
+    found = sorted((d for d in jobs_dir.iterdir() if d.is_dir() and (d / "agent-runs.json").is_file()),
+                   key=lambda d: d.name) if jobs_dir.is_dir() else []
+    for rule_id in ids:
+        prediction = read_prediction(rule_id)
+        if isinstance(prediction, str):
+            print(f"RULE  {rule_id}  {prediction}")
+            continue
+        times = git("log", "-S", f"<!-- factory-rule: {rule_id} -->", "--reverse", "--format=%cI",
+                    "--", "factory/local").split()
+        since = timestamp(times[0]) if times else None
+        if since is None:
+            print(f"RULE  {rule_id}  uncommitted")
+            continue
+        pattern, before, target, n = prediction
+        runs, failures, _ = tally(found, since).get(tuple(pattern.split(" ")), [0, 0, set()])
+        if runs < n:
+            status = "too-few-runs"
+        else:
+            status = "ok" if failures / runs <= target else "missed"
+        now = f"{failures / runs:.3f}" if runs else "-"
+        print(f"RULE  {rule_id}  {pattern}  {before:.3f} -> {now} ({failures}/{runs})  target {target:.3f}  "
+              f"{status}")
+
+
+def main(argv):
+    limits = thresholds(factory_config.load(FACTORY))
+    if argv[:1] == ["proposals"]:
+        if len(argv) != 1:
+            die(f"proposals takes no arguments; usage: {USAGE}")
+        proposals(limits)
+        return
+    if argv[:2] == ["propose", "--upstream"] and len(argv) == 3:
+        propose_upstream(argv[2])
+        return
+    if argv[:1] == ["propose"]:
+        if len(argv) != 2 or argv[1].startswith("-"):
+            die(f"propose needs one diagnosis file; usage: {USAGE}")
+        propose(argv[1], limits)
+        return
+    if argv[:1] == ["apply"]:
+        rest = [a for a in argv[1:] if a != "--yes"]
+        if len(argv) - 1 - len(rest) > 1 or len(rest) != 1 or rest[0].startswith("-"):
+            die(f"apply needs one diagnosis file and an optional --yes; usage: {USAGE}")
+        apply(rest[0], "--yes" in argv[1:])
+        return
+    if argv[:1] == ["mode"]:
+        if len(argv) != 2 or argv[1].startswith("-"):
+            die(f"mode needs one diagnosis file; usage: {USAGE}")
+        mode(argv[1])
+        return
+    if argv[:1] == ["rules"]:
+        if len(argv) != 1:
+            die(f"rules takes no arguments; usage: {USAGE}")
+        rules()
+        return
+    last, as_json, raw = parse_args(argv, limits["window"])
+    jobs_dir = FACTORY / "jobs"
+    found = sorted((d for d in jobs_dir.iterdir() if d.is_dir() and (d / "agent-runs.json").is_file()),
+                   key=lambda d: d.name) if jobs_dir.is_dir() else []
+    window = found[-last:]
+    fixes = {} if raw else merged_fixes(jobs_dir)
+    rows = []
+    for key, (runs, failures, jobs) in tally(window, cutoffs={k: f[0] for k, f in fixes.items()}).items():
+        fix = fixes.get(key)
+        rows.append({"who": key[0], "kind": key[1], "runs": runs, "failures": failures,
+                     "rate": round(failures / runs, 3), "jobs": sorted(jobs),
+                     "flagged": failures >= limits["min_count"] and len(jobs) >= limits["min_jobs"],
+                     "fixed_at": fix[1] if fix else None, "fix_job": fix[2] if fix else None})
+    if as_json:
+        rows.sort(key=lambda r: (r["who"], r["kind"]))
+        print(json.dumps({"window": last, "min_count": limits["min_count"], "min_jobs": limits["min_jobs"],
+                          "jobs": [d.name for d in window], "rows": rows,
+                          "transcripts_dir": transcripts_dir()}, indent=2))
+        return
+    flagged = sorted((r for r in rows if r["flagged"]), key=lambda r: (-r["failures"], r["who"], r["kind"]))
+    if not flagged:
+        print("HEALTH: OK")
+    for r in flagged:
+        print(f"PATTERN  {r['who']}  {r['kind']}  {r['failures']}/{r['runs']} runs  "
+              f"{len(r['jobs'])} jobs  {','.join(r['jobs'])}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
