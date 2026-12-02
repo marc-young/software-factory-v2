@@ -1,0 +1,569 @@
+"""The Job Ledger: the only writer of job records (spec 002).
+
+A job record is <jobs dir>/<id>/job.json. A move checks the legal-move table,
+then the evidence that justifies the move, and either saves the new record or
+refuses with one line. Every read-modify-write runs under the job's exclusive
+lock, and every save replaces the record atomically. The build -> gate move
+publishes the job branch: push, draft PR, changelog PR number.
+
+    python3 -B factory_ledger.py move <job> <stage>
+
+<job> is a job id or an issue number. Exit codes: 0 moved, 1 refused,
+2 usage error (an unknown job included).
+"""
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import factory_config
+import factory_forge
+
+TOOL = "factory_ledger"
+JOBS_DIR = factory_config.FACTORY_DIR / "jobs"
+RECORD = "job.json"
+LOCK = "job.lock"
+
+STAGES = (
+    "intake", "needs-info", "spec", "build", "gate", "review", "approve",
+    "merging", "needs-human", "merged", "rejected",
+)
+TERMINAL = ("merged", "rejected")
+WAITING = ("needs-info", "needs-human")
+RUNNING = tuple(s for s in STAGES if s not in TERMINAL and s not in WAITING)
+
+# FR-003. Every non-terminal stage may also move to merged (see is_legal).
+LEGAL_MOVES = {
+    "intake": ("needs-info", "rejected", "spec"),
+    "needs-info": ("intake", "rejected"),
+    "spec": ("build",),
+    "build": ("gate", "needs-human"),
+    "gate": ("review", "build", "needs-human"),
+    "review": ("approve", "build", "needs-human"),
+    "approve": ("merging", "needs-human"),
+    "merging": ("needs-human",),
+    "needs-human": ("build", "rejected"),
+    "merged": (),
+    "rejected": (),
+}
+
+INTAKE_DECISIONS = {"spec": "ACCEPT", "needs-info": "NEEDS-INFO", "rejected": "REJECT"}
+HEADER_LINE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):\s*(.*?)\s*$")
+READY_LINE = re.compile(r"^STATUS: READY \(round (\d+)\)$")
+NO_ROUND_LINE = re.compile(r"^STATUS: READY\s*$")
+HUNK = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+PRNUM_HEADING = b"## #PRNUM:"
+CHANGELOG = "CHANGELOG.md"
+CHANGELOG_MESSAGE = "Set the PR number in the changelog entry"
+REMOTE = "origin"
+
+
+class Refusal(Exception):
+    """A refused move. Its message is the one line to print."""
+
+
+class UsageError(Exception):
+    """A usage error, such as an unknown job. Its message is one line."""
+
+
+def one_line(text):
+    return factory_config.one_line(text)
+
+
+def is_legal(current, to):
+    if current not in LEGAL_MOVES or to not in LEGAL_MOVES:
+        return False
+    return to in LEGAL_MOVES[current] or (to == "merged" and current not in TERMINAL)
+
+
+# ---- lock and record -------------------------------------------------------
+
+if os.name == "nt":
+    import msvcrt
+
+    def _lock(fd):
+        while True:
+            os.lseek(fd, 0, os.SEEK_SET)
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                return
+            except OSError:
+                time.sleep(0.05)
+
+    def _unlock(fd):
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _lock(fd):
+        fcntl.flock(fd, fcntl.LOCK_EX)
+
+    def _unlock(fd):
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def job_lock(job_dir):
+    """Hold the job's exclusive lock; wait while another holder has it.
+
+    The lock is an OS file lock on <job folder>/job.lock, so the OS releases
+    it when the holding process exits, even after a crash.
+    """
+    fd = os.open(Path(job_dir) / LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        _lock(fd)
+        try:
+            yield
+        finally:
+            _unlock(fd)
+    finally:
+        os.close(fd)
+
+
+def read_record(job_dir):
+    path = Path(job_dir) / RECORD
+    try:
+        record = json.loads(path.read_bytes().decode("utf-8"))
+    except OSError as e:
+        raise Refusal(one_line(f"{path}: cannot read: {e.strerror or e}")) from None
+    except (UnicodeDecodeError, ValueError) as e:
+        raise Refusal(one_line(f"{path}: not a valid job record: {e}")) from None
+    if not isinstance(record, dict):
+        raise Refusal(f"{path}: not a valid job record: not a JSON object")
+    return record
+
+
+def save_record(job_dir, record):
+    """Write the record to a temporary file, then replace job.json with it."""
+    path = Path(job_dir) / RECORD
+    text = json.dumps(record, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp = tempfile.mkstemp(dir=job_dir, prefix="job.", suffix=".tmp")
+    try:
+        with open(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except OSError as e:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise Refusal(one_line(f"{path}: cannot save: {e.strerror or e}")) from None
+
+
+def find_job(jobs_dir, name):
+    """The job folder for a job id or an issue number."""
+    jobs_dir = Path(jobs_dir)
+    if not name.isdigit():
+        folder = jobs_dir / name
+        if (folder / RECORD).is_file():
+            return folder
+        raise UsageError(f"no job {name} in {jobs_dir}")
+    matches = []
+    for record_path in sorted(jobs_dir.glob(f"*/{RECORD}")):
+        try:
+            record = json.loads(record_path.read_bytes().decode("utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        if isinstance(record, dict) and record.get("issue") == int(name):
+            matches.append(record_path.parent)
+    if not matches:
+        raise UsageError(f"no job for issue {name} in {jobs_dir}")
+    if len(matches) > 1:
+        names = ", ".join(m.name for m in matches)
+        raise UsageError(f"issue {name} matches more than one job: {names}")
+    return matches[0]
+
+
+# ---- job files ---------------------------------------------------------------
+
+def read_text(path):
+    """The file's UTF-8 text, or None when it doesn't exist."""
+    try:
+        return Path(path).read_bytes().decode("utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise Refusal(one_line(f"{path}: cannot read: {e.strerror or e}")) from None
+    except UnicodeDecodeError:
+        raise Refusal(f"{path}: not UTF-8") from None
+
+
+def header(text):
+    """The agent file header: KEY: value lines up to the first blank line.
+
+    Keys are returned upper-cased, so lookups are case-insensitive.
+    """
+    fields = {}
+    for line in text.lstrip("﻿").splitlines():
+        if not line.strip():
+            break
+        match = HEADER_LINE.match(line)
+        if match:
+            fields.setdefault(match.group(1).upper(), match.group(2))
+    return fields
+
+
+def first_line(text):
+    lines = text.lstrip("﻿").splitlines()
+    return lines[0] if lines else ""
+
+
+def spec_title(text):
+    """The spec's first '# ' heading, or an empty string."""
+    for line in text.lstrip("﻿").splitlines():
+        if line.startswith("# ") and line[2:].strip():
+            return line[2:].strip()
+    return ""
+
+
+def build_summary(text):
+    """The text of build.md's ## Summary section, up to the next ## heading."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.rstrip() == "## Summary":
+            body = []
+            for rest in lines[i + 1:]:
+                if rest.startswith("## "):
+                    break
+                body.append(rest)
+            return "\n".join(body).strip()
+    return ""
+
+
+# ---- git -------------------------------------------------------------------
+
+def git(workspace, *args, check=True):
+    """Run git in the workspace; return (exit code, stdout bytes)."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(workspace)] + list(args),
+            capture_output=True, stdin=subprocess.DEVNULL, env=env,
+        )
+    except OSError as e:
+        raise Refusal(one_line(f"cannot run git: {e.strerror or e}")) from None
+    if check and done.returncode != 0:
+        detail = one_line(done.stderr.decode("utf-8", "replace")) or f"exit {done.returncode}"
+        raise Refusal(one_line(f"git {args[0]} failed in {workspace}: {detail}"))
+    return done.returncode, done.stdout
+
+
+def git_text(workspace, *args):
+    return git(workspace, *args)[1].decode("utf-8", "replace").strip()
+
+
+def head_commit(workspace):
+    return git_text(workspace, "rev-parse", "HEAD")
+
+
+def remote_branch_commit(workspace, branch):
+    out = git_text(workspace, "ls-remote", REMOTE, f"refs/heads/{branch}")
+    return out.split()[0] if out else ""
+
+
+def added_prnum_lines(workspace, base_ref):
+    """1-based line numbers of ## #PRNUM: headings the branch adds to the changelog."""
+    _, diff = git(
+        workspace, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+        f"{base_ref}...HEAD", "--", CHANGELOG,
+    )
+    numbers = []
+    new_line = 0
+    for line in diff.split(b"\n"):
+        match = HUNK.match(line)
+        if match:
+            new_line = int(match.group(1))
+        elif line.startswith(b"+") and not line.startswith(b"+++"):
+            if line[1:].startswith(PRNUM_HEADING):
+                numbers.append(new_line)
+            new_line += 1
+    return numbers
+
+
+def number_changelog(workspace, base_ref, branch, pr_number):
+    """Replace #PRNUM in the branch's added changelog headings, commit and push."""
+    numbers = added_prnum_lines(workspace, base_ref)
+    if not numbers:
+        return
+    path = Path(workspace) / CHANGELOG
+    try:
+        lines = path.read_bytes().splitlines(keepends=True)
+    except OSError as e:
+        raise Refusal(one_line(f"{path}: cannot read: {e.strerror or e}")) from None
+    for n in numbers:
+        line = lines[n - 1]
+        if not line.startswith(PRNUM_HEADING):
+            raise Refusal(f"{path}: line {n} is not a ## #PRNUM: heading")
+        lines[n - 1] = line.replace(b"#PRNUM", b"#" + str(pr_number).encode(), 1)
+    try:
+        path.write_bytes(b"".join(lines))
+    except OSError as e:
+        raise Refusal(one_line(f"{path}: cannot write: {e.strerror or e}")) from None
+    git(workspace, "commit", "-q", "-m", CHANGELOG_MESSAGE, "--", CHANGELOG)
+    push(workspace, branch)
+
+
+def push(workspace, branch):
+    """Push only the job branch to the remote."""
+    ref = f"refs/heads/{branch}"
+    git(workspace, "push", "-q", REMOTE, f"{ref}:{ref}")
+
+
+# ---- moves -----------------------------------------------------------------
+
+class Move:
+    def __init__(self, job_dir, record, to, config, forge, project_root):
+        self.job_dir = Path(job_dir)
+        self.id = self.job_dir.name
+        self.record = record
+        self.stage = record.get("stage")
+        self.to = to
+        self.config = config
+        self.forge = forge
+        self.project_root = Path(project_root)
+
+    def refuse(self, message):
+        raise Refusal(one_line(f"{self.id}: {message}"))
+
+    @property
+    def round(self):
+        value = self.record.get("round")
+        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+            self.refuse(f"the record has no round number (found {json.dumps(value)})")
+        return value
+
+    @property
+    def branch(self):
+        return f"factory/{self.id}"
+
+    def workspace(self):
+        value = self.record.get("workspace")
+        if not isinstance(value, str) or not value:
+            self.refuse("the record names no workspace")
+        path = Path(value)
+        if not path.is_absolute():
+            path = self.project_root / path
+        if not path.is_dir():
+            self.refuse(f"workspace {path} does not exist")
+        return path
+
+    def run(self):
+        """Check the move and make it. Return the new record."""
+        if not is_legal(self.stage, self.to):
+            self.refuse(f"{self.stage} -> {self.to} is not a legal transition")
+        if self.stage == "gate":
+            self.check_gate_commit()
+        if self.stage == "intake":
+            self.check_intake_decision()
+        elif (self.stage, self.to) == ("build", "gate"):
+            self.publish()
+        else:
+            self.refuse(f"{self.stage} -> {self.to} is not supported yet")
+        self.record["stage"] = self.to
+        return self.record
+
+    def check_intake_decision(self):
+        needed = INTAKE_DECISIONS[self.to]
+        text = read_text(self.job_dir / "intake.md")
+        if text is None:
+            self.refuse(f"no intake file intake.md; {self.to} needs DECISION: {needed}")
+        found = header(text).get("DECISION")
+        if found is None:
+            self.refuse(f"intake.md has no DECISION header; {self.to} needs DECISION: {needed}")
+        if found != needed:
+            self.refuse(f"intake.md says DECISION: {found}; {self.to} needs DECISION: {needed}")
+        if self.to == "spec":
+            routed = self.record.get("routed")
+            if not isinstance(routed, dict) or not routed:
+                self.refuse("no routed agents recorded; spec needs the routing recorded")
+
+    def check_gate_commit(self):
+        name = f"round-{self.round}/checks.md"
+        text = read_text(self.job_dir / name)
+        if text is None:
+            self.refuse(f"no gate record {name}; run the gate again")
+        commit = header(text).get("COMMIT")
+        if not commit:
+            self.refuse(f"gate record {name} has no COMMIT line; run the gate again")
+        head = head_commit(self.workspace())
+        if commit != head:
+            self.refuse(
+                f"gate record {name} names commit {commit}, but the workspace HEAD is "
+                f"{head}; run the gate again"
+            )
+
+    def check_build_report(self):
+        current = self.round
+        needed = f"STATUS: READY (round {current})"
+        text = read_text(self.job_dir / "build.md")
+        if text is None:
+            self.refuse(f"no build report build.md; gate needs {needed}")
+        line = first_line(text)
+        match = READY_LINE.match(line)
+        if match:
+            if int(match.group(1)) != current:
+                self.refuse(
+                    f"build.md is READY for round {match.group(1)}, but the job is in "
+                    f"round {current}; gate needs {needed}"
+                )
+            return text
+        if NO_ROUND_LINE.match(line):
+            self.refuse(f"build.md's first line '{line}' names no round; gate needs {needed}")
+        found = f"'{line}'" if line else "empty"
+        self.refuse(f"build.md's first line is {found}; gate needs {needed}")
+
+    def check_workspace(self, workspace, base_ref):
+        code, out = git(workspace, "symbolic-ref", "-q", "--short", "HEAD", check=False)
+        if code != 0:
+            self.refuse(f"workspace {workspace} has a detached HEAD; it must be on {self.branch}")
+        found = out.decode("utf-8", "replace").strip()
+        if found != self.branch:
+            self.refuse(f"workspace {workspace} is on branch {found}; it must be on {self.branch}")
+        status = git_text(workspace, "status", "--porcelain", "--untracked-files=all")
+        if status:
+            entries = status.splitlines()
+            more = f" and {len(entries) - 1} more" if len(entries) > 1 else ""
+            self.refuse(
+                f"workspace {workspace} has uncommitted changes: {entries[0].strip()}{more}"
+            )
+        code, _ = git(workspace, "rev-parse", "-q", "--verify", f"{base_ref}^{{commit}}",
+                      check=False)
+        if code != 0:
+            self.refuse(f"workspace {workspace} has no remote base {base_ref}")
+        ahead = git_text(workspace, "rev-list", "--count", f"{base_ref}..HEAD")
+        if ahead == "0":
+            self.refuse(f"branch {self.branch} has no commit on top of {base_ref}")
+
+    def publish(self):
+        """build -> gate: check the evidence, then publish the branch (FR-014)."""
+        report = self.check_build_report()
+        base = self.config["base_branch"]
+        base_ref = f"{REMOTE}/{base}"
+        workspace = self.workspace()
+        self.check_workspace(workspace, base_ref)
+        spec = read_text(self.job_dir / "spec.md")
+        if spec is None:
+            self.refuse("no spec file spec.md to title the PR")
+        title = spec_title(spec)
+        if not title:
+            self.refuse("spec.md has no '# ' heading to title the PR")
+        summary = build_summary(report)
+        if not summary:
+            self.refuse("build.md has no ## Summary section for the PR body")
+        issue = self.record.get("issue")
+        if not isinstance(issue, int) or isinstance(issue, bool):
+            self.refuse(f"the record has no issue number (found {json.dumps(issue)})")
+
+        push(workspace, self.branch)
+        try:
+            prs = self.forge.open_prs(workspace, self.branch)
+            if len(prs) > 1:
+                numbers = ", ".join(f"#{pr['number']}" for pr in prs)
+                self.refuse(f"branch {self.branch} has more than one open PR: {numbers}")
+            if prs:
+                pr = prs[0]
+            else:
+                body = f"Closes #{issue}\n\n{summary}"
+                pr = self.forge.create_draft_pr(workspace, base, self.branch, title, body)
+            number_changelog(workspace, base_ref, self.branch, pr["number"])
+            head = head_commit(workspace)
+            remote = remote_branch_commit(workspace, self.branch)
+            if head != remote:
+                self.refuse(
+                    f"the remote {self.branch} is at {remote or 'nothing'}, "
+                    f"but the workspace HEAD is {head}"
+                )
+            prs = self.forge.open_prs(workspace, self.branch)
+            if len(prs) > 1:
+                numbers = ", ".join(f"#{p['number']}" for p in prs)
+                self.refuse(f"branch {self.branch} has more than one open PR: {numbers}")
+        except factory_forge.ForgeError as e:
+            self.refuse(str(e))
+        self.record["pr"] = pr["number"]
+        self.record["pr_url"] = pr["url"]
+        self.record["branch"] = self.branch
+
+
+def move(jobs_dir, job, to, config, forge, project_root=None):
+    """Move a job under its lock. Return the saved record, or raise Refusal."""
+    jobs_dir = Path(jobs_dir)
+    project_root = jobs_dir.parent.parent if project_root is None else project_root
+    job_dir = find_job(jobs_dir, job)
+    with job_lock(job_dir):
+        record = read_record(job_dir)
+        record = Move(job_dir, record, to, config, forge, project_root).run()
+        save_record(job_dir, record)
+    return job_dir.name, record
+
+
+# ---- command line ------------------------------------------------------------
+
+class Parser(argparse.ArgumentParser):
+    def __init__(self, *args, out=None, err=None, **kwargs):
+        self.out = out
+        self.err = err
+        super().__init__(*args, **kwargs)
+
+    def print_help(self, file=None):
+        super().print_help(file or self.out)
+
+    def error(self, message):
+        print(one_line(f"{TOOL}: {message}"), file=self.err)
+        sys.exit(2)
+
+
+def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir=None,
+         forge=None, out=None, err=None):
+    out = sys.stdout if out is None else out
+    err = sys.stderr if err is None else err
+    parser = Parser(prog=TOOL, description="The Job Ledger: move jobs between stages.",
+                    out=out, err=err)
+    commands = parser.add_subparsers(dest="command", metavar="command", required=True)
+    move_parser = commands.add_parser(
+        "move", help="move a job to a stage", description="Move a job to a stage.",
+        out=out, err=err,
+    )
+    move_parser.add_argument("job", help="a job id or an issue number")
+    move_parser.add_argument("stage", help="the stage to move to")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as e:
+        return e.code
+    try:
+        config = factory_config.load(
+            TOOL, shipped_path, local_path,
+            factory_config.HostRegistry(factory_config.HOSTS_DIR if hosts_dir is None
+                                        else hosts_dir),
+        )
+        forge = factory_forge.Forge() if forge is None else forge
+        job_id, record = move(JOBS_DIR if jobs_dir is None else jobs_dir,
+                              args.job, args.stage, config, forge)
+    except UsageError as e:
+        print(one_line(f"{TOOL}: {e}"), file=err)
+        return 2
+    except (Refusal, factory_config.ConfigError) as e:
+        message = str(e)
+        if not message.startswith(f"{TOOL}: "):
+            message = f"{TOOL}: {message}"
+        print(one_line(message), file=err)
+        return 1
+    except Exception as e:  # constitution XII: one line, never a stack trace
+        print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
+        return 1
+    print(f"{job_id}: {record['stage']} (round {record.get('round', 0)})", file=out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
