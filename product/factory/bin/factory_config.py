@@ -25,6 +25,10 @@ class ConfigError(Exception):
     """A configuration failure. Its message is the single line to print."""
 
 
+class TierError(Exception):
+    """A name that isn't a model tier. Its message is one line."""
+
+
 class ConfigProblem(Exception):
     """A problem in one file, before the calling tool's name is known."""
 
@@ -208,6 +212,15 @@ def load(tool, shipped_path=None, local_path=None, registry=None):
     except ConfigProblem as p:
         raise ConfigError(one_line(f"{tool}: {p.path}: {p.problem}")) from None
     return config
+
+
+def resolve_tier(config, tier):
+    """The model for a tier in a loaded configuration (spec 024 US3)."""
+    if tier not in TIERS:
+        raise TierError(
+            one_line(f"unknown model tier {quote(tier)}; tiers: {', '.join(TIERS)}")
+        )
+    return config["models"][tier]
 
 
 def load_or_exit(tool, shipped_path=None, local_path=None, registry=None):
