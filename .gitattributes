@@ -1,0 +1,8 @@
+# LF everywhere, on every OS: bash scripts and the parsed line formats break on CRLF.
+# This overrides each clone's core.autocrlf.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

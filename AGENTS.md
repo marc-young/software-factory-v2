@@ -1,0 +1,94 @@
+# AGENTS.md
+
+This repository rebuilds the software factory from its specifications. Read
+these before any change:
+
+1. [`.specify/memory/constitution.md`](.specify/memory/constitution.md): the
+   principles. They override everything else.
+2. [`specs/README.md`](specs/README.md): the index, the glossary and the build
+   order.
+3. The spec and user story your issue names.
+4. [`REBUILD.md`](REBUILD.md): why the product lives in `product/`.
+
+## Layout
+
+- `specs/`, `.specify/`, `REBUILD.md`, `bootstrap/`: the specification. Jobs
+  don't change these unless an issue asks for a spec change.
+- `product/`: the new factory, built by jobs. Its host-loaded files (agent
+  definitions, the `/factory` skill, permission settings) go in
+  `product/claude/`, **not** `product/.claude/`, until promotion. Once the host
+  adapter exists (spec 024), they are rendered from the portable definitions
+  into `product/claude/`, never edited by hand.
+- Root `.claude/` and `factory/`: the **scaffold**, the factory doing the
+  building. Never change it in a job, and never use it as a source for
+  product code.
+
+## Stack
+
+<!-- Filled in by a human before the first job (REBUILD.md step 0). -->
+
+- Language and minimum version: Python 3.10, standard library only. No
+  third-party packages, at run time or in tests. Shell glue is POSIX sh (Git
+  Bash on Windows). On Windows `python3` may be the Microsoft Store stub, so
+  scripts that start Python find a working `python3` or `python`, as
+  `factory/checks.sh` does.
+- No bytecode (constitution XII): every Python entry point sets
+  `sys.dont_write_bytecode = True` before its first local import, and every
+  command below runs Python with `-B`.
+- Tests: `unittest`, run from `product/` (tests import as `tests.<module>`):
+  - All: `cd product && python3 -B -m unittest discover -s tests -t .`
+  - One module: `cd product && python3 -B -m unittest tests.test_ledger`
+  - One test: `cd product && python3 -B -m unittest tests.test_ledger.LedgerTest.test_refuses_illegal_move`
+- Lint / format: no installed linter. `factory/checks.sh` compiles every
+  `product/` Python file in memory, so a syntax error fails the gate. Format
+  as PEP 8, 4-space indent. `ruff check product` is fine locally, but it is
+  never a check, because the gate needs nothing beyond the runtime.
+- Dashboard: served as static files, for example
+  `python3 -m http.server <port> --directory <dir>`
+
+## Fresh checkout setup
+
+Nothing to install. You need Python 3.10 or later, git and `gh` on `PATH`.
+
+## Validation
+
+`bash factory/checks.sh`: the same checks the gate runs. They run
+`product/`'s tests and the product's definition checks.
+
+## Conventions
+
+- Every product tool behavior has a test that never touches real job folders,
+  the host's real run records or the real forge: substitute a fake forge and a
+  fake host adapter. Only the adapter's own conformance tests use host-format
+  fixtures, in a temporary host home.
+- Outside the host adapter's folder, product files name no host, model vendor,
+  model or host tool (constitution XIII). Tools are named by class and models
+  by tier.
+- Tools and tests write nothing into the workspace beyond source files (no
+  caches, no bytecode).
+- Tools fail with one line on stderr and a non-zero exit, never a stack trace.
+- Text files use LF line endings, on every OS (`.gitattributes` enforces it).
+  Tools write `\n`, never `\r\n`: in Python, open text files for writing with
+  `newline="\n"`, because the default writes CRLF on Windows.
+- Once `product/` has a shipping manifest (spec 021), every new shipped file
+  is added to it in the same PR. A change that installed projects must act on
+  gets a changelog entry: `### Applied steps` for a new permission allowlist
+  entry or ignore line, which the updater makes, and `### Manual steps` for
+  anything else. Head a new entry `## #PRNUM: <title>`; the factory numbers it
+  when it opens the PR (spec 021 FR-009).
+- When an implementation decision isn't settled by the specs or this file,
+  record it in `product/docs/decisions/NNNN-<slug>.md` (context, decision,
+  consequences), and list it in your build report.
+
+## Software factory
+
+`/factory run` builds every open GitHub issue labeled `factory` through
+intake → spec → build → gate → review → approve, one PR per issue. State is in
+`factory/jobs/` (gitignored), and `factory/bin/job` is its only writer. Checks:
+`factory/checks.sh`. Dashboard: `cd factory && python3 -m http.server`, then
+open http://localhost:8000/dashboard.html.
+
+Each job works in its own git worktree, a full checkout of the repo at
+`.worktrees/<job-id>` (gitignored). A tool run from the repo root that doesn't
+read `.gitignore` sees those copies too, so exclude `.worktrees/` in its
+config.

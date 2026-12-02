@@ -1,0 +1,121 @@
+# Feature Specification: Install
+
+**Feature Branch**: `022-install`
+**Created**: 2026-11-27
+**Status**: Draft
+**Depends on**: all shipped specs
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - An agent installs the factory from one prompt (Priority: P1)
+
+The user pastes one prompt into their host, pointing at the factory's source.
+The installing agent follows the install guide: it checks the project, copies
+the shipped files from one commit, adapts the project-owned files, verifies,
+and hands over.
+
+**Independent Test**: run the documented copy procedure against a fixture
+manifest, including paths with spaces and unsafe paths.
+
+**Acceptance Scenarios**:
+
+1. **Check**: the project is a git repository whose `origin` is on the forge;
+   the forge CLI is signed in as a user who can push and manage labels; the
+   default branch exists on `origin`; the host has a shipped adapter (024), and
+   the host and the language runtime meet the minimum versions. No shipped path, checks script or upstream pin
+   already exists. If one does, the agent shows the clash and asks. An existing
+   permission settings file has the factory's allowlist entries merged in, not
+   overwritten.
+2. **Copy**: every manifest path (skipping blanks and `#` comments) comes from
+   one resolved commit, unchanged, plus the placeholder checks script. The
+   copy stops, and writes no upstream pin, on a path outside the host folder
+   and the factory folder or with an unsafe component. The pin holds the full
+   40-character SHA.
+3. **Adapt** (project-owned only, never a shipped file): the project checks
+   script with the project's real install, lint, typecheck, test and build
+   commands (non-interactive, rewriting nothing, failing on any failure); the
+   local config, only with the keys that differ (base branch, merge method the
+   repo allows, ports, extra protected paths, and `host` and `models` when they
+   differ from the defaults, followed by a fresh render of the definitions); local agent additions only where
+   there is something to say; the agent guide (fresh-checkout setup, the dev
+   server on a given port, the validation commands, and a short Software
+   factory section, including that tools which don't read the ignore file must
+   exclude the workspace folder); the six ignore entries (job folders,
+   workspaces, limits snapshot, restart off-switch, diagnoses, the unattended
+   runner's logs folder), plus an un-ignore line for the tools folder when an
+   earlier rule hides it; and the three labels. The optional rerun script
+   (005 US5) is project-owned, and added only when the project's test runner
+   can rerun tests by name.
+4. **Verify**: the checks pass on the current branch; the queue command runs;
+   portable definitions are valid and the rendered files are up to date (024
+   US1); config files are valid JSON; shipped portable definitions are
+   unchanged from the source; the ignore rules work as intended;
+   every shipped file is committable; the pin is a 40-character hex SHA.
+5. **Hand over**: commit on the user's current branch, show the diff, and ask
+   before pushing (jobs branch from the remote base, so the install must be
+   there first). Tell the user how to start, how approval works, to start with
+   concurrency 1, how to turn on the adapter's limits recorder (on Claude Code,
+   the status line) without editing their host settings for them, how the
+   restart works, how to schedule the unattended runner (026) if they want
+   runs with no session open, and which optional host capabilities (024)
+   their host lacks and what that costs them.
+
+---
+
+### User Story 2 - Unattended runs don't stall on permission prompts (Priority: P1)
+
+**Acceptance Scenarios**:
+
+1. **Given** the shipped permission settings (the active adapter's allowlist
+   file, 024 US4.4), **Then** they allow without prompting exactly: version
+   control; the forge's issue, PR and label commands; every factory tool; the
+   project checks; `cat`, `head` and `ls`; and the tool classes `read`,
+   `search`, `edit`, `write`, `agent` and `message`. Other
+   forge commands (such as the raw API, secrets or deleting repositories) are
+   not allowed.
+2. **Given** a command outside the list, **Then** it still prompts. The
+   factory never skips permissions.
+3. **Given** the docs, **Then** they warn that the allowlist applies to every
+   session in the repo, and that it is not a sandbox.
+4. **Given** a host without a permission allowlist (024 H11), **Then** the
+   guide says that unattended runs will stop on permission prompts.
+
+## Requirements *(mandatory)*
+
+- **FR-001**: Installing MUST copy shipped files unchanged. All tailoring goes
+  in project-owned files.
+- **FR-002**: The install guide MUST state which files are shipped (replaced on
+  update), which are project-owned (never touched by an update), and that the
+  host permission settings stay one file that a human merges by hand. The
+  rendered host files are shipped, and are generated from the portable
+  definitions, so nobody edits them by hand.
+- **FR-003**: The docs MUST say that local config and local additions change
+  the factory just by existing, so only a human creates or edits them, in a
+  direct commit to the base branch. Tests must not be added to
+  `protected_paths`.
+- **FR-004**: The guide MUST tell contributors how to write a changelog entry
+  that needs a step in projects: `### Applied steps`, one line per step in
+  exactly the form ``- allow `<entry>` `` or ``- gitignore `<line>` ``, for a
+  step that only adds an allowlist entry or an ignore line; `### Manual steps`
+  for everything else; and the `## #PRNUM:` placeholder heading (021 FR-009).
+- **FR-006**: The guide MUST state the checks script's contract with the Gate
+  (005): it reads `FACTORY_CHECKS` as `fast` or `full`, treating it as `full`
+  when unset (as it is outside the factory), and in `fast` skips only the
+  slowest checks; with `gate_checks_mode: "auto"` it decides the mode itself,
+  and the project owns the risk of its skip rule. It may write its failing
+  tests' names to the file named in `FACTORY_FAILED_TESTS`, which it reads
+  as empty when unset, only when every other step ran and passed; it keeps
+  the path and removes the variable before running project code, so the
+  branch's tests can't write to it.
+- **FR-007**: The guide MUST state the rerun script's contract (005 US5): it
+  gets test names as arguments and its own `FACTORY_FAILED_TESTS` file, names
+  the tests that still fail there, and exits non-zero when any does. It is
+  gate-protected, so it is added in a direct commit to the base branch.
+- **FR-005**: Shell scripts and factory tools MUST keep LF line endings on
+  every platform (enforced through repository attributes), so that they run
+  from a POSIX shell on Windows.
+
+## Success Criteria *(mandatory)*
+
+- **SC-001**: On a fresh project with working checks, the first labeled issue
+  runs end to end with no manual step beyond the hand-over.

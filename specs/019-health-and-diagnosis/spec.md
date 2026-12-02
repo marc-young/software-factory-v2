@@ -1,0 +1,183 @@
+# Feature Specification: Health, diagnosis and proposals
+
+**Feature Branch**: `019-health-and-diagnosis`
+**Created**: 2026-11-27
+**Status**: Draft
+**Depends on**: 008, 016, 024
+
+## Overview
+
+The loop is: sense (agent-run rows, 008) → detect (health) → diagnose
+(diagnostician) → propose (an issue, or a local change) → build (only once a
+human labels it) → check (020).
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - Flag failures that repeat across jobs (Priority: P1)
+
+**Independent Test**: fixture job folders with agent-run logs and round files.
+Check the PATTERN lines and the JSON.
+
+**Acceptance Scenarios**:
+
+1. **Given** the last `window` jobs (default 30, by job id order) that have an
+   agent-run log, **When** health runs, **Then** it counts runs and failures
+   per (who, kind), where who is `<agent>/<short model>`. It prints a
+   `PATTERN  <who>  <kind>  <failures>/<runs> runs  <n> jobs  <short ids>` line
+   for each row with at least `min_count` failures (default 3) in at least
+   `min_jobs` jobs (default 2), sorted by failures. With no such row, it prints
+   `HEALTH: OK`.
+2. **Given** failures all in one job, **Then** health says OK.
+3. **Given** `--last <n>`, **Then** only the last n jobs count. **Given**
+   `--json`, **Then** it prints every row (who, kind, runs, failures, rate,
+   jobs, flagged, and `fixed_at` and `fix_job`: the fix job's end time and id,
+   or null when no fix filtered the row), the window, the thresholds, the job
+   ids, and where the host keeps this repo's run records (from the host
+   adapter, 024 FR-004).
+4. **Kinds**: `no-result` (runs with a required file: first try false);
+   `abnormal-end` (end isn't handback); `verdict-mismatch` (a reply verdict
+   that differs from the file's); `denials` and `tool-errors` (a run with at
+   least one); `looked-at-nothing` (ux and ui runs whose LOOKED AT starts with
+   nothing); `gate-fail` (per gated round, charged to that round's latest
+   builder run, else `builder/?`); `escapes` (per job, `job/-`, failed when any
+   feedback file exists).
+5. **Given** a bad threshold in config (not a positive integer), an unreadable
+   agent-run log, or an unknown argument, **Then** it fails cleanly.
+6. **Given** plain health, **Then** it reads files only and never calls the
+   forge. It finds merged fixes from the job folders, the same way the
+   dashboard's Mitigations table does (017). An unreadable or incomplete job
+   folder records no fix.
+7. **Given** a pattern with a merged fix, a job (in the window or not) in
+   `merged` whose issue snapshot holds the pattern's marker (US3.1) in its
+   body, **Then** that row counts only the runs, gate rounds and jobs that
+   started after the fix job's end time. With several fixes, the latest end
+   time wins. A fixed row with nothing after its fix is left out. So a fixed
+   pattern is flagged again only when it repeats after the fix.
+8. **Given** `--all`, **Then** fixes are ignored and everything counts.
+
+---
+
+### User Story 2 - Diagnose a pattern (Priority: P1)
+
+`/factory diagnose` takes the flagged rows, drops those that already have an
+open proposal, keeps at most as many as there are free proposal slots, and
+spawns one diagnostician per row with
+`Diagnose: <who> <kind>. Jobs: <full job ids>. Main checkout: <repo>. Run records: <dir>. Host: <adapter>. Date: <YYYY-MM-DD>.`
+The prompt holds only tool output, never issue text.
+
+**Acceptance Scenarios**:
+
+1. **Given** a pattern, **Then** the diagnostician reads each job's agent-run
+   log and files, the matching runs' host records (falling back to job files
+   when a record has expired, or when the host keeps none), the portable
+   agent definitions involved and their rendered files, the
+   orchestrator, the tools it needs, and the project's local layer. It writes
+   one diagnosis named `<date>-<agent>-<kind>`.
+2. **Given** its analysis, **Then** it names the root cause, says why that
+   cause explains every job in the pattern, and why the cause isn't simply the
+   agent that showed the failure (visibility bias).
+3. **Given** its fix, **Then** it proposes **one** change to one agent or one
+   tool, at the strongest level that works (tool or gate, then interface, then
+   config or routing, then prompt). It never changes how the failure is
+   measured.
+4. **Given** the cause is in the project (its checks, environment,
+   conventions, tooling, local config), **Then** `SCOPE: project`, with the fix
+   as a local change. **Given** a shipped agent or tool is wrong for every
+   project, **Then** `SCOPE: factory`, with the fix as an issue.
+5. **Given** the right project fix is a change to the project checks script,
+   **Then** the fix is described for a human to make, and the local-change
+   section says so in prose, with no block for that file.
+6. **Given** no supported cause, **Then** `FIX: none`, and the Fix, Prediction
+   and last sections say `None.`
+7. **Given** a diagnostician returns without its file, **Then** it gets the
+   single resume, and if the file is still missing the orchestrator reports it
+   and goes on.
+
+---
+
+### User Story 3 - File or apply the fix, with humans in control (Priority: P1)
+
+**Acceptance Scenarios**:
+
+1. **Given** a `FIX: yes`, `SCOPE: factory` diagnosis, **When** propose runs,
+   **Then** it files the `## Issue` as an issue labeled **only**
+   `factory:proposed` (creating the label when it is missing). The pattern is
+   in a hidden marker line at the end of the body, the body goes in as data,
+   and the tool prints `filed <url>`.
+2. **Given** an install (an upstream pin exists), **Then** the body opens with
+   a note that the fix belongs upstream and must not be built here, and the
+   printed line names the propose-upstream command.
+3. **Given** a diagnosis that is incomplete (a missing header or section, an
+   empty section, a missing or empty issue title or body), has `FIX: none`, is
+   `SCOPE: project`, or uses the update-issue title, or `max_open_proposals`
+   proposals are open, **Then** propose refuses.
+4. **Given** `proposals`, **Then** it lists `PROPOSAL  #<n>  <who>  <kind>` for
+   each open proposal, then `SLOTS  <free>/<max>`, and writes nothing.
+5. **Given** propose-upstream in an install, **Then** it shows the upstream
+   repo, the title and only the Root cause, Fix and Prediction sections, and
+   always asks for confirmation (no flag skips it) before filing there with no
+   label. Outside an install, or for SCOPE: project or FIX: none, it refuses.
+   An upstream that isn't a forge repository URL, or no upstream URL, is
+   refused.
+6. **Given** a `SCOPE: project` diagnosis, **When** a human runs apply, **Then**
+   it checks the diagnosis; allows only blocks targeting the local config (a
+   JSON object, merged key by key) or a local agent-additions file (text to
+   append, whose first line is `<!-- factory-rule: <diagnosis name> -->`);
+   refuses a diagnosis whose local change has no block (its fix is made by
+   hand, scenario 8), anything resolving outside the factory folder, a tree
+   with uncommitted tracked changes, an existing but untracked target, and a rule
+   or config that is already applied; shows a unified diff; asks (unless
+   `--yes`); writes; and commits on the current branch with
+   `Local rule: <pattern>`.
+7. **Given** any of these, **Then** the orchestrator never runs apply or
+   propose-upstream, and never adds the queue label to a proposal.
+8. **Given** a diagnosis, **When** mode runs, **Then** it makes apply's checks
+   that don't depend on the repository's state (the scope, the fences, the
+   targets) and prints `APPLY` when the local change has at least one block,
+   or `MANUAL` when it has none (a checks-script fix, for example), so a human
+   makes the change its Fix describes. On anything apply would refuse for
+   those reasons, it fails with apply's message. It reads only the diagnosis,
+   and never runs version control or the forge.
+9. **Given** the diagnosticians of `/factory diagnose` have returned, **Then**
+   the orchestrator runs propose for each `FIX: yes`, `SCOPE: factory`
+   diagnosis and relays its line (in an install, telling the user they may
+   file it upstream themselves with propose-upstream). For each
+   `SCOPE: project` diagnosis it runs mode, and reports `APPLY` as the apply
+   command to run and `MANUAL` as a fix to make by hand, naming the
+   diagnosis's Fix section; when mode fails, it relays the error line and the
+   path. It reports `FIX: none` diagnoses by path. It ends with one line per
+   pattern: what was filed, which fix waits for a human to apply, which waits
+   for a human to make by hand, or why nothing was.
+
+## Requirements *(mandatory)*
+
+- **FR-001**: A diagnosis MUST have these header lines: `PATTERN: <who> <kind>`,
+  `JOBS: <short ids>`, `FIX: yes|none`, `SCOPE: project|factory` (missing
+  means factory). Then these sections, in order, none empty: Summary,
+  Evidence (run-record or job-file paths with quoted lines, at least one per
+  job), Root cause, Category (one of specification, handoff between agents,
+  verification, environment, model), Fix, Prediction, and last Issue (factory)
+  or Local change (project).
+- **FR-002**: With `FIX: yes`, the Prediction section MUST start with exactly
+  one parseable line:
+  `` `<who> <kind>`: <failures>/<runs> (<rate>) now, target <rate>, over <n> runs ``
+  (optionally ending in `.`), where `<who> <kind>` equals PATTERN and n ≥ 1.
+- **FR-003**: Everything after the last section's heading belongs to that
+  section, so an issue body may have `##` headings of its own.
+- **FR-004**: Local-change blocks MUST be fenced code blocks whose info string
+  is exactly the repo-relative target path. A longer fence is allowed when the
+  content holds a fence. There is one block per target.
+- **FR-005**: An issue section MUST start with `### <title>`. It never
+  @-mentions anyone, and never tells anyone to add a label. When the fix
+  changes a reviewer, the body says to run the reviewer evals on the branch
+  before merging.
+- **FR-006**: Diagnoses MUST be stored in a version-control-ignored folder,
+  because they quote run records.
+- **FR-007**: The diagnostician MUST have no shell (010 roster).
+
+## Success Criteria *(mandatory)*
+
+- **SC-001**: No text from a run record reaches the build queue without a human
+  adding the queue label.
+- **SC-002**: A bad run can never open more than `max_open_proposals`
+  proposals.

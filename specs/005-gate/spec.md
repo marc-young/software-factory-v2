@@ -1,0 +1,257 @@
+# Feature Specification: Gate
+
+**Feature Branch**: `005-gate`
+**Created**: 2026-11-27
+**Status**: Draft
+**Depends on**: 001, 002, 024; 021 for US6 only (the shared changelog parser)
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - A script decides whether the branch works (Priority: P1)
+
+After a build round, the Gate runs the project's checks inside the job's
+workspace and checks that the branch hasn't touched protected files. It writes
+a verdict for the round. No reviewer is spawned on a failing build.
+
+**Why this priority**: it is the factory's main defense against broken code
+and against a branch that loosens its own rules.
+
+**Independent Test**: in a temporary repository with a fixture job, make
+branches that pass, fail the checks, or touch protected files, and check the
+verdict, the record and the exit status.
+
+**Acceptance Scenarios**:
+
+1. **Given** a branch on which the checks exit 0 and no protected file
+   changed, **When** the Gate runs, **Then** it writes `round-<N>/checks.md`
+   starting `GATE: PASS`, prints one line starting `GATE: PASS`, and exits 0.
+2. **Given** checks that exit non-zero, **When** the Gate runs, **Then** the
+   verdict is `GATE: FAIL` and it exits 1. The record holds the exit code, the
+   time taken and the last 80 lines of output. The full output is saved next
+   to it as a log.
+3. **Given** the branch edits the project's checks script so that it passes,
+   **When** the Gate runs, **Then** the Gate still runs the **main
+   checkout's** copy of the checks, and also fails the branch for touching a
+   factory-owned file.
+4. **Given** a job that hasn't started a build round, **When** the Gate runs,
+   **Then** it refuses (exit 2).
+
+---
+
+### User Story 2 - Protected files can't be touched (Priority: P1)
+
+**Acceptance Scenarios**:
+
+1. **Given** a branch that **adds** the local config, a local agent-additions
+   file, the local additions folder itself (for example as a link) or the
+   metrics script, **When** the Gate runs, **Then** it fails. Factory-owned
+   files are protected even against being added.
+2. **Given** a local `protected_paths` that is an empty list, **When** a branch
+   adds a local agent-additions file, **Then** the Gate still fails: a local
+   list can't remove factory-owned files.
+3. **Given** a branch that modifies or deletes a file matching a configured
+   protected pattern, **Then** the Gate fails. **Given** it only adds a new
+   file that matches a configured pattern (and isn't factory-owned), **Then**
+   that alone doesn't fail it.
+4. **Given** a branch that touches `FACTORY/LOCAL/x.md` (other case), **Then**
+   the Gate fails: matching ignores case.
+5. **Given** a rename, **Then** both paths count for factory-owned files, and
+   the old path counts for configured patterns.
+
+---
+
+### User Story 3 - The builder is nudged before it stops (Priority: P2)
+
+When the builder agent tries to finish, the finish hook (the host adapter's
+H7, 024) runs the checks once in its workspace, in fast mode (US4). If they fail, the hook blocks the stop and shows the builder
+the last 40 lines and a short instruction: fix it, or report BLOCKED. This is a
+nudge only. The Gate still decides.
+
+**Acceptance Scenarios**:
+
+1. **Given** the builder stops with failing checks, **When** the hook runs,
+   **Then** the stop is blocked with the message.
+2. **Given** the hook already blocked this stop once, **When** the builder
+   stops again, **Then** the hook lets it stop.
+
+### Edge Cases
+
+- The checks' output may not be valid UTF-8. It is decoded with replacement,
+  never crashing the Gate.
+- On Windows, the POSIX shell must be the one found on the PATH (for example
+  Git Bash), not a system shell that runs a different environment.
+- The adapter gives the nudge the job id, from the `Job: <id>.` line of the
+  builder's first prompt (024 US4.1). The nudge itself reads no host format.
+- On a host without H7, there is no nudge. Nothing else changes.
+
+---
+
+### User Story 4 - Checks run fast for the builder and in full at the Gate (Priority: P2)
+
+The project checks script learns which mode it runs in. The builder and its
+finish nudge ask for `fast`, so a slow suite doesn't run twice a round and the
+builder's long run doesn't trip the agent's no-progress watchdog. The Gate, the
+merge gate and the reruns ask for `full`. A project may instead let its script
+pick the mode at the Gate, with its own rule.
+
+**Independent Test**: a fixture checks script that records the mode variable
+it received, run through the Gate, the merge gate, the nudge and a rerun, with
+each `gate_checks_mode` and with the caller's environment setting the variable
+to something else.
+
+**Acceptance Scenarios**:
+
+1. **Given** the default configuration, **When** the Gate or the merge gate
+   runs the checks, **Then** the checks get `FACTORY_CHECKS=full`, whatever the
+   caller's environment holds.
+2. **Given** the finish nudge runs the checks, **Then** they get
+   `FACTORY_CHECKS=fast`.
+3. **Given** `gate_checks_mode: "auto"`, **When** the Gate or the merge gate
+   runs the checks, **Then** `FACTORY_CHECKS` is absent from their
+   environment, even when the caller set it. Reruns still get `full` and the
+   nudge `fast`.
+4. **Given** any other `gate_checks_mode`, **Then** every Gate entry point
+   exits 2 before running anything (001).
+5. **Given** a checks script that ignores the variable, **Then** it runs
+   everything, as before: supporting `fast` is optional.
+
+---
+
+### User Story 5 - A flaky test doesn't cost a round (Priority: P2)
+
+When the checks fail only because of a few named tests, the Gate reruns those
+tests through the project's optional rerun script before failing the round.
+When they all pass on a rerun, the round passes, and the gate record says
+which tests were flaky, so measurement (008) can count them.
+
+**Independent Test**: fixture checks and rerun scripts that name failing tests,
+pass on the first or second rerun, keep failing, name too many tests, or name
+none. Check the verdict, the `FLAKY:` header, the `## Reruns` section and the
+log.
+
+**Acceptance Scenarios**:
+
+1. **Given** any Gate run, **Then** the checks get, in `FACTORY_FAILED_TESTS`,
+   the path of a fresh empty file, where they may write the names of their
+   failing tests, one per line. The file is removed afterwards.
+2. **Given** the checks fail, no protected file changed, they named 1 to 20
+   tests, and the main checkout has the rerun script, **Then** the Gate runs
+   the main checkout's rerun script in the workspace with each test name as
+   its own argument, `FACTORY_CHECKS=full`, and its own empty
+   `FACTORY_FAILED_TESTS` file. It tries at most 2 times, each time with only
+   the tests still failing.
+3. **Given** the rerun script exits 0 and names nothing, **Then** all its tests
+   passed. **Given** it exits non-zero, **Then** the tests it named still fail;
+   when it names none of its tests, all of them still fail.
+4. **Given** every named test passed on a rerun, **Then** the verdict is
+   `GATE: PASS`, line 3 of the record is `FLAKY: ["<test>", ...]` (a JSON
+   array, in the order the checks named them), the Summary names the flaky
+   tests and the number of attempts, and the printed line starts
+   `GATE: PASS (flaky: <tests>; ...`.
+5. **Given** a test still failing after the last attempt, **Then** the verdict
+   is `GATE: FAIL`, with no `FLAKY:` line.
+6. **Given** the Gate reran, or skipped the reruns because more than 20 tests
+   were named, **Then** the record has a `## Reruns` section, before the checks
+   output: per test, its outcome (passed on rerun k, still failing, or not
+   rerun) and its first failure line from the log (cut to 200 characters, or
+   `(not in the log)`); and per attempt, its exit code, time and tests. The
+   full log gets each rerun's output after a `===== rerun <k>: <tests> =====`
+   line.
+7. **Given** no rerun script, no named tests, or a protected file changed,
+   **Then** nothing is rerun, and the record is as in US1.
+
+---
+
+### User Story 6 - An update may add upstream's allowlist entries (Priority: P2)
+
+The updater applies the applied steps of upstream's changelog (021 US2), and an
+`allow` step appends an entry to the host permission allowlist, which the Gate
+guards. The Gate lets an update branch make exactly those additions. It never
+takes the list of allowed entries from the branch, where the builder could
+write any commit, file or upstream pin, so it works the list out from upstream.
+
+**Independent Test**: temporary upstream and project repositories. Make update
+branches whose allowlist change is exactly upstream's applied steps, adds an
+entry upstream doesn't list, reorders or removes an entry, changes another key,
+duplicates a key, or points the upstream pin at a commit upstream's `main`
+lacks. Check the verdict and the hit.
+
+**Acceptance Scenarios**:
+
+1. **Given** a branch that moves the upstream pin and whose only change to the
+   permission allowlist file is appending entries that upstream's changelog
+   lists as `allow` applied steps of the entries new since the old pin, **Then**
+   that file is no protected-path hit. The `## Protected paths` section has a
+   line `allowed: <file> adds <entries> (applied steps from upstream <short>)`,
+   and the Summary says the file only adds upstream's applied steps.
+2. **Given** the allowed list, **Then** the Gate derived it itself: it fetched
+   `main` from `upstream_url` (from the main checkout's configuration, else
+   the updater's default), checked that the branch's new pin is a full
+   40-character SHA on that history and that the old pin (at the merge base)
+   resolves to a commit, read the changelog from both upstream commits in the
+   object store, and parsed it with the same parser the updater uses (021).
+3. **Given** a change that adds an entry upstream doesn't list, adds one twice
+   or one already present, changes or reorders an existing entry, or changes
+   anything else in the file (compared as parsed JSON, so `true` differs from
+   `1` and `1` from `1.0`), **Then** the Gate fails, and the hit names the
+   reason. Creating the list, or the object that holds it (on Claude Code,
+   `permissions` and `allow`), to hold the entries is allowed.
+4. **Given** either version of the file isn't a JSON object, has a duplicate
+   key, isn't UTF-8, or isn't a regular file, or the fetch, the pin check or
+   the changelog parse fails, **Then** there is no allowance, and the hit
+   names the reason.
+5. **Given** a branch that doesn't move the upstream pin, **Then** the Gate
+   fetches nothing and judges the file as in US2.
+
+## Requirements *(mandatory)*
+
+- **FR-001**: The Gate MUST run the main checkout's project checks script with
+  the job's workspace as the working directory, setting `FACTORY_CHECKS` as
+  US4 says and `FACTORY_FAILED_TESTS` as US5 says.
+- **FR-002**: The Gate MUST compare the branch with the merge base of
+  `origin/<base>` and HEAD.
+- **FR-003**: Factory-owned files MUST be: the host permission settings, the
+  checks script, the shipped config, the local config, the local additions
+  folder and everything in it, the metrics script, and the rerun script. Any
+  add, modify, delete or rename of one of them fails the branch, whatever the
+  configured list says, except the applied-step allowance of US6.
+- **FR-004**: Configured `protected_paths` MUST fail a branch that modifies or
+  deletes a matching file.
+- **FR-005**: Patterns MUST be glob patterns in which `*` also matches `/`,
+  matched case-insensitively on every platform.
+- **FR-006**: The gate record MUST start with `GATE: PASS|FAIL`, then
+  `COMMIT: <full sha>`, then `FLAKY: <JSON array>` only on a flaky pass (US5),
+  then a blank line, then `## Summary` (checks passed/failed with exit and
+  seconds; protected paths changed or none, and the allowance when US6
+  applied; the short commit; the flaky tests, if any), `## Protected paths`,
+  `## Reruns` when US5.6 applies, and `## checks.sh` with the last 80 lines of
+  the first checks run.
+- **FR-007**: A merge-time run (007) MUST write the same record as
+  `merge-checks.md` (and its log), noting that the branch was synced with the
+  base.
+- **FR-008**: Exit codes: 0 pass, 1 fail, 2 usage or environment error.
+- **FR-009**: The verdict is PASS only when no protected file changed **and**
+  the checks exit 0 or every test they named passed on a rerun (US5).
+- **FR-010**: The changelog parser that US6 uses MUST be the updater's own
+  (021 FR-008), so the Gate allows exactly what the updater applies.
+
+## Success Criteria *(mandatory)*
+
+- **SC-001**: No branch that touches a factory-owned file can reach review.
+- **SC-002**: Every scenario above passes in automated tests.
+
+## Assumptions
+
+- The project's checks script is fast, deterministic, non-interactive, and
+  rewrites no files. That is the project's duty, stated in 022.
+- Tests are **not** protected: features must be able to change them. The code
+  reviewer catches weakened tests (014).
+- Naming failing tests is the checks script's promise that every other step
+  (lint, build, the rest of the suite) ran and passed: the Gate trusts a
+  non-empty list to mean "only these tests failed". More than 20 failing tests
+  isn't flakiness.
+- With `gate_checks_mode: "auto"`, a skip rule in the project's script that
+  misses a path lets a branch skip tests that would have failed. The project
+  owns that risk. The checks script is still factory-owned and read from the
+  main checkout, so a branch can't change the rule.
+- The rerun script is project-owned and optional. Without it, nothing changes.
