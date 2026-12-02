@@ -1,0 +1,27 @@
+{
+  "name": "claude-code",
+  "capabilities": ["H1", "H2", "H3", "H4", "H5", "H6", "H7", "H8", "H9", "H10", "H11", "H12", "H13"],
+  "usage_categories": ["input", "output", "cache_write_5m", "cache_write_1h", "cache_read"],
+  "tool_classes": {
+    "Read": "read",
+    "Grep": "search",
+    "Glob": "search",
+    "Bash": "shell",
+    "PowerShell": "shell",
+    "Edit": "edit",
+    "NotebookEdit": "edit",
+    "Write": "write",
+    "Agent": "agent",
+    "Task": "agent",
+    "SendMessage": "message",
+    "SubagentHandback": "message"
+  },
+  "host_home": {"env": "CLAUDE_CONFIG_DIR", "default": "~/.claude"},
+  "run_records": {
+    "folder": "projects/{project_key}",
+    "project_key": {"replace": "[^A-Za-z0-9]", "with": "-"},
+    "transcripts": "*/subagents/agent-*.jsonl",
+    "meta": "agent-{id}.meta.json"
+  },
+  "prompt_wrappers": ["The coordinator sent a message while you were working:\n"]
+}

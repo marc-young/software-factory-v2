@@ -1,0 +1,21 @@
+{
+  "warnings": ["agent-bad.jsonl"],
+  "records": [
+    {
+      "id": "ok",
+      "agent": "builder",
+      "finished": true,
+      "start": "2026-11-30T16:00:00.000Z",
+      "end": "2026-11-30T16:00:01.000Z",
+      "messages": [
+        {"id": "u-ok-1", "time": "2026-11-30T16:00:00.000Z", "role": "prompt", "text": "Job: 006-s. Build round 1."},
+        {
+          "id": "msg_ok_1", "time": "2026-11-30T16:00:01.000Z", "role": "agent", "model": "claude-opus-4-1",
+          "usage": {"input": 1, "output": 1, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 0},
+          "text": "Done.",
+          "tool_calls": []
+        }
+      ]
+    }
+  ]
+}

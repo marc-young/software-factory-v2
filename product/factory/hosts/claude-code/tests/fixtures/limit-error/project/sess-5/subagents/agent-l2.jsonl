@@ -1,0 +1,2 @@
+{"type":"user","uuid":"u-l2-1","timestamp":"2026-11-30T14:10:00.000Z","message":{"role":"user","content":"Job: 004-q. Review round 1."}}
+{"type":"assistant","uuid":"u-l2-2","timestamp":"2026-11-30T14:10:01.000Z","isApiErrorMessage":true,"error":"rate_limit","message":{"id":"msg_l2_1","type":"message","role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"API Error: Rate limit reached"}],"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}

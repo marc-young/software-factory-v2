@@ -1,0 +1,39 @@
+{
+  "warnings": [],
+  "records": [
+    {
+      "id": "s1",
+      "agent": "builder",
+      "finished": true,
+      "start": "2026-11-30T11:00:00.000Z",
+      "end": "2026-11-30T11:00:05.000Z",
+      "messages": [
+        {"id": "u-s1-1", "time": "2026-11-30T11:00:00.000Z", "role": "prompt", "text": "Job: 002-y. Build round 1."},
+        {
+          "id": "msg_s1_1", "time": "2026-11-30T11:00:01.000Z", "role": "agent", "model": "claude-opus-4-1",
+          "usage": {"input": 2, "output": 30, "cache_write_5m": 10, "cache_write_1h": 20, "cache_read": 100},
+          "text": "Checking two files.",
+          "tool_calls": [
+            {"id": "toolu_1", "class": "read", "name": "Read", "path": "/p/a.py"},
+            {"id": "toolu_2", "class": "read", "name": "Read", "path": "/p/b.py"}
+          ]
+        },
+        {"id": "toolu_1", "time": "2026-11-30T11:00:02.000Z", "role": "tool", "call_id": "toolu_1", "ok": true, "first_line": "a = 1"},
+        {"id": "toolu_2", "time": "2026-11-30T11:00:02.000Z", "role": "tool", "call_id": "toolu_2", "ok": true, "first_line": "b = 2"},
+        {
+          "id": "msg_s1_2", "time": "2026-11-30T11:00:03.000Z", "role": "agent", "model": "claude-opus-4-1",
+          "usage": {"input": 1, "output": 12, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 200},
+          "text": "Fixing a.",
+          "tool_calls": [{"id": "toolu_3", "class": "edit", "name": "Edit", "path": "/p/a.py"}]
+        },
+        {"id": "toolu_3", "time": "2026-11-30T11:00:04.000Z", "role": "tool", "call_id": "toolu_3", "ok": true, "first_line": "The file /p/a.py has been updated."},
+        {
+          "id": "msg_s1_3", "time": "2026-11-30T11:00:05.000Z", "role": "agent", "model": "claude-opus-4-1",
+          "usage": {"input": 1, "output": 2, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 300},
+          "text": "Done.",
+          "tool_calls": []
+        }
+      ]
+    }
+  ]
+}

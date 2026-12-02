@@ -1,0 +1,173 @@
+"""Conformance tests for the Claude Code run-log translator (spec 024 US2).
+
+Each fixture case in fixtures/<case>/ holds raw host records (handwritten,
+synthetic) and expected.json, the neutral records and warnings they must give.
+The tests copy a case into a temporary host home and never read the real one.
+"""
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import json
+import os
+import re
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+ADAPTER_DIR = Path(__file__).resolve().parent.parent
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+sys.path.insert(0, str(ADAPTER_DIR.parent.parent / "bin"))
+
+import factory_hosts
+
+ADAPTER = factory_hosts.load_adapter(ADAPTER_DIR.name)
+
+
+def key(project):
+    return re.sub(r"[^A-Za-z0-9]", "-", str(Path(project).resolve()))
+
+
+def expected(case):
+    return json.loads((FIXTURES / case / "expected.json").read_text(encoding="utf-8"))
+
+
+class HostHome:
+    """A temporary host home and a temporary project, with fixture cases copied in."""
+
+    def __init__(self, test):
+        self.home = Path(test.enter(tempfile.TemporaryDirectory()))
+        self.project = Path(test.enter(tempfile.TemporaryDirectory())).resolve()
+
+    def add(self, case, project=None):
+        project = self.project if project is None else project
+        shutil.copytree(FIXTURES / case / "project", self.home / "projects" / key(project), dirs_exist_ok=True)
+        other = FIXTURES / case / "other-project"
+        if other.is_dir():
+            shutil.copytree(other, self.home / "projects" / key(self.project.parent / "other-project"))
+        return self
+
+    def read(self):
+        return ADAPTER.read_run_log(self.project, {"CLAUDE_CONFIG_DIR": str(self.home)})
+
+
+class TestCase(unittest.TestCase):
+    def enter(self, cm):
+        # Like TestCase.enterContext, which needs Python 3.11; the stack allows 3.10.
+        result = cm.__enter__()
+        self.addCleanup(cm.__exit__, None, None, None)
+        return result
+
+    def assert_case(self, case):
+        records, warnings = HostHome(self).add(case).read()
+        want = expected(case)
+        self.assertEqual(records, want["records"])
+        self.assertEqual(len(warnings), len(want["warnings"]), warnings)
+        for warning, name in zip(warnings, want["warnings"]):
+            self.assertNotIn("\n", warning)
+            self.assertIn(name, warning)
+        return records
+
+
+class RunLogTest(TestCase):
+    def test_us2_1_each_run_of_the_project_becomes_one_record(self):
+        records = self.assert_case("two-runs")
+        self.assertEqual([r["id"] for r in records], ["b2", "a1"])
+        classes = {c["class"] for r in records for m in r["messages"] for c in m.get("tool_calls", [])}
+        self.assertEqual(classes, {"read", "search", "shell", "edit", "write", "agent", "message", None})
+
+    def test_us2_2_repeated_message_id_becomes_one_message(self):
+        records = self.assert_case("streamed")
+        agents = [m for m in records[0]["messages"] if m["role"] == "agent"]
+        self.assertEqual([m["id"] for m in agents], ["msg_s1_1", "msg_s1_2", "msg_s1_3"])
+        self.assertEqual(agents[0]["text"], "Checking two files.")
+        self.assertEqual([c["id"] for c in agents[0]["tool_calls"]], ["toolu_1", "toolu_2"])
+        self.assertEqual(agents[0]["usage"]["output"], 30)
+        self.assertEqual([c["id"] for c in agents[1]["tool_calls"]], ["toolu_3"])
+
+    def test_us2_3_synthetic_message_has_no_model_and_no_usage(self):
+        records = self.assert_case("synthetic")
+        message = records[0]["messages"][-1]
+        self.assertEqual(message["role"], "agent")
+        self.assertNotIn("model", message)
+        self.assertNotIn("usage", message)
+
+    def test_us2_4_wrapper_is_removed_from_later_prompt(self):
+        records = self.assert_case("wrapped-prompt")
+        prompts = [m for m in records[0]["messages"] if m["role"] == "prompt"]
+        self.assertTrue(prompts[1]["text"].startswith("Job: 001-x."))
+
+    def test_us2_5_usage_limit_error_ends_with_limit(self):
+        records = self.assert_case("limit-error")
+        for record in records:
+            self.assertEqual(record["messages"][-1]["error"], "limit")
+            self.assertFalse(record["finished"])
+        self.assertNotIn("error", records[0]["messages"][1])
+
+    def test_us2_5_other_api_error_ends_with_api_error(self):
+        records = self.assert_case("api-error")
+        self.assertEqual(records[0]["messages"][-1]["error"], "api-error")
+        self.assertNotIn("error", records[0]["messages"][1])
+
+    def test_us2_6_invalid_json_line_is_one_warning(self):
+        self.assert_case("bad-json")
+
+    def test_us2_6_missing_meta_file_is_one_warning(self):
+        self.assert_case("no-meta")
+
+    def test_us2_6_meta_without_agent_type_is_one_warning(self):
+        self.assert_case("no-agent-type")
+
+    def test_us2_6_entry_of_unexpected_shape_is_one_warning(self):
+        self.assert_case("bad-shape")
+
+    def test_us2_8_override_home_is_the_only_home_read(self):
+        override = HostHome(self).add("synthetic")
+        user_home = Path(self.enter(tempfile.TemporaryDirectory()))
+        default_home = user_home / ".claude"
+        shutil.copytree(FIXTURES / "wrapped-prompt" / "project", default_home / "projects" / key(override.project))
+        env = {"CLAUDE_CONFIG_DIR": str(override.home), "HOME": str(user_home), "USERPROFILE": str(user_home)}
+        records, warnings = ADAPTER.read_run_log(override.project, env)
+        self.assertEqual(records, expected("synthetic")["records"])
+        self.assertEqual(warnings, [])
+        env.pop("CLAUDE_CONFIG_DIR")
+        records, warnings = ADAPTER.read_run_log(override.project, env)
+        self.assertEqual(records, expected("wrapped-prompt")["records"])
+
+    def test_project_without_runs_gives_no_records(self):
+        self.assertEqual(HostHome(self).read(), ([], []))
+
+    def test_project_key_replaces_every_non_alphanumeric(self):
+        module = sys.modules[ADAPTER.read_run_log.__module__]
+        if os.name == "nt":
+            self.assertEqual(module.project_key("C:\\Repos\\x-y"), "C--Repos-x-y")
+        else:
+            self.assertEqual(module.project_key("/home/u/my.repo"), "-home-u-my-repo")
+
+
+class DeclarationsTest(unittest.TestCase):
+    def test_declarations_have_exactly_the_listed_values(self):
+        d = ADAPTER.declarations
+        self.assertEqual(ADAPTER.name, "claude-code")
+        self.assertEqual(d["name"], "claude-code")
+        self.assertEqual(ADAPTER.capabilities, frozenset(f"H{n}" for n in range(1, 14)))
+        self.assertEqual(d["usage_categories"], ["input", "output", "cache_write_5m", "cache_write_1h", "cache_read"])
+        self.assertEqual(d["tool_classes"], {
+            "Read": "read",
+            "Grep": "search", "Glob": "search",
+            "Bash": "shell", "PowerShell": "shell",
+            "Edit": "edit", "NotebookEdit": "edit",
+            "Write": "write",
+            "Agent": "agent", "Task": "agent",
+            "SendMessage": "message", "SubagentHandback": "message",
+        })
+        self.assertEqual(d["host_home"], {"env": "CLAUDE_CONFIG_DIR", "default": "~/.claude"})
+        self.assertEqual(d["run_records"]["folder"], "projects/{project_key}")
+        self.assertEqual(d["run_records"]["transcripts"], "*/subagents/agent-*.jsonl")
+        self.assertEqual(d["run_records"]["meta"], "agent-{id}.meta.json")
+
+
+if __name__ == "__main__":
+    unittest.main()
