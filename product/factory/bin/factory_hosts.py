@@ -11,6 +11,7 @@ sys.dont_write_bytecode = True
 
 import importlib.util
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -46,6 +47,8 @@ def load_adapter(name, hosts_dir=HOSTS_DIR):
         raise HostError(f"no host adapter named '{name}' in {hosts_dir}") from None
     except (OSError, UnicodeDecodeError, ValueError) as e:
         raise HostError(f"{folder / 'adapter.json'}: {' '.join(str(e).split())}") from None
+    if "short_name" in declarations:
+        check_short_name(declarations["short_name"], folder / "adapter.json")
     read_run_log = None
     module_file = folder / "run_log.py"
     if module_file.is_file():
@@ -55,6 +58,32 @@ def load_adapter(name, hosts_dir=HOSTS_DIR):
         spec.loader.exec_module(module)
         read_run_log = module.read_run_log
     return Adapter(name, declarations, frozenset(declarations.get("capabilities", ())), read_run_log)
+
+
+def check_short_name(rule, path):
+    """A short_name rule is a regular expression with exactly one capture group."""
+    problem = None
+    if not isinstance(rule, str):
+        problem = f"must be a string, found {json.dumps(rule)}"
+    else:
+        try:
+            groups = re.compile(rule).groups
+        except re.error as e:
+            problem = f"is not a valid regular expression: {e}"
+        else:
+            if groups != 1:
+                problem = f"must have exactly one capture group, found {groups}"
+    if problem:
+        raise HostError(" ".join(f"{path}: short_name {problem}".split()))
+
+
+def short_name(adapter, model_id):
+    """The adapter's short name for a host model id; the id unchanged when no rule applies."""
+    rule = adapter.declarations.get("short_name")
+    if rule is None or not isinstance(model_id, str):
+        return model_id
+    match = re.match(rule, model_id)
+    return match.group(1) if match and match.group(1) else model_id
 
 
 def run_log(adapter, project_root, env=None):
