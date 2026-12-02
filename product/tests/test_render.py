@@ -319,8 +319,12 @@ class CommandLineTest(unittest.TestCase):
     def test_check_with_a_target_writes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = self.run_tool("--target", tmp, "--check")
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stderr, "")
+            # The real definitions are not rendered into the empty target.
+            self.assertEqual(result.returncode, 1, result.stderr)
+            lines = result.stderr.splitlines()
+            self.assertTrue(lines)
+            for line in lines:
+                self.assertTrue(line.endswith(": missing; render again"), line)
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
 
