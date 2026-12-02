@@ -1,0 +1,22 @@
+{
+  "warnings": [],
+  "records": [
+    {
+      "id": "e1",
+      "agent": "builder",
+      "finished": false,
+      "start": "2026-11-30T15:00:00.000Z",
+      "end": "2026-11-30T15:00:05.000Z",
+      "messages": [
+        {"id": "u-e1-1", "time": "2026-11-30T15:00:00.000Z", "role": "prompt", "text": "Job: 005-r. Build round 1."},
+        {
+          "id": "msg_e1_1", "time": "2026-11-30T15:00:01.000Z", "role": "agent", "model": "claude-opus-4-1",
+          "usage": {"input": 2, "output": 2, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 0},
+          "text": "Starting.",
+          "tool_calls": []
+        },
+        {"id": "msg_e1_2", "time": "2026-11-30T15:00:05.000Z", "role": "agent", "text": "API Error: 500 Internal server error", "error": "api-error", "tool_calls": []}
+      ]
+    }
+  ]
+}

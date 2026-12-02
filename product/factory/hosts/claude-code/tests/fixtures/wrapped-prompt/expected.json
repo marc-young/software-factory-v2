@@ -1,0 +1,28 @@
+{
+  "warnings": [],
+  "records": [
+    {
+      "id": "w1",
+      "agent": "builder",
+      "finished": true,
+      "start": "2026-11-30T13:00:00.000Z",
+      "end": "2026-11-30T13:00:03.000Z",
+      "messages": [
+        {"id": "u-w1-1", "time": "2026-11-30T13:00:00.000Z", "role": "prompt", "text": "Job: 001-x. Build round 2."},
+        {
+          "id": "msg_w1_1", "time": "2026-11-30T13:00:01.000Z", "role": "agent", "model": "claude-opus-4-1",
+          "usage": {"input": 1, "output": 1, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 0},
+          "text": "Working.",
+          "tool_calls": []
+        },
+        {"id": "u-w1-3", "time": "2026-11-30T13:00:02.000Z", "role": "prompt", "text": "Job: 001-x. Stop after this round."},
+        {
+          "id": "msg_w1_2", "time": "2026-11-30T13:00:03.000Z", "role": "agent", "model": "claude-opus-4-1",
+          "usage": {"input": 1, "output": 1, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 0},
+          "text": "Stopping.",
+          "tool_calls": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,77 @@
+{
+  "warnings": [],
+  "records": [
+    {
+      "id": "b2",
+      "agent": "reviewer-code",
+      "finished": false,
+      "start": "2026-11-30T09:00:00.000Z",
+      "end": "2026-11-30T09:00:03.500Z",
+      "messages": [
+        {"id": "u-b2-1", "time": "2026-11-30T09:00:00.000Z", "role": "prompt", "text": "Review job 001-x.\nRound 1."},
+        {
+          "id": "msg_b2_1", "time": "2026-11-30T09:00:03.500Z", "role": "agent", "model": "claude-sonnet-4-5",
+          "usage": {"input": 8, "output": 9, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 0},
+          "text": "Looking at the diff.",
+          "tool_calls": [{"id": "toolu_b1", "class": "shell", "name": "Bash", "command": "git diff origin/main"}]
+        }
+      ]
+    },
+    {
+      "id": "a1",
+      "agent": "builder",
+      "finished": true,
+      "start": "2026-11-30T10:00:00.000Z",
+      "end": "2026-11-30T10:00:41.000Z",
+      "messages": [
+        {"id": "u-a1-1", "time": "2026-11-30T10:00:00.000Z", "role": "prompt", "text": "Job: 001-x. Job folder: /p/factory/jobs/001-x/. Build round 1."},
+        {
+          "id": "msg_a1_1", "time": "2026-11-30T10:00:05.000Z", "role": "agent", "model": "claude-opus-4-1",
+          "usage": {"input": 10, "output": 20, "cache_write_5m": 100, "cache_write_1h": 200, "cache_read": 4000},
+          "text": "Reading the spec.",
+          "tool_calls": [
+            {"id": "toolu_r1", "class": "read", "name": "Read", "path": "/p/spec.md"},
+            {"id": "toolu_s1", "class": "search", "name": "Grep", "path": "/p/src"}
+          ]
+        },
+        {"id": "toolu_r1", "time": "2026-11-30T10:00:06.000Z", "role": "tool", "call_id": "toolu_r1", "ok": true, "first_line": "line one"},
+        {"id": "toolu_s1", "time": "2026-11-30T10:00:06.000Z", "role": "tool", "call_id": "toolu_s1", "ok": true, "first_line": "src/a.py:1:def a"},
+        {
+          "id": "msg_a1_2", "time": "2026-11-30T10:00:10.000Z", "role": "agent", "model": "claude-opus-4-1",
+          "usage": {"input": 5, "output": 50, "cache_write_5m": 7, "cache_write_1h": 0, "cache_read": 4300},
+          "text": "",
+          "tool_calls": [
+            {"id": "toolu_sh1", "class": "shell", "name": "Bash", "command": "python -m unittest"},
+            {"id": "toolu_e1", "class": "edit", "name": "Edit", "path": "/p/src/a.py"},
+            {"id": "toolu_w1", "class": "write", "name": "Write", "path": "/p/src/c.py"},
+            {"id": "toolu_g1", "class": "search", "name": "Glob"},
+            {"id": "toolu_x1", "class": null, "name": "mcp__docs__lookup"}
+          ]
+        },
+        {"id": "toolu_sh1", "time": "2026-11-30T10:00:20.000Z", "role": "tool", "call_id": "toolu_sh1", "ok": false, "first_line": "Exit code 1"},
+        {"id": "toolu_e1", "time": "2026-11-30T10:00:20.000Z", "role": "tool", "call_id": "toolu_e1", "ok": true, "first_line": "The file /p/src/a.py has been updated."},
+        {"id": "toolu_w1", "time": "2026-11-30T10:00:20.000Z", "role": "tool", "call_id": "toolu_w1", "ok": true, "first_line": "File created successfully at: /p/src/c.py"},
+        {"id": "toolu_g1", "time": "2026-11-30T10:00:20.000Z", "role": "tool", "call_id": "toolu_g1", "ok": true, "first_line": "No files found"},
+        {"id": "toolu_x1", "time": "2026-11-30T10:00:20.000Z", "role": "tool", "call_id": "toolu_x1", "ok": true, "first_line": ""},
+        {
+          "id": "msg_a1_3", "time": "2026-11-30T10:00:30.000Z", "role": "agent", "model": "claude-opus-4-1",
+          "usage": {"input": 1, "output": 2, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 4400},
+          "text": "",
+          "tool_calls": [
+            {"id": "toolu_ag1", "class": "agent", "name": "Agent"},
+            {"id": "toolu_m1", "class": "message", "name": "SendMessage"}
+          ]
+        },
+        {"id": "toolu_ag1", "time": "2026-11-30T10:00:31.000Z", "role": "tool", "call_id": "toolu_ag1", "ok": true, "first_line": "x is 1"},
+        {"id": "toolu_m1", "time": "2026-11-30T10:00:31.000Z", "role": "tool", "call_id": "toolu_m1", "ok": true, "first_line": "Message sent"},
+        {
+          "id": "msg_a1_4", "time": "2026-11-30T10:00:40.000Z", "role": "agent", "model": "claude-opus-4-1",
+          "usage": {"input": 3, "output": 40, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 4500},
+          "text": "STATUS: READY (round 1)",
+          "tool_calls": [{"id": "toolu_h1", "class": "message", "name": "SubagentHandback"}]
+        },
+        {"id": "toolu_h1", "time": "2026-11-30T10:00:41.000Z", "role": "tool", "call_id": "toolu_h1", "ok": true, "first_line": "Handed back"}
+      ]
+    }
+  ]
+}

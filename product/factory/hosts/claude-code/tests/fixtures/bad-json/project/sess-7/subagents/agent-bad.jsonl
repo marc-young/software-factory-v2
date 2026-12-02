@@ -1,0 +1,2 @@
+{"type":"user","uuid":"u-bad-1","timestamp":"2026-11-30T16:05:00.000Z","message":{"role":"user","content":"Job: 006-s. Review round 1."}}
+{"type":"assistant","uuid":"u-bad-2","timestamp":"2026-11-30T16:05:01.000Z","message":{"id":"msg_bad_1","model":
