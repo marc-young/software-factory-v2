@@ -65,7 +65,9 @@ own with `python3 -B product/factory/bin/factory_contract.py`.
 
 The Job Ledger moves jobs: `python3 -B product/factory/bin/factory_ledger.py move <job> <stage>`.
 It refreshes a job's derived fields with `python3 -B product/factory/bin/factory_ledger.py sync <job>`.
+It saves a review with `python3 -B product/factory/bin/factory_ledger.py review <job> <reviewer>`, the review text on standard input.
 It prints a table of jobs with `python3 -B product/factory/bin/factory_ledger.py summary [job ...]`.
+It creates a job from an issue with `python3 -B product/factory/bin/factory_ledger.py create <issue>`.
 The Router records a job's reviewers: `python3 -B product/factory/bin/factory_route.py <job>`.
 
 ## Conventions

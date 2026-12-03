@@ -7,9 +7,20 @@ lock, and every save replaces the record atomically. The build -> gate move
 publishes the job branch: push, draft PR, changelog PR number. A sync
 refreshes the record's derived fields (intake, gate, reviews) from the job's
 files. A summary prints a table of jobs with their total cost; it refreshes
-each record in memory for display and saves nothing. Record-routing (a
-function the Router calls, no subcommand) saves a job's routed reviewers,
-only while the job is in intake and intake.md says DECISION: ACCEPT.
+each record in memory for display and saves nothing. A review saves a routed
+reviewer's review, read from standard input, as the current round's
+review-<reviewer>.md. Record-routing (a function the Router calls, no
+subcommand) saves a job's routed reviewers, only while the job is in intake
+and intake.md says DECISION: ACCEPT.
+
+A create makes the job for one forge issue (spec 003 User Story 2). It
+refuses, creating nothing, when the issue is not open, lacks the queue label,
+is a pull request or already has a job, or when no slot is free. Otherwise it
+reserves the next id (NNN-<slug>), adds the workspace .worktrees/<id> on
+factory/<id> at a freshly fetched origin/<base_branch> (spec 004), writes
+issue.md (the issue and only its author's and the operator's comments, quoted
+as data) and saves the record last, in intake at round 0. A failed step
+removes whatever the create made.
 
 Each pass through build, gate and review is one round. Every move into build
 starts a round: the round number goes up, round-<N>/ is created and the gate
@@ -21,12 +32,13 @@ back to build and raises round_limit to the current round plus max_rounds.
 
     python3 -B factory_ledger.py move <job> <stage>
     python3 -B factory_ledger.py sync <job>
+    python3 -B factory_ledger.py review <job> <reviewer>  < review text
     python3 -B factory_ledger.py summary [job ...]
     python3 -B factory_ledger.py create <issue>
 
 <job> is a job id or an issue number; <issue> is an issue number. Exit codes:
-0 moved, synced, summarized or created, 1 refused, 2 usage error (an unknown
-job or a non-numeric issue included).
+0 moved, synced, saved, summarized or created, 1 refused, 2 usage error (an
+unknown job or a non-numeric issue included).
 """
 
 import sys
@@ -1049,6 +1061,114 @@ TOTAL_NOTE = "(API-equivalent cost, factory agents only)"
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 NONE = "-"
 
+
+def all_jobs(jobs_dir):
+    """Every job folder (a direct subfolder holding job.json), by folder name."""
+    jobs_dir = Path(jobs_dir)
+    try:
+        folders = sorted(jobs_dir.iterdir(), key=lambda p: p.name)
+    except FileNotFoundError:
+        return []
+    except OSError as e:
+        raise Refusal(one_line(f"{jobs_dir}: cannot list: {e.strerror or e}")) from None
+    return [folder for folder in folders if (folder / RECORD).is_file()]
+
+
+def summary(jobs_dir, names):
+    """Each listed job's id and refreshed record, read without the lock; saves nothing.
+
+    With no names every job is listed; otherwise the named jobs, in the order
+    given, each once.
+    """
+    if names:
+        folders = []
+        for name in names:
+            folder = find_job(jobs_dir, name)
+            if folder not in folders:
+                folders.append(folder)
+    else:
+        folders = all_jobs(jobs_dir)
+    return [(folder.name, refresh(folder, read_record(folder))) for folder in folders]
+
+
+def is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def known_cost(record):
+    """The record's cost_usd when it is a number, else None."""
+    value = record.get("cost_usd")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def parse_time(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.strptime(value, TIME_FORMAT).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def elapsed(record, now):
+    """H:MM:SS from started_at to ended_at, or to now while the job is open."""
+    start = parse_time(record.get("started_at"))
+    ended = record.get("ended_at")
+    end = now if ended is None else parse_time(ended)
+    if start is None or end is None or end < start:
+        return NONE
+    seconds = int((end - start).total_seconds())
+    hours, rest = divmod(seconds, 3600)
+    return f"{hours}:{rest // 60:02d}:{rest % 60:02d}"
+
+
+def summary_row(job_id, record, now):
+    stage = record.get("stage")
+    pr = record.get("pr")
+    cost = known_cost(record)
+    return (
+        job_id,
+        str(record["issue"]) if is_int(record.get("issue")) else NONE,
+        stage if isinstance(stage, str) and stage else NONE,
+        str(record["round"]) if is_int(record.get("round")) else NONE,
+        f"#{pr}" if is_int(pr) else NONE,
+        NONE if cost is None else f"${cost:.2f}",
+        elapsed(record, now),
+    )
+
+
+def summary_lines(rows, now):
+    """The table, columns padded to line up, then the total line (FR-012)."""
+    table = [SUMMARY_HEADER] + [summary_row(job_id, record, now) for job_id, record in rows]
+    widths = [max(len(row[i]) for row in table) for i in range(len(SUMMARY_HEADER))]
+    lines = ["  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip()
+             for row in table]
+    total = sum(cost for cost in (known_cost(record) for _, record in rows) if cost is not None)
+    lines.append(f"total: ${total:.2f} {TOTAL_NOTE}")
+    return lines
+
+
+def run_summary(jobs_dir, names, out, err):
+    """The summary command: no configuration, no forge, no git, no writes."""
+    try:
+        lines = summary_lines(summary(jobs_dir, names), datetime.now(timezone.utc))
+    except UsageError as e:
+        print(one_line(f"{TOOL}: {e}"), file=err)
+        return 2
+    except Refusal as e:
+        print(one_line(f"{TOOL}: {e}"), file=err)
+        return 1
+    except Exception as e:  # constitution XII: one line, never a stack trace
+        print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
+        return 1
+    print("\n".join(lines), file=out)
+    return 0
+
+
+# ---- review ------------------------------------------------------------------
+
 def check_review(job_dir, record, reviewer, data):
     """FR-009: the checks before a save. Return (round, LF text, verdict)."""
     job_id = Path(job_dir).name
@@ -1165,6 +1285,13 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         description="Save a routed reviewer's review for the job's current round. "
                     "The review text is read from standard input.", out=out, err=err,
     )
+    review_parser.add_argument("job", help="a job id or an issue number")
+    review_parser.add_argument("reviewer", help="the routed reviewer's name")
+    summary_parser = commands.add_parser(
+        "summary", help="print a table of jobs",
+        description="Print a table of jobs and their total cost; saves nothing.",
+        out=out, err=err,
+    )
     summary_parser.add_argument("job", nargs="*",
                                 help="a job id or an issue number (default: every job)")
     create_parser = commands.add_parser(
@@ -1183,6 +1310,8 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         return 2
     if args.command == "sync":
         return run_sync(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, out, err)
+    if args.command == "summary":
+        return run_summary(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, out, err)
     if args.command == "review":
         return run_review(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, args.reviewer,
                           sys.stdin.buffer if inp is None else inp, out, err)
