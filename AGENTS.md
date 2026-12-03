@@ -64,6 +64,7 @@ contract in `product/factory/bin/factory_contract.py`. Run that check on its
 own with `python3 -B product/factory/bin/factory_contract.py`.
 
 The Job Ledger moves jobs: `python3 -B product/factory/bin/factory_ledger.py move <job> <stage>`.
+It refreshes a job's derived fields with `python3 -B product/factory/bin/factory_ledger.py sync <job>`.
 
 ## Conventions
 
