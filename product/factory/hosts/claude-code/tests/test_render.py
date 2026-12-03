@@ -152,14 +152,20 @@ class FreshnessTest(unittest.TestCase):
         self.assertEqual(code, 0, f"stale rendered files; render again:\n{err.getvalue()}")
 
     def test_rendered_reviewer_has_no_write_or_edit_tool(self):
-        # Spec 014 FR-003, on the file the host loads.
-        text = (PRODUCT_DIR / "claude" / "agents" / "reviewer-code.md").read_text(encoding="utf-8")
+        # Spec 014 FR-003, on every reviewer file the host loads.
         tool_classes = json.loads((ADAPTER_DIR / "adapter.json").read_text(encoding="utf-8"))["tool_classes"]
-        lines = text.split("\n")
-        tools_line = next(line for line in lines[1:lines.index("---", 1)] if line.startswith("tools:"))
-        tools = [t.strip() for t in tools_line.split(":", 1)[1].split(",")]
-        classes = {tool_classes[t] for t in tools}
-        self.assertEqual(classes, {"read", "search", "shell"})
+        paths = sorted((PRODUCT_DIR / "claude" / "agents").glob("reviewer-*.md"))
+        self.assertIn("reviewer-ux.md", [p.name for p in paths])
+        self.assertIn("reviewer-ui.md", [p.name for p in paths])
+        for path in paths:
+            with self.subTest(reviewer=path.name):
+                lines = path.read_text(encoding="utf-8").split("\n")
+                tools_line = next(
+                    line for line in lines[1:lines.index("---", 1)] if line.startswith("tools:")
+                )
+                tools = [t.strip() for t in tools_line.split(":", 1)[1].split(",")]
+                classes = {tool_classes[t] for t in tools}
+                self.assertEqual(classes, {"read", "search", "shell"})
 
 
 if __name__ == "__main__":
