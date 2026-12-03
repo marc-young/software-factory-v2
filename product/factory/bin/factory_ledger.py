@@ -4,12 +4,15 @@ A job record is <jobs dir>/<id>/job.json. A move checks the legal-move table,
 then the evidence that justifies the move, and either saves the new record or
 refuses with one line. Every read-modify-write runs under the job's exclusive
 lock, and every save replaces the record atomically. The build -> gate move
-publishes the job branch: push, draft PR, changelog PR number.
+publishes the job branch: push, draft PR, changelog PR number. A sync
+refreshes the record's derived fields (intake, gate, reviews) from the job's
+files.
 
     python3 -B factory_ledger.py move <job> <stage>
+    python3 -B factory_ledger.py sync <job>
 
-<job> is a job id or an issue number. Exit codes: 0 moved, 1 refused,
-2 usage error (an unknown job included).
+<job> is a job id or an issue number. Exit codes: 0 moved or synced,
+1 refused, 2 usage error (an unknown job included).
 """
 
 import sys
@@ -507,6 +510,124 @@ def move(jobs_dir, job, to, config, forge, project_root=None):
     return job_dir.name, record
 
 
+# ---- sync ------------------------------------------------------------------
+
+REVIEW_STAGES = STAGES[STAGES.index("review"):]
+VERDICTS = {"VERDICT: PASS": "PASS", "VERDICT: CHANGES": "CHANGES"}
+RESCOPED = {"yes": True, "no": False}
+
+
+def round_number(record):
+    """The record's round when it is an integer of 1 or more, else None."""
+    value = record.get("round")
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+        return value
+    return None
+
+
+def routed_names(record):
+    routed = record.get("routed")
+    return list(routed) if isinstance(routed, dict) else []
+
+
+def intake_fields(job_dir):
+    """The intake summary from intake.md's header; null for what isn't given."""
+    text = read_text(Path(job_dir) / "intake.md")
+    fields = header(text) if text is not None else {}
+    surfaces = fields.get("SURFACES")
+    if surfaces is not None:
+        if surfaces.lower() == "none":
+            surfaces = []
+        else:
+            surfaces = [item.strip() for item in surfaces.split(",") if item.strip()]
+    rescoped = fields.get("RESCOPED")
+    return {
+        "decision": fields.get("DECISION"),
+        "risk": fields.get("RISK"),
+        "surfaces": surfaces,
+        "rescoped": None if rescoped is None else RESCOPED.get(rescoped.lower()),
+    }
+
+
+def gate_verdict(job_dir, current):
+    """The GATE header of round-<current>/checks.md, or "" when there is none."""
+    if current is None:
+        return ""
+    text = read_text(Path(job_dir) / f"round-{current}" / "checks.md")
+    if text is None:
+        return ""
+    return header(text).get("GATE", "")
+
+
+def review_state(path):
+    try:
+        data = Path(path).read_bytes()
+    except FileNotFoundError:
+        return "pending"
+    except OSError as e:
+        raise Refusal(one_line(f"{path}: cannot read: {e.strerror or e}")) from None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return "invalid"
+    return VERDICTS.get(first_line(text), "invalid")
+
+
+def refresh(job_dir, record):
+    """Refresh the record's derived fields from the job's files (FR-011)."""
+    job_dir = Path(job_dir)
+    current = round_number(record)
+    reviews = record.get("stage") in REVIEW_STAGES
+    if reviews and current is None:
+        raise Refusal(one_line(
+            f"{job_dir.name}: the record has no round number "
+            f"(found {json.dumps(record.get('round'))}) to read reviews from"
+        ))
+    record["intake"] = intake_fields(job_dir)
+    record["gate"] = gate_verdict(job_dir, current)
+    if reviews:
+        folder = job_dir / f"round-{current}"
+        record["reviews"] = {name: review_state(folder / f"review-{name}.md")
+                             for name in routed_names(record)}
+    return record
+
+
+def sync(jobs_dir, job):
+    """Sync a job under its lock. Return the saved record, or raise Refusal."""
+    job_dir = find_job(jobs_dir, job)
+    with job_lock(job_dir):
+        record = refresh(job_dir, read_record(job_dir))
+        save_record(job_dir, record)
+    return job_dir.name, record
+
+
+def sync_line(job_id, record):
+    """<id>: <stage> (round <n>) gate:<gate> <reviewer>:<state> ... (FR-012)."""
+    reviews = record.get("reviews")
+    reviews = reviews if isinstance(reviews, dict) else {}
+    parts = [f"{job_id}: {record.get('stage')} (round {record.get('round', 0)})",
+             f"gate:{record.get('gate') or '-'}"]
+    parts += [f"{name}:{reviews.get(name) or '-'}" for name in routed_names(record)]
+    return " ".join(parts)
+
+
+def run_sync(jobs_dir, job, out, err):
+    """The sync command: no configuration, no forge, no git."""
+    try:
+        job_id, record = sync(jobs_dir, job)
+    except UsageError as e:
+        print(one_line(f"{TOOL}: {e}"), file=err)
+        return 2
+    except Refusal as e:
+        print(one_line(f"{TOOL}: {e}"), file=err)
+        return 1
+    except Exception as e:  # constitution XII: one line, never a stack trace
+        print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
+        return 1
+    print(sync_line(job_id, record), file=out)
+    return 0
+
+
 # ---- command line ------------------------------------------------------------
 
 class Parser(argparse.ArgumentParser):
@@ -536,10 +657,17 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
     )
     move_parser.add_argument("job", help="a job id or an issue number")
     move_parser.add_argument("stage", help="the stage to move to")
+    sync_parser = commands.add_parser(
+        "sync", help="refresh a job's derived fields",
+        description="Refresh a job's derived fields from its files.", out=out, err=err,
+    )
+    sync_parser.add_argument("job", help="a job id or an issue number")
     try:
         args = parser.parse_args(argv)
     except SystemExit as e:
         return e.code
+    if args.command == "sync":
+        return run_sync(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, out, err)
     try:
         config = factory_config.load(
             TOOL, shipped_path, local_path,
