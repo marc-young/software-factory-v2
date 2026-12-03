@@ -1,4 +1,4 @@
-# 0008: The approver agent definition
+# 0009: The approver agent definition
 
 ## Context
 
@@ -8,7 +8,7 @@ every condition of scenario 1 holds; escalate on each sensitive category, on
 any change to how the factory judges or measures itself, and on hidden product
 decisions; and decide update issues by the clean-update test. It carries the
 shared contract verbatim (ADR 0005) and follows the pattern of the spec-writer
-definition (ADR 0007). The spec leaves open how the definition names the
+definition (ADR 0008). The spec leaves open how the definition names the
 judges and the updater's artefacts, most of which are not built in `product/`
 yet; what counts as the spot-check; how the template shows a section that only
 an ESCALATE has; and what the tests can prove.
@@ -20,7 +20,7 @@ an ESCALATE has; and what the tests can prove.
    next-action operation's decision code", "the upstream pin", "the permission
    allowlist or ignore file" and so on, never a path. Their paths in
    `product/` aren't settled, and a path list would go stale as each one is
-   built. ADR 0007 made the same choice for the updater.
+   built. ADR 0008 made the same choice for the updater.
 2. **The spot-check.** "Spot-checked at least one itself" means reading the
    code that meets a criterion, or running a command in the workspace (the
    project's checks or tests). The shell is otherwise read-only, and Python

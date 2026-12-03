@@ -1,4 +1,4 @@
-# 0007: The spec-writer agent definition
+# 0008: The spec-writer agent definition
 
 ## Context
 

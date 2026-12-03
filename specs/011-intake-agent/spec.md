@@ -43,11 +43,18 @@ injection attempt) and check the decision header.
    conflicts, and names any manual files and manual steps the issue lists,
    which a human applies. Applied steps need no human: the updater makes
    them.
+8. **Given** the main checkout is behind the remote base, and the work the
+   issue depends on has merged there, **Then** Intake sees that work, because
+   it reads the code in the job's workspace, and does not ask the author
+   about it.
 
 ## Requirements *(mandatory)*
 
 - **FR-001**: Intake MUST have no shell. It reads only with file read and
-  search tools, under the repository root.
+  search tools, under the repository root. It judges the project's code by
+  the job's workspace, which is at the latest remote base (004), never by the
+  main checkout, which may be behind it. From the main checkout it reads only
+  the job folder and the local intake additions (FR-008).
 - **FR-002**: The intake file MUST begin with four header lines, then a blank
   line:
   ```

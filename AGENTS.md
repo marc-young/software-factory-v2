@@ -88,7 +88,11 @@ The Job Ledger moves jobs: `python3 -B product/factory/bin/factory_ledger.py mov
   when it opens the PR (spec 021 FR-009).
 - When an implementation decision isn't settled by the specs or this file,
   record it in `product/docs/decisions/NNNN-<slug>.md` (context, decision,
-  consequences), and list it in your build report.
+  consequences), and list it in your build report. `NNNN` is the number of
+  the issue your job builds, padded to four digits (issue #7 →
+  `0007-<slug>.md`), never "the next free number": jobs run side by side, so
+  two of them would pick the same one. Put all of one job's decisions in its
+  one record. To refer to another record, use its number (`ADR 0005`).
 
 ## Software factory
 
