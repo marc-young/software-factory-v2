@@ -16,11 +16,22 @@ and intake.md says DECISION: ACCEPT.
 A create makes the job for one forge issue (spec 003 User Story 2). It
 refuses, creating nothing, when the issue is not open, lacks the queue label,
 is a pull request or already has a job, or when no slot is free. Otherwise it
-reserves the next id (NNN-<slug>), adds the workspace .worktrees/<id> on
-factory/<id> at a freshly fetched origin/<base_branch> (spec 004), writes
-issue.md (the issue and only its author's and the operator's comments, quoted
-as data) and saves the record last, in intake at round 0. A failed step
-removes whatever the create made.
+reserves the next id (NNN-<slug>), makes sure the main checkout's git ignores
+.worktrees/ (adding /.worktrees/ to its local exclude file when it doesn't),
+adds the workspace .worktrees/<id> on factory/<id> at a freshly fetched
+origin/<base_branch> (spec 004), writes issue.md (the issue and only its
+author's and the operator's comments, quoted as data) and saves the record
+last, in intake at round 0. A failed step removes whatever the create made.
+
+The moves in RESET_MOVES (intake -> spec, needs-info -> intake) fetch the base
+again and reset the workspace, on factory/<id>, to the new origin/<base>
+before anything is saved (spec 004). After a move to a terminal stage is
+saved, the Ledger cleans the job up: it force-removes the worktree
+.worktrees/<id>, prunes stale registrations and deletes the local branch
+factory/<id>. A cleanup never fails the move; it prints at most one warning
+line on stderr. The cleanup command does the same for every terminal job,
+prints only warnings and always exits 0, so a later run retries what an
+earlier one left behind.
 
 Each pass through build, gate and review is one round. Every move into build
 starts a round: the round number goes up, round-<N>/ is created and the gate
@@ -35,10 +46,12 @@ back to build and raises round_limit to the current round plus max_rounds.
     python3 -B factory_ledger.py review <job> <reviewer>  < review text
     python3 -B factory_ledger.py summary [job ...]
     python3 -B factory_ledger.py create <issue>
+    python3 -B factory_ledger.py cleanup
 
 <job> is a job id or an issue number; <issue> is an issue number. Exit codes:
-0 moved, synced, saved, summarized or created, 1 refused, 2 usage error (an
-unknown job or a non-numeric issue included).
+0 moved, synced, saved, summarized, created or cleaned up, 1 refused, 2 usage
+error (an unknown job or a non-numeric issue included). cleanup exits 0 even
+with warnings.
 """
 
 import sys
@@ -88,6 +101,9 @@ LEGAL_MOVES = {
     "rejected": (),
 }
 
+# 004 FR-001: the moves that put the workspace at a freshly fetched origin/<base>.
+RESET_MOVES = (("intake", "spec"), ("needs-info", "intake"))
+
 INTAKE_DECISIONS = {"spec": "ACCEPT", "needs-info": "NEEDS-INFO", "rejected": "REJECT"}
 DECISION = "decision.md"
 CHANGES = "VERDICT: CHANGES"
@@ -103,7 +119,12 @@ REMOTE = "origin"
 
 
 class Refusal(Exception):
-    """A refused move. Its message is the one line to print."""
+    """A refused move. Its message is the one line to print.
+
+    A failed git command also carries git's own one-line error as detail.
+    """
+
+    detail = ""
 
 
 class UsageError(Exception):
@@ -303,7 +324,9 @@ def git(workspace, *args, check=True):
         raise Refusal(one_line(f"cannot run git: {e.strerror or e}")) from None
     if check and done.returncode != 0:
         detail = one_line(done.stderr.decode("utf-8", "replace")) or f"exit {done.returncode}"
-        raise Refusal(one_line(f"git {args[0]} failed in {workspace}: {detail}"))
+        error = Refusal(one_line(f"git {args[0]} failed in {workspace}: {detail}"))
+        error.detail = detail
+        raise error
     return done.returncode, done.stdout
 
 
@@ -403,8 +426,22 @@ class Move:
         if not path.is_absolute():
             path = self.project_root / path
         if not path.is_dir():
-            self.refuse(f"workspace {path} does not exist")
+            self.refuse(f"workspace {path.as_posix()} does not exist")
         return path
+
+    def reset_workspace(self):
+        """004 FR-001: put the workspace, on factory/<id>, at a freshly fetched origin/<base>."""
+        workspace = self.workspace().as_posix()
+        code, out = git(workspace, "symbolic-ref", "-q", "--short", "HEAD", check=False)
+        if code != 0:
+            self.refuse(f"workspace {workspace} has a detached HEAD; it must be on {self.branch}")
+        found = out.decode("utf-8", "replace").strip()
+        if found != self.branch:
+            self.refuse(f"workspace {workspace} is on branch {found}; it must be on {self.branch}")
+        base = self.config["base_branch"]
+        remote_ref = f"refs/remotes/{REMOTE}/{base}"
+        git(workspace, "fetch", "-q", REMOTE, f"+refs/heads/{base}:{remote_ref}")
+        git(workspace, "reset", "-q", "--hard", remote_ref)
 
     def run(self):
         """Check the move and make it. Return the new record."""
@@ -427,6 +464,8 @@ class Move:
             cause = self.check_feedback()
         else:
             self.refuse(f"{self.stage} -> {self.to} is not supported yet")
+        if (self.stage, self.to) in RESET_MOVES:
+            self.reset_workspace()
         # Every check has passed: from here on the move only writes.
         if self.to == "needs-human" and escalation is not None:
             write_text(self.job_dir / DECISION, f"ESCALATE\n\n## Why\n{escalation}\n")
@@ -670,7 +709,11 @@ class Move:
 
 
 def move(jobs_dir, job, to, config, forge, project_root=None):
-    """Move a job under its lock. Return the saved record, or raise Refusal."""
+    """Move a job under its lock, or raise Refusal.
+
+    Return the job id, the saved record and the cleanup's warning (None when
+    there is none). A job saved in a terminal stage is cleaned up after the save.
+    """
     jobs_dir = Path(jobs_dir)
     project_root = jobs_dir.parent.parent if project_root is None else project_root
     job_dir = find_job(jobs_dir, job)
@@ -678,7 +721,82 @@ def move(jobs_dir, job, to, config, forge, project_root=None):
         record = read_record(job_dir)
         record = Move(job_dir, record, to, config, forge, project_root).run()
         save_record(job_dir, record)
-    return job_dir.name, record
+    warning = cleanup(project_root, job_dir.name) if record["stage"] in TERMINAL else None
+    return job_dir.name, record, warning
+
+
+# ---- cleanup ---------------------------------------------------------------
+
+def cleanup(project_root, job_id):
+    """004 FR-003: remove a job's worktree and local branch. Never raises.
+
+    Works only on <project root>/.worktrees/<id> and factory/<id>, never on the
+    record's workspace. Return None, or the one warning line.
+    """
+    try:
+        return clean_up(Path(project_root).resolve(), job_id)
+    except Exception as e:
+        return one_line(f"couldn't clean up job {job_id}: {type(e).__name__}: {e}")
+
+
+def same_path(a, b):
+    return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(Path(b).resolve()))
+
+
+def clean_up(root, job_id):
+    if job_id in ("", ".", "..") or Path(job_id).name != job_id:
+        return f"couldn't clean up job {job_id}: not a job id"
+    path = root / WORKTREES / job_id
+    shown = path.as_posix()
+    main = root.as_posix()
+    code, out = git(main, "worktree", "list", "--porcelain", check=False)
+    repository = code == 0
+    registered = repository and any(
+        same_path(line[len("worktree "):], path)
+        for line in out.decode("utf-8", "replace").splitlines()
+        if line.startswith("worktree ")
+    )
+    if registered and (path.exists() or path.is_symlink()):
+        try:
+            git(main, "worktree", "remove", "--force", shown)
+        except Refusal as e:
+            return one_line(f"couldn't remove worktree {shown} ({e.detail or e}); close any "
+                            f"terminal, editor or file browser using it")
+    elif not registered and (path.exists() or path.is_symlink()):
+        if path.is_symlink() or not path.is_dir() or any(path.iterdir()):
+            return f"{shown} is not a registered worktree and is not empty; left it in place"
+        path.rmdir()
+    if not repository:
+        return None
+    git(main, "worktree", "prune")
+    branch = f"factory/{job_id}"
+    code, _ = git(main, "rev-parse", "-q", "--verify", f"refs/heads/{branch}", check=False)
+    if code == 0:
+        git(main, "branch", "-q", "-D", branch)
+    return None
+
+
+def sweep(jobs_dir, project_root, err):
+    """Clean up every terminal job, in job-id order; print each warning."""
+    for folder in all_jobs(jobs_dir):
+        try:
+            record = read_record(folder)
+        except Refusal:
+            continue
+        if record.get("stage") in TERMINAL:
+            warning = cleanup(project_root, folder.name)
+            if warning:
+                print(one_line(f"{TOOL}: {warning}"), file=err)
+
+
+def run_cleanup(jobs_dir, err):
+    """The cleanup command: no configuration, no forge; exits 0 even with warnings."""
+    jobs_dir = Path(jobs_dir)
+    try:
+        sweep(jobs_dir, jobs_dir.parent.parent, err)
+    except Exception as e:  # never blocks: one line, never a stack trace
+        print(one_line(f"{TOOL}: {e}"), file=err)
+    return 0
 
 
 # ---- create ----------------------------------------------------------------
@@ -814,6 +932,7 @@ class Creation:
         path = self.root / WORKTREES / job_id
         if path.exists() or path.is_symlink():
             raise Refusal(f"workspace {path.as_posix()} already exists")
+        self.ignore_workspaces(job_id)
         remote_ref = f"refs/remotes/{REMOTE}/{self.base}"
         git(self.root, "fetch", "-q", REMOTE, f"+refs/heads/{self.base}:{remote_ref}")
         self.branch = f"factory/{job_id}"
@@ -824,6 +943,30 @@ class Creation:
             path.as_posix(), remote_ref)
         # Only a worktree this run added is ever removed by roll_back.
         self.workspace = path
+
+    def ignore_workspaces(self, job_id):
+        """004 scenario 4: the main checkout's git ignores .worktrees/.
+
+        When it doesn't yet, /.worktrees/ is appended to the repository's local
+        exclude file; a tracked file is never edited.
+        """
+        root = self.root.as_posix()
+        code, _ = git(root, "check-ignore", "-q", f"{WORKTREES}/{job_id}", check=False)
+        if code == 0:
+            return
+        if code != 1:
+            raise Refusal(f"git check-ignore failed in {root}: exit {code}")
+        exclude = Path(git_text(root, "rev-parse", "--git-path", "info/exclude"))
+        if not exclude.is_absolute():
+            exclude = self.root / exclude
+        try:
+            data = exclude.read_bytes() if exclude.exists() else b""
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            with open(exclude, "a", encoding="utf-8", newline="\n") as f:
+                f.write(("\n" if data and not data.endswith(b"\n") else "") + f"/{WORKTREES}/\n")
+        except OSError as e:
+            raise Refusal(one_line(f"{exclude.as_posix()}: cannot write: "
+                                   f"{e.strerror or e}")) from None
 
     def roll_back(self):
         """Remove the worktree, the branch this run made and the job folder."""
@@ -1301,6 +1444,12 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         out=out, err=err,
     )
     create_parser.add_argument("issue", help="an issue number")
+    commands.add_parser(
+        "cleanup", help="clean up every terminal job",
+        description="Remove the worktree and local branch of every job in a terminal stage. "
+                    "Prints only warnings and always exits 0.",
+        out=out, err=err,
+    )
     try:
         args = parser.parse_args(argv)
     except SystemExit as e:
@@ -1315,6 +1464,9 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
     if args.command == "review":
         return run_review(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, args.reviewer,
                           sys.stdin.buffer if inp is None else inp, out, err)
+    if args.command == "cleanup":
+        return run_cleanup(JOBS_DIR if jobs_dir is None else jobs_dir, err)
+    warning = None
     try:
         config = factory_config.load(
             TOOL, shipped_path, local_path,
@@ -1326,8 +1478,8 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
             job_id, record = create(JOBS_DIR if jobs_dir is None else jobs_dir,
                                     int(args.issue), config, forge)
         else:
-            job_id, record = move(JOBS_DIR if jobs_dir is None else jobs_dir,
-                                  args.job, args.stage, config, forge)
+            job_id, record, warning = move(JOBS_DIR if jobs_dir is None else jobs_dir,
+                                           args.job, args.stage, config, forge)
     except UsageError as e:
         print(one_line(f"{TOOL}: {e}"), file=err)
         return 2
@@ -1341,6 +1493,8 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
         return 1
     print(f"{job_id}: {record['stage']} (round {record.get('round', 0)})", file=out)
+    if warning:
+        print(one_line(f"{TOOL}: {warning}"), file=err)
     return 0
 
 
