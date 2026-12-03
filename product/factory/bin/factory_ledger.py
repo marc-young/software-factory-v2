@@ -6,7 +6,8 @@ refuses with one line. Every read-modify-write runs under the job's exclusive
 lock, and every save replaces the record atomically. The build -> gate move
 publishes the job branch: push, draft PR, changelog PR number. A sync
 refreshes the record's derived fields (intake, gate, reviews) from the job's
-files.
+files. A review saves a routed reviewer's review, read from standard input,
+as the current round's review-<reviewer>.md.
 
 Each pass through build, gate and review is one round. Every move into build
 starts a round: the round number goes up, round-<N>/ is created and the gate
@@ -18,8 +19,9 @@ back to build and raises round_limit to the current round plus max_rounds.
 
     python3 -B factory_ledger.py move <job> <stage>
     python3 -B factory_ledger.py sync <job>
+    python3 -B factory_ledger.py review <job> <reviewer>  < review text
 
-<job> is a job id or an issue number. Exit codes: 0 moved or synced,
+<job> is a job id or an issue number. Exit codes: 0 moved, synced or saved,
 1 refused, 2 usage error (an unknown job included).
 """
 
@@ -780,6 +782,85 @@ def run_sync(jobs_dir, job, out, err):
     return 0
 
 
+# ---- review ------------------------------------------------------------------
+
+def check_review(job_dir, record, reviewer, data):
+    """FR-009: the checks before a save. Return (round, LF text, verdict)."""
+    job_id = Path(job_dir).name
+    stage = record.get("stage")
+    if stage != "review":
+        raise Refusal(one_line(f"{job_id}: the job is in {stage}; a review needs the job "
+                               f"in review"))
+    routed = routed_names(record)
+    if reviewer not in routed:
+        names = ", ".join(routed) or "none"
+        raise Refusal(one_line(f"{job_id}: reviewer {reviewer} is not routed (routed: "
+                               f"{names}); a review needs a routed reviewer"))
+    current = round_number(record)
+    if current is None:
+        raise Refusal(one_line(f"{job_id}: the record has no round number (found "
+                               f"{json.dumps(record.get('round'))}) to save the review in"))
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Refusal(f"{job_id}: the review text is not UTF-8") from None
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    line = first_line(text)
+    if line not in VERDICTS:
+        found = f"'{line}'" if line else "empty"
+        needed = " or ".join(VERDICTS)
+        raise Refusal(one_line(f"{job_id}: the review's first line is {found}; a review "
+                               f"needs {needed}"))
+    return current, text, VERDICTS[line]
+
+
+def write_review(path, text):
+    """Write the review to a temporary file, then replace the review file with it."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="review.", suffix=".tmp")
+    try:
+        with open(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except OSError as e:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise Refusal(one_line(f"{path}: cannot save: {e.strerror or e}")) from None
+
+
+def save_review(jobs_dir, job, reviewer, data):
+    """Save a review under the job's lock. Return (path, verdict), or raise Refusal."""
+    job_dir = find_job(jobs_dir, job)
+    with job_lock(job_dir):
+        current, text, verdict = check_review(job_dir, read_record(job_dir), reviewer, data)
+        folder = job_dir / f"round-{current}"
+        try:
+            folder.mkdir(exist_ok=True)
+        except OSError as e:
+            raise Refusal(one_line(f"{folder}: cannot create: {e.strerror or e}")) from None
+        path = folder / f"review-{reviewer}.md"
+        write_review(path, text)
+    return path.resolve(), verdict
+
+
+def run_review(jobs_dir, job, reviewer, inp, out, err):
+    """The review command: no configuration, no forge, no git."""
+    try:
+        path, verdict = save_review(jobs_dir, job, reviewer, inp.read())
+    except UsageError as e:
+        print(one_line(f"{TOOL}: {e}"), file=err)
+        return 2
+    except Refusal as e:
+        print(one_line(f"{TOOL}: {e}"), file=err)
+        return 1
+    except Exception as e:  # constitution XII: one line, never a stack trace
+        print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
+        return 1
+    print(f"{path}: VERDICT: {verdict}", file=out)
+    return 0
+
+
 # ---- command line ------------------------------------------------------------
 
 class Parser(argparse.ArgumentParser):
@@ -797,7 +878,7 @@ class Parser(argparse.ArgumentParser):
 
 
 def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir=None,
-         forge=None, out=None, err=None):
+         forge=None, out=None, err=None, inp=None):
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
     parser = Parser(prog=TOOL, description="The Job Ledger: move jobs between stages.",
@@ -814,12 +895,22 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         description="Refresh a job's derived fields from its files.", out=out, err=err,
     )
     sync_parser.add_argument("job", help="a job id or an issue number")
+    review_parser = commands.add_parser(
+        "review", help="save a reviewer's review, read from standard input",
+        description="Save a routed reviewer's review for the job's current round. "
+                    "The review text is read from standard input.", out=out, err=err,
+    )
+    review_parser.add_argument("job", help="a job id or an issue number")
+    review_parser.add_argument("reviewer", help="the routed reviewer's name")
     try:
         args = parser.parse_args(argv)
     except SystemExit as e:
         return e.code
     if args.command == "sync":
         return run_sync(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, out, err)
+    if args.command == "review":
+        return run_review(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, args.reviewer,
+                          sys.stdin.buffer if inp is None else inp, out, err)
     try:
         config = factory_config.load(
             TOOL, shipped_path, local_path,
