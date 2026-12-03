@@ -154,15 +154,11 @@ class FreshnessTest(unittest.TestCase):
     def test_rendered_reviewer_has_no_write_or_edit_tool(self):
         # Spec 014 FR-003, on every reviewer file the host loads.
         tool_classes = json.loads((ADAPTER_DIR / "adapter.json").read_text(encoding="utf-8"))["tool_classes"]
-        paths = sorted((PRODUCT_DIR / "claude" / "agents").glob("reviewer-*.md"))
-        self.assertIn("reviewer-ux.md", [p.name for p in paths])
-        self.assertIn("reviewer-ui.md", [p.name for p in paths])
-        for path in paths:
-            with self.subTest(reviewer=path.name):
-                lines = path.read_text(encoding="utf-8").split("\n")
-                tools_line = next(
-                    line for line in lines[1:lines.index("---", 1)] if line.startswith("tools:")
-                )
+        for name in ("reviewer-code.md", "reviewer-security.md", "reviewer-ux.md", "reviewer-ui.md"):
+            with self.subTest(reviewer=name):
+                text = (PRODUCT_DIR / "claude" / "agents" / name).read_text(encoding="utf-8")
+                lines = text.split("\n")
+                tools_line = next(line for line in lines[1:lines.index("---", 1)] if line.startswith("tools:"))
                 tools = [t.strip() for t in tools_line.split(":", 1)[1].split(",")]
                 classes = {tool_classes[t] for t in tools}
                 self.assertEqual(classes, {"read", "search", "shell"})

@@ -8,6 +8,14 @@ publishes the job branch: push, draft PR, changelog PR number. A sync
 refreshes the record's derived fields (intake, gate, reviews) from the job's
 files.
 
+Each pass through build, gate and review is one round. Every move into build
+starts a round: the round number goes up, round-<N>/ is created and the gate
+and review fields are cleared. A gate failure or a review that asks for
+changes goes back to build, except in the last round (round >= round_limit),
+where it goes to needs-human and the Ledger escalates: it writes decision.md,
+ESCALATE then a ## Why section. Feedback newer than decision.md moves the job
+back to build and raises round_limit to the current round plus max_rounds.
+
     python3 -B factory_ledger.py move <job> <stage>
     python3 -B factory_ledger.py sync <job>
 
@@ -27,6 +35,7 @@ import re
 import subprocess
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import factory_config
@@ -61,6 +70,9 @@ LEGAL_MOVES = {
 }
 
 INTAKE_DECISIONS = {"spec": "ACCEPT", "needs-info": "NEEDS-INFO", "rejected": "REJECT"}
+DECISION = "decision.md"
+CHANGES = "VERDICT: CHANGES"
+FEEDBACK_FILE = re.compile(r"^feedback-(\d+)\.md$")
 HEADER_LINE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):\s*(.*?)\s*$")
 READY_LINE = re.compile(r"^STATUS: READY \(round (\d+)\)$")
 NO_ROUND_LINE = re.compile(r"^STATUS: READY\s*$")
@@ -222,6 +234,20 @@ def first_line(text):
     return lines[0] if lines else ""
 
 
+def utc_now():
+    """The current time as ISO 8601 UTC, to the second."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def write_text(path, text):
+    """Write a job file as UTF-8 with LF line endings."""
+    try:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    except OSError as e:
+        raise Refusal(one_line(f"{path}: cannot write: {e.strerror or e}")) from None
+
+
 def spec_title(text):
     """The spec's first '# ' heading, or an empty string."""
     for line in text.lstrip("﻿").splitlines():
@@ -367,14 +393,140 @@ class Move:
             self.refuse(f"{self.stage} -> {self.to} is not a legal transition")
         if self.stage == "gate":
             self.check_gate_commit()
+        cause = escalation = None
         if self.stage == "intake":
             self.check_intake_decision()
         elif (self.stage, self.to) == ("build", "gate"):
             self.publish()
+        elif (self.stage, self.to) == ("spec", "build"):
+            cause = self.check_spec()
+        elif (self.stage, self.to) in (("gate", "build"), ("gate", "needs-human")):
+            cause, escalation = self.check_gate_failure()
+        elif (self.stage, self.to) in (("review", "build"), ("review", "needs-human")):
+            cause, escalation = self.check_review_changes()
+        elif (self.stage, self.to) == ("needs-human", "build"):
+            cause = self.check_feedback()
         else:
             self.refuse(f"{self.stage} -> {self.to} is not supported yet")
+        # Every check has passed: from here on the move only writes.
+        if self.to == "needs-human" and escalation is not None:
+            write_text(self.job_dir / DECISION, f"ESCALATE\n\n## Why\n{escalation}\n")
+        if self.to == "build":
+            self.start_round(cause)
         self.record["stage"] = self.to
+        ended = self.to in TERMINAL or self.to in WAITING
+        self.record["ended_at"] = utc_now() if ended else None
+        self.next_state()["resumed"] = []
         return self.record
+
+    def next_state(self):
+        """The record's next object (FR-015), created empty when it has none."""
+        if not isinstance(self.record.get("next"), dict):
+            self.record["next"] = {"running": [], "live": [], "resumed": [], "cause": ""}
+        return self.record["next"]
+
+    def start_round(self, cause):
+        """FR-006: the next round number, its folder, cleared gate and reviews.
+
+        The round number is checked before: by check_spec, or by self.round.
+        """
+        number = self.record.get("round", 0) + 1
+        folder = self.job_dir / f"round-{number}"
+        try:
+            folder.mkdir(exist_ok=True)
+        except OSError as e:
+            self.refuse(f"{folder}: cannot create: {e.strerror or e}")
+        self.record["round"] = number
+        self.record["gate"] = None
+        self.record["reviews"] = {}
+        self.next_state()["cause"] = cause
+
+    def round_limit(self):
+        value = self.record.get("round_limit")
+        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+            self.refuse(f"the record has no valid round_limit (found {json.dumps(value)})")
+        return value
+
+    def check_last_round(self):
+        """FR-005: a failure goes to needs-human in the last round, else to build."""
+        current, limit = self.round, self.round_limit()
+        if current >= limit and self.to == "build":
+            self.refuse(f"round {current} of {limit} is the last round; go to needs-human")
+        if current < limit and self.to == "needs-human":
+            self.refuse(f"round {current} of {limit} is not the last round; go to build")
+        return current, limit
+
+    def check_spec(self):
+        """spec -> build: the spec file exists. Round 1 gets the first round_limit."""
+        if read_text(self.job_dir / "spec.md") is None:
+            self.refuse("no spec file spec.md; build needs the spec")
+        value = self.record.get("round", 0)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            self.refuse(f"the record has no valid round number (found {json.dumps(value)})")
+        limit = self.record.get("round_limit")
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            self.record["round_limit"] = self.config["max_rounds"]
+        return "spec"
+
+    def check_gate_failure(self):
+        """gate -> build / needs-human: the round's gate record says FAIL."""
+        name = f"round-{self.round}/checks.md"
+        found = header(read_text(self.job_dir / name)).get("GATE")
+        if found is None:
+            self.refuse(f"gate record {name} has no GATE header; {self.to} needs GATE: FAIL")
+        words = found.split()
+        if not words or words[0] != "FAIL":
+            self.refuse(f"gate record {name} says GATE: {found}; {self.to} needs GATE: FAIL")
+        current, limit = self.check_last_round()
+        why = (f"The gate failed in the last round (round {current} of {limit}). "
+               f"The gate record is {name}.")
+        return "gate", why
+
+    def check_review_changes(self):
+        """review -> build / needs-human: a routed reviewer asked for changes."""
+        current = self.round
+        routed = self.record.get("routed")
+        changes = []
+        for name in routed if isinstance(routed, dict) else ():
+            text = read_text(self.job_dir / f"round-{current}" / f"review-{name}.md")
+            if text is not None and first_line(text) == CHANGES:
+                changes.append(name)
+        if not changes:
+            self.refuse(
+                f"no routed reviewer asked for changes in round {current}; "
+                f"{self.to} needs a review that says {CHANGES}"
+            )
+        current, limit = self.check_last_round()
+        files = ", ".join(f"round-{current}/review-{name}.md" for name in changes)
+        why = (f"Reviewers asked for changes in the last round (round {current} of {limit}): "
+               f"{', '.join(changes)}. Their reviews: {files}.")
+        return "review", why
+
+    def check_feedback(self):
+        """needs-human -> build: the newest feedback file is newer than decision.md."""
+        newest = None
+        try:
+            names = [p.name for p in self.job_dir.iterdir()]
+        except OSError as e:
+            self.refuse(f"{self.job_dir}: cannot list: {e.strerror or e}")
+        for name in names:
+            match = FEEDBACK_FILE.match(name)
+            if match and (newest is None or int(match.group(1)) > newest[0]):
+                newest = (int(match.group(1)), name)
+        if newest is None:
+            self.refuse(f"no feedback file feedback-<k>.md; build needs feedback newer than "
+                        f"{DECISION}")
+        decision = self.job_dir / DECISION
+        if not decision.is_file():
+            self.refuse(f"no decision file {DECISION}; build needs feedback newer than it")
+        try:
+            newer = (self.job_dir / newest[1]).stat().st_mtime_ns > decision.stat().st_mtime_ns
+        except OSError as e:
+            self.refuse(f"cannot read the modification times: {e.strerror or e}")
+        if not newer:
+            self.refuse(f"{newest[1]} is not newer than {DECISION}; build needs newer feedback")
+        self.record["round_limit"] = self.round + self.config["max_rounds"]
+        return f"feedback-{newest[0]}"
 
     def check_intake_decision(self):
         needed = INTAKE_DECISIONS[self.to]
