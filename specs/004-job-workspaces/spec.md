@@ -7,22 +7,34 @@
 
 ## User Scenarios & Testing *(mandatory)*
 
-### User Story 1 - Each accepted job gets its own checkout (Priority: P1)
+### User Story 1 - Each job gets its own checkout (Priority: P1)
 
-When intake accepts a job, the Ledger fetches the base branch and creates an
+When a job is created, the Ledger fetches the base branch and creates an
 isolated workspace on a new branch `factory/<job-id>`, starting from the latest
-remote base. All of the job's code work happens there, so jobs never disturb
-each other or the user's main checkout.
+remote base. Intake reads the code there, so it judges the issue against the
+latest base, not against a main checkout that may be behind it. All of the
+job's code work happens there too, so jobs never disturb each other or the
+user's main checkout.
 
-**Independent Test**: accept a fixture job in a temporary repository and check
-the workspace, its branch and its start commit.
+**Independent Test**: create a fixture job in a temporary repository whose
+main checkout is behind its remote, and check the workspace, its branch and its
+start commit; then move it through intake and check the workspace is at the
+remote base again.
 
 **Acceptance Scenarios**:
 
-1. **Given** an accepted job, **When** it moves to spec, **Then** a workspace
-   exists at the job's recorded path inside the main checkout, on branch
-   `factory/<job-id>`, at `origin/<base>`.
-2. **Given** the workspace folder, **Then** version control ignores it, so it
+1. **Given** a new job, **When** it is created, **Then** a workspace exists at
+   the job's recorded path inside the main checkout, on branch
+   `factory/<job-id>`, at a freshly fetched `origin/<base>`, even when the
+   main checkout's base branch is behind it.
+2. **Given** a job in intake or needs-info, **When** it moves needs-info →
+   intake or intake → spec, **Then** the Ledger fetches the base again and
+   puts the workspace at the new `origin/<base>`. The workspace has no commits
+   of its own before spec, so nothing is lost.
+3. **Given** creating the workspace fails, **When** a job is created, **Then**
+   creation is refused with one line and leaves no job folder, branch or
+   workspace behind.
+4. **Given** the workspace folder, **Then** version control ignores it, so it
    never shows up as a change in the main checkout.
 
 ---
@@ -55,8 +67,10 @@ queue run.
 
 ## Requirements *(mandatory)*
 
-- **FR-001**: The workspace MUST be created only by the intake → spec move,
-  from a freshly fetched `origin/<base>`.
+- **FR-001**: The workspace MUST be created only by job creation (003 US2),
+  from a freshly fetched `origin/<base>`. The needs-info → intake and
+  intake → spec moves MUST put it at a freshly fetched `origin/<base>` again.
+  Before spec, nothing writes to it.
 - **FR-002**: The branch name MUST be `factory/<job-id>`. The Ledger pushes
   only this branch (002 FR-014); no agent pushes.
 - **FR-003**: Cleanup MUST run after the terminal stage is saved, MUST never

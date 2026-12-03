@@ -174,9 +174,11 @@ files, so the dashboard and the orchestrator see the truth.
 
 - **FR-004**: Each move MUST require its justifying evidence:
   - intake → spec / needs-info / rejected: the intake file's `DECISION` is
-    ACCEPT / NEEDS-INFO / REJECT. For spec, routing must also be recorded.
+    ACCEPT / NEEDS-INFO / REJECT. For spec, routing must also be recorded,
+    and the workspace is put at a freshly fetched remote base (004).
   - needs-info → intake: a free concurrency slot. The old intake file is kept
-    as `intake-<k>.md`, and the issue snapshot is refreshed.
+    as `intake-<k>.md`, the issue snapshot is refreshed, and the workspace is
+    put at a freshly fetched remote base (004).
   - spec → build: the spec file exists. Round 1 starts.
   - build → gate: the build report's first line is
     `STATUS: READY (round <current>)`; the workspace is on the job branch and

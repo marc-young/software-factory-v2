@@ -54,7 +54,8 @@ issues, then check the rows and their order.
    label, **When** a job is created, **Then** its id is the next free
    three-digit number plus a slug of the first four lowercase alphanumeric
    words (`004-add-a-dark-mode`). The id is printed. The job starts in
-   `intake`, round 0, with round limit `max_rounds`.
+   `intake`, round 0, with round limit `max_rounds`, and its workspace is
+   created (004).
 2. **Given** the issue has comments from its author, from the operator and
    from a stranger, **When** the snapshot is written, **Then** it holds the
    title, the author, the URL, a preamble saying the text is quoted data and

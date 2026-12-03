@@ -1,11 +1,11 @@
-# 0008: The code reviewer agent definition
+# 0010: The code reviewer agent definition
 
 ## Context
 
 Spec 014 US1 and US2, with FR-001 to FR-006, describe the shared review
 behavior and the code lens. `reviewer-code` is the second real agent
 definition in `product/factory/agents/` (ADR 0004). It carries the shared
-contract verbatim (ADR 0005) and follows the spec-writer's pattern (ADR 0007).
+contract verbatim (ADR 0005) and follows the spec-writer's pattern (ADR 0008).
 A reviewer has no write tool (spec 010, FR-003), so it saves its review
 through the Job Ledger's review operation (spec 002 US3, FR-009). That
 operation is not built yet, so the definition has to fix the command form that
@@ -49,7 +49,7 @@ FR-003 and FR-005.
    host loads has no write or edit tool lives in the host adapter's
    `tests/test_render.py`, next to the freshness test, because that file's
    folder and tool names belong to the host.
-6. **Phrase tests.** As in ADR 0007, the scenarios are checked as definition
+6. **Phrase tests.** As in ADR 0008, the scenarios are checked as definition
    text, one test per scenario and requirement; the live behavior is measured
    later by the reviewer eval set (spec 023).
 
