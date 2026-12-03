@@ -29,6 +29,7 @@ Escalated jobs don't count as done until you merge them.
 | 8 | 003 | 1 | Issue queue: the queue says what to do with each issue |
 | 8 | 003 | 3 | Issue queue: moves talk to the issue and the PR |
 | 8 | 005 | 1 | Gate: project checks decide |
+| 8 | 011 | 1 (scenario 8, FR-001) | Intake reads the job's workspace |
 | 9 | 003 | 4 | Issue queue: feedback and rejection |
 | 9 | 005 | 2 | Gate: protected files can't be touched |
 | 9 | 005 | 4 | Gate: fast checks for the builder, full at the Gate |
@@ -162,5 +163,9 @@ EOF
   orchestrator only carries out what it prints. The old orchestrator stories
   for the missing-file rule and resuming after a lost session are now 025's.
 - 005 US6 waits for 021 US2 (wave 12), whose changelog parser it shares.
+- "Intake reads the job's workspace" (wave 8) came from a spec change after
+  the other issues were filed (PR #67), so it is issue #68 and is not in the
+  script above. It waits for 004 US1–2 and 003 US2 (wave 7), which create the
+  workspace when a job is created.
 - 026 needs the adapter to declare its headless command (024 H13). Its issue
   adds that declaration to the Claude Code adapter.
