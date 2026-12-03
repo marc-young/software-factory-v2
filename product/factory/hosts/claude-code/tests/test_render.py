@@ -152,9 +152,9 @@ class FreshnessTest(unittest.TestCase):
         self.assertEqual(code, 0, f"stale rendered files; render again:\n{err.getvalue()}")
 
     def test_rendered_reviewer_has_no_write_or_edit_tool(self):
-        # Spec 014 FR-003, on the file the host loads.
+        # Spec 014 FR-003, on every reviewer file the host loads.
         tool_classes = json.loads((ADAPTER_DIR / "adapter.json").read_text(encoding="utf-8"))["tool_classes"]
-        for name in ("reviewer-code.md", "reviewer-security.md"):
+        for name in ("reviewer-code.md", "reviewer-security.md", "reviewer-ux.md", "reviewer-ui.md"):
             with self.subTest(reviewer=name):
                 text = (PRODUCT_DIR / "claude" / "agents" / name).read_text(encoding="utf-8")
                 lines = text.split("\n")
