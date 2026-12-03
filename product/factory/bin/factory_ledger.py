@@ -7,7 +7,9 @@ lock, and every save replaces the record atomically. The build -> gate move
 publishes the job branch: push, draft PR, changelog PR number. A sync
 refreshes the record's derived fields (intake, gate, reviews) from the job's
 files. A summary prints a table of jobs with their total cost; it refreshes
-each record in memory for display and saves nothing.
+each record in memory for display and saves nothing. Record-routing (a
+function the Router calls, no subcommand) saves a job's routed reviewers,
+only while the job is in intake and intake.md says DECISION: ACCEPT.
 
 Each pass through build, gate and review is one round. Every move into build
 starts a round: the round number goes up, round-<N>/ is created and the gate
@@ -780,6 +782,44 @@ def run_sync(jobs_dir, job, out, err):
         return 1
     print(sync_line(job_id, record), file=out)
     return 0
+
+
+# ---- record-routing ----------------------------------------------------------
+
+ROUTING_DECISION = "ACCEPT"
+
+
+def record_routing(jobs_dir, job, routed):
+    """Save the job's routed reviewers under its lock (FR-010).
+
+    routed maps each reviewer to {tier, model} and replaces any earlier
+    routing. Refuse unless the job is in intake and intake.md says
+    DECISION: ACCEPT. Return the job id and the saved record.
+    """
+    job_dir = find_job(jobs_dir, job)
+    with job_lock(job_dir):
+        record = read_record(job_dir)
+        check_routing(job_dir, record)
+        record["routed"] = dict(routed)
+        save_record(job_dir, record)
+    return job_dir.name, record
+
+
+def check_routing(job_dir, record):
+    job_id = Path(job_dir).name
+    needed = f"routing needs DECISION: {ROUTING_DECISION}"
+    stage = record.get("stage")
+    if stage != "intake":
+        raise Refusal(one_line(f"{job_id}: the job is in {stage}; routing is recorded only in "
+                               f"intake"))
+    text = read_text(Path(job_dir) / "intake.md")
+    if text is None:
+        raise Refusal(f"{job_id}: no intake file intake.md; {needed}")
+    found = header(text).get("DECISION")
+    if found is None:
+        raise Refusal(f"{job_id}: intake.md has no DECISION header; {needed}")
+    if found != ROUTING_DECISION:
+        raise Refusal(one_line(f"{job_id}: intake.md says DECISION: {found}; {needed}"))
 
 
 # ---- summary -----------------------------------------------------------------
