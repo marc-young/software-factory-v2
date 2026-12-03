@@ -251,9 +251,15 @@ class LedgerTest(unittest.TestCase):
         for to, decision in (("spec", "ACCEPT"), ("needs-info", "NEEDS-INFO"),
                              ("rejected", "REJECT")):
             with self.subTest(to=to):
-                job = f"002-{to}"
+                job, fields = f"002-{to}", {}
+                if to == "spec":
+                    # intake -> spec resets the workspace (spec 004), so it needs one.
+                    job = JOB
+                    self.make_repos(ahead=False)
+                    fields["workspace"] = str(self.work)
                 self.make_job("intake", job=job, routed={"code": {"tier": "medium"}},
-                              files={"intake.md": f"risk: low\ndecision: {decision}\n\nbody\n"})
+                              files={"intake.md": f"risk: low\ndecision: {decision}\n\nbody\n"},
+                              **fields)
                 code, out, err = self.run_main("move", job, to)
                 self.assertEqual((code, err), (0, ""))
                 self.assertEqual(out, f"{job}: {to} (round 1)\n")

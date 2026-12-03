@@ -1,9 +1,10 @@
 """Tests for the Router (spec 006, User Story 1) and the Ledger's record-routing.
 
 Every test builds its job folders, configurations and adapter folders in a
-temporary directory, with neutral model names. Two tests read the product's
-shipped config.json and hosts folder, read-only. Nothing touches the product's
-jobs folder, the real forge or the network.
+temporary directory, with neutral model names; the intake -> spec move gets a
+temporary git work repo and bare origin for its workspace. Two tests read the
+product's shipped config.json and hosts folder, read-only. Nothing touches the
+product's jobs folder, the real forge or the network.
 """
 
 import sys
@@ -12,6 +13,7 @@ sys.dont_write_bytecode = True
 
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -326,8 +328,26 @@ class RouteTest(unittest.TestCase):
 
     # ---- Ledger integration -------------------------------------------------------
 
+    def make_workspace(self):
+        """A bare origin with main, and a work repo on the job branch (spec 004 reset)."""
+        def git(cwd, *args):
+            subprocess.run(["git", "-C", str(cwd)] + list(args), check=True,
+                           capture_output=True)
+
+        origin, work = self.dir / "origin.git", self.dir / "work"
+        git(self.dir, "init", "-q", "--bare", "-b", "main", str(origin))
+        git(self.dir, "init", "-q", "-b", "main", str(work))
+        for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
+                           ("commit.gpgsign", "false")):
+            git(work, "config", key, value)
+        git(work, "commit", "-q", "--allow-empty", "-m", "Base")
+        git(work, "remote", "add", "origin", str(origin))
+        git(work, "push", "-q", "origin", "main")
+        git(work, "checkout", "-q", "-b", f"factory/{JOB}")
+        return work
+
     def test_routing_satisfies_the_intake_to_spec_check(self):
-        self.make_job(text=intake("low", "none"))
+        self.make_job(text=intake("low", "none"), workspace=str(self.make_workspace()))
         self.routes()
         out, err = io.StringIO(), io.StringIO()
         code = factory_ledger.main(
