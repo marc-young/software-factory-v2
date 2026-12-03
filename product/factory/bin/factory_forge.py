@@ -1,10 +1,13 @@
-"""The forge client the Ledger publishes through (spec 002 FR-014, spec 003 FR-009).
+"""The forge client the Ledger works through (spec 002 FR-014, spec 003 FR-009).
 
-The interface is the smallest one publishing needs: list the open PRs whose
-head is a branch, and create a draft PR. Every call names the local checkout
-it runs in, so the forge finds the repository from its remote. The real client
+The interface is the smallest one the Ledger needs. Publishing lists the open
+PRs whose head is a branch and creates a draft PR. Creating a job reads one
+issue, every comment on it (to the last page) and the operator, the forge's
+authenticated user (spec 003 FR-010). Every call names the local checkout it
+runs in, so the forge finds the repository from its remote. The real client
 calls the forge's command-line client through one command runner, which tests
-replace. A PR body goes to the client on stdin, never on the command line.
+replace. A PR body goes to the client on stdin, never on the command line, and
+no issue text is ever an argument.
 """
 
 import json
@@ -13,6 +16,10 @@ import subprocess
 
 FORGE_CLI = "gh"
 PR_URL = re.compile(r"/pull/(\d+)\s*$")
+# The first line of every comment the factory posts (spec 003 FR-008).
+MARKER = "<!-- factory -->"
+REPO = "repos/{owner}/{repo}"
+DETAIL_LIMIT = 200
 
 
 class ForgeError(Exception):
@@ -80,3 +87,76 @@ class Forge:
                 one_line(f"{FORGE_CLI} pr create printed no PR URL: {stdout}")
             )
         return {"number": int(match.group(1)), "url": url}
+
+    def _unexpected(self, what, stdout):
+        return ForgeError(one_line(
+            f"{FORGE_CLI} api {what} returned unexpected output: {stdout[:DETAIL_LIMIT]}"
+        ))
+
+    def issue(self, cwd, number):
+        """One issue: {number, title, state, author, url, labels, body, is_pull_request}."""
+        endpoint = f"{REPO}/issues/{int(number)}"
+        stdout = self._run(["api", endpoint], cwd)
+        try:
+            data = json.loads(stdout)
+            item = {
+                "number": data["number"],
+                "title": data["title"],
+                "state": data["state"],
+                "author": data["user"]["login"],
+                "url": data["html_url"],
+                "labels": [label["name"] for label in data["labels"]],
+                "body": data.get("body") or "",
+                "is_pull_request": "pull_request" in data,
+            }
+        except (ValueError, TypeError, KeyError):
+            raise self._unexpected(endpoint, stdout) from None
+        if not (isinstance(item["number"], int) and all(
+                isinstance(item[key], str) for key in ("title", "state", "author", "url", "body"))
+                and all(isinstance(name, str) for name in item["labels"])):
+            raise self._unexpected(endpoint, stdout)
+        item["state"] = item["state"].lower()
+        return item
+
+    def issue_comments(self, cwd, number):
+        """Every comment on an issue, oldest first: a list of {author, created_at, body}."""
+        endpoint = f"{REPO}/issues/{int(number)}/comments?per_page=100"
+        stdout = self._run(["api", endpoint, "--paginate"], cwd)
+        comments = []
+        try:
+            # --paginate prints one JSON array per page, one after the other.
+            decoder = json.JSONDecoder()
+            text = stdout.strip()
+            pos = 0
+            pages = 0
+            while pos < len(text):
+                page, pos = decoder.raw_decode(text, pos)
+                while pos < len(text) and text[pos].isspace():
+                    pos += 1
+                pages += 1
+                for data in page:
+                    user = data["user"] or {}
+                    comment = {
+                        "author": user.get("login") or "",
+                        "created_at": data["created_at"],
+                        "body": data.get("body") or "",
+                    }
+                    if not all(isinstance(value, str) for value in comment.values()):
+                        raise TypeError("not a string")
+                    comments.append(comment)
+            if not pages:
+                raise ValueError("no page")
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise self._unexpected(endpoint, stdout) from None
+        return comments
+
+    def operator(self, cwd):
+        """The login of the forge's authenticated user (spec 003 FR-010)."""
+        stdout = self._run(["api", "user"], cwd)
+        try:
+            login = json.loads(stdout)["login"]
+        except (ValueError, TypeError, KeyError):
+            raise self._unexpected("user", stdout) from None
+        if not isinstance(login, str) or not login:
+            raise self._unexpected("user", stdout)
+        return login
