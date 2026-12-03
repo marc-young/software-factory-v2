@@ -317,6 +317,8 @@ class CommandLineTest(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
 
     def test_check_with_a_target_writes_nothing(self):
+        # The real definitions are missing from the empty target, so the check
+        # reports each one as missing and fails, but writes nothing.
         with tempfile.TemporaryDirectory() as tmp:
             result = self.run_tool("--target", tmp, "--check")
             # The real definitions are not rendered into the empty target.
