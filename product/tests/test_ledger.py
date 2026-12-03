@@ -1,4 +1,4 @@
-"""Tests for the Job Ledger's move operation (spec 002, User Story 1).
+"""Tests for the Job Ledger's move operation (spec 002, User Stories 1 and 2).
 
 Every test builds its job folders, configuration and hosts folder in a
 temporary directory. Moves that need a workspace get a temporary git work repo
@@ -12,11 +12,13 @@ sys.dont_write_bytecode = True
 
 import io
 import json
+import os
 import subprocess
 import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -227,8 +229,15 @@ class LedgerTest(unittest.TestCase):
             "intake", "spec", "build", "gate", "review", "approve", "merging"})
 
     def test_moves_of_other_stories_are_not_supported_yet(self):
-        self.make_job("spec", files={"spec.md": SPEC})
-        self.assert_refused(["move", JOB, "build"], "not supported yet")
+        self.make_repos()
+        head = git(self.work, "rev-parse", "HEAD")
+        self.make_job("gate", workspace=str(self.work),
+                      files={"round-1/checks.md": f"GATE: PASS\nCOMMIT: {head}\n"})
+        self.assert_refused(["move", JOB, "review"], "not supported yet")
+        self.make_job("build", job="006-blocked",
+                      files={"build.md": build_report("STATUS: BLOCKED (round 1)")})
+        self.assert_refused(["move", "006-blocked", "needs-human"], "not supported yet",
+                            job="006-blocked")
 
     # ---- scenario 2: the intake decision -----------------------------------
 
@@ -510,6 +519,272 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(git(work, "rev-parse", "HEAD"), head)
         self.assertEqual(len(self.forge.creations()), 1)
 
+    # ---- User Story 2, scenario 1: spec -> build starts round 1 --------------
+
+    def test_spec_to_build_starts_round_one(self):
+        self.make_job("spec", files={"spec.md": SPEC}, round=0, gate="PASS",
+                      reviews={"code": "PASS"})
+        code, out, err = self.run_main("move", JOB, "build")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, f"{JOB}: build (round 1)\n")
+        self.assertTrue((self.jobs / JOB / "round-1").is_dir())
+        record = self.record()
+        self.assertEqual(record["stage"], "build")
+        self.assertEqual(record["round"], 1)
+        self.assertIsNone(record["gate"])
+        self.assertEqual(record["reviews"], {})
+        self.assertEqual(record["next"]["cause"], "spec")
+        self.assertEqual(record["round_limit"], 3)
+        self.assertIsNone(record["ended_at"])
+        self.assertEqual(record["cost_usd"], 1.5)
+
+    def test_spec_to_build_without_spec_is_refused(self):
+        self.make_job("spec", round=0)
+        self.assert_refused(["move", JOB, "build"], "spec.md")
+        self.assertFalse((self.jobs / JOB / "round-1").exists())
+
+    def test_spec_to_build_keeps_a_valid_round_limit_and_counts_a_missing_round_as_zero(self):
+        folder = self.make_job("spec", files={"spec.md": SPEC}, round_limit=5)
+        record = self.record()
+        del record["round"]
+        (folder / "job.json").write_text(json.dumps(record), encoding="utf-8")
+        code, out, _ = self.run_main("move", JOB, "build")
+        self.assertEqual((code, out), (0, f"{JOB}: build (round 1)\n"))
+        self.assertEqual(self.record()["round_limit"], 5)
+
+    def test_spec_to_build_with_a_bad_round_is_refused(self):
+        self.make_job("spec", files={"spec.md": SPEC}, round="two")
+        self.assert_refused(["move", JOB, "build"], "round number")
+
+    # ---- User Story 2, scenarios 2 and 3: a failed gate ---------------------
+
+    def failed_gate_job(self, round_, verdict="FAIL", **fields):
+        self.make_repos()
+        head = git(self.work, "rev-parse", "HEAD")
+        files = {f"round-{round_}/checks.md": f"GATE: {verdict}\nCOMMIT: {head}\n\nlog\n"}
+        return self.make_job("gate", files=files, round=round_, workspace=str(self.work),
+                             gate=verdict.split()[0], **fields)
+
+    def test_gate_failure_before_the_last_round_goes_to_build(self):
+        folder = self.failed_gate_job(2, round_limit=3, reviews={"code": "pending"})
+        self.assert_refused(["move", JOB, "needs-human"], "go to build")
+        self.assertFalse((folder / "decision.md").exists())
+        code, out, err = self.run_main("move", JOB, "build")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, f"{JOB}: build (round 3)\n")
+        self.assertTrue((folder / "round-3").is_dir())
+        record = self.record()
+        self.assertEqual((record["round"], record["round_limit"]), (3, 3))
+        self.assertIsNone(record["gate"])
+        self.assertEqual(record["reviews"], {})
+        self.assertEqual(record["next"]["cause"], "gate")
+        self.assertFalse((folder / "decision.md").exists())
+
+    def test_gate_failure_in_the_last_round_escalates(self):
+        folder = self.failed_gate_job(3, round_limit=3)
+        self.assert_refused(["move", JOB, "build"], "go to needs-human")
+        self.assertFalse((folder / "round-4").exists())
+        self.assertFalse((folder / "decision.md").exists())
+        code, out, err = self.run_main("move", JOB, "needs-human")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, f"{JOB}: needs-human (round 3)\n")
+        record = self.record()
+        self.assertEqual(record["stage"], "needs-human")
+        self.assertEqual(record["round"], 3)
+        self.assertTrue(record["ended_at"])
+        raw = (folder / "decision.md").read_bytes()
+        self.assertNotIn(b"\r\n", raw)
+        text = raw.decode("utf-8")
+        self.assertEqual(text.splitlines()[0], "ESCALATE")
+        self.assertTrue(text.startswith("ESCALATE\n\n## Why\n"))
+        self.assertIn("round-3/checks.md", text.split("## Why", 1)[1])
+        self.assertIn("round 3 of 3", text)
+
+    def test_escalation_replaces_an_earlier_decision(self):
+        folder = self.failed_gate_job(3, round_limit=2)
+        (folder / "decision.md").write_text("APPROVE\n\nold\n", encoding="utf-8")
+        self.assertEqual(self.run_main("move", JOB, "needs-human")[0], 0)
+        text = (folder / "decision.md").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("ESCALATE\n"))
+        self.assertNotIn("old", text)
+
+    def test_gate_pass_refuses_build_and_needs_human(self):
+        self.failed_gate_job(2, verdict="PASS (flaky: test_x)", round_limit=3)
+        for to in ("build", "needs-human"):
+            with self.subTest(to=to):
+                err = self.assert_refused(["move", JOB, to], "GATE: FAIL")
+                self.assertIn("GATE: PASS", err)
+        self.assertFalse((self.jobs / JOB / "round-3").exists())
+        self.assertFalse((self.jobs / JOB / "decision.md").exists())
+
+    def test_gate_record_without_a_verdict_is_refused(self):
+        self.make_repos()
+        head = git(self.work, "rev-parse", "HEAD")
+        self.make_job("gate", workspace=str(self.work), round_limit=3,
+                      files={"round-1/checks.md": f"COMMIT: {head}\n"})
+        self.assert_refused(["move", JOB, "build"], "no GATE header", "GATE: FAIL")
+
+    def test_gate_failure_needs_a_round_limit(self):
+        for job, limit in (("007-missing", None), ("008-text", "3"), ("009-zero", 0)):
+            with self.subTest(limit=limit):
+                fields = {} if limit is None else {"round_limit": limit}
+                self.dir = Path(tempfile.mkdtemp(dir=self.dir))
+                self.make_repos()
+                head = git(self.work, "rev-parse", "HEAD")
+                self.make_job("gate", job=job, round=2, workspace=str(self.work),
+                              files={"round-2/checks.md": f"GATE: FAIL\nCOMMIT: {head}\n"},
+                              **fields)
+                for to in ("build", "needs-human"):
+                    self.assert_refused(["move", job, to], "round_limit", job=job)
+
+    # ---- User Story 2, scenario 4: review changes -------------------------
+
+    ROUTED = {"code": {"tier": "medium"}, "security": {"tier": "large"},
+              "ux": {"tier": "medium"}}
+
+    def review_job(self, round_, round_limit, verdicts, job=JOB, routed=None):
+        files = {f"round-{round_}/review-{name}.md": f"VERDICT: {verdict}\n\nbody\n"
+                 for name, verdict in verdicts.items()}
+        return self.make_job("review", job=job, files=files, round=round_,
+                             round_limit=round_limit,
+                             routed=self.ROUTED if routed is None else routed,
+                             reviews=dict(verdicts))
+
+    def test_review_changes_in_the_last_round_escalates(self):
+        folder = self.review_job(3, 3, {"code": "CHANGES", "security": "PASS",
+                                        "ux": "CHANGES"})
+        self.assert_refused(["move", JOB, "build"], "needs-human")
+        self.assertFalse((folder / "decision.md").exists())
+        code, out, err = self.run_main("move", JOB, "needs-human")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, f"{JOB}: needs-human (round 3)\n")
+        text = (folder / "decision.md").read_text(encoding="utf-8")
+        self.assertEqual(text.splitlines()[0], "ESCALATE")
+        why = text.split("\n## Why\n", 1)[1]
+        self.assertIn("code", why)
+        self.assertIn("ux", why)
+        self.assertNotIn("security", why)
+        self.assertEqual(self.record()["stage"], "needs-human")
+
+    def test_review_changes_before_the_last_round_goes_to_build(self):
+        folder = self.review_job(1, 3, {"code": "CHANGES", "security": "PASS"})
+        self.assert_refused(["move", JOB, "needs-human"], "build")
+        code, out, err = self.run_main("move", JOB, "build")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, f"{JOB}: build (round 2)\n")
+        self.assertTrue((folder / "round-2").is_dir())
+        record = self.record()
+        self.assertEqual(record["round"], 2)
+        self.assertEqual(record["reviews"], {})
+        self.assertIsNone(record["gate"])
+        self.assertEqual(record["next"]["cause"], "review")
+        self.assertFalse((folder / "decision.md").exists())
+
+    def test_review_without_routed_changes_is_refused(self):
+        cases = (
+            ("010-all-pass", {"code": "PASS", "security": "PASS", "ux": "PASS"}, None),
+            ("011-missing", {}, None),
+            ("012-not-routed", {"code": "PASS", "extra": "CHANGES"}, {"code": {}}),
+            ("013-not-first-line", {"code": "PASS\nVERDICT: CHANGES"}, {"code": {}}),
+        )
+        for job, verdicts, routed in cases:
+            with self.subTest(job=job):
+                self.review_job(2, 3, verdicts, job=job, routed=routed)
+                for to in ("build", "needs-human"):
+                    err = self.assert_refused(["move", job, to], "no routed reviewer",
+                                              "round 2", job=job)
+                    self.assertIn("VERDICT: CHANGES", err)
+                self.assertFalse((self.jobs / job / "round-3").exists())
+
+    def test_review_changes_need_a_round_limit(self):
+        self.review_job(2, None, {"code": "CHANGES"})
+        self.assert_refused(["move", JOB, "build"], "round_limit")
+
+    # ---- User Story 2, scenario 5: feedback --------------------------------
+
+    def escalated_job(self, feedback=(1, 2), later=True, decision=True, **fields):
+        folder = self.make_job("needs-human", round=3, round_limit=3,
+                               ended_at="2026-01-01T00:00:00Z", **fields)
+        moment = time.time() - 1000
+        if decision:
+            (folder / "decision.md").write_text("ESCALATE\n\n## Why\nx\n", encoding="utf-8")
+            os.utime(folder / "decision.md", (moment, moment))
+        for k in feedback:
+            path = folder / f"feedback-{k}.md"
+            path.write_text(f"feedback {k}\n", encoding="utf-8")
+            stamp = moment + 10 if later else moment
+            os.utime(path, (stamp, stamp))
+        return folder
+
+    def test_feedback_raises_the_round_limit(self):
+        folder = self.escalated_job(feedback=(1, 2))
+        code, out, err = self.run_main("move", JOB, "build")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, f"{JOB}: build (round 4)\n")
+        self.assertTrue((folder / "round-4").is_dir())
+        record = self.record()
+        self.assertEqual(record["round_limit"], 6)
+        self.assertEqual(record["round"], 4)
+        self.assertEqual(record["next"]["cause"], "feedback-2")
+        self.assertIsNone(record["ended_at"])
+
+    def test_newest_feedback_is_the_highest_number(self):
+        folder = self.escalated_job(feedback=(2, 10))
+        os.utime(folder / "feedback-2.md", None)
+        self.assertEqual(self.run_main("move", JOB, "build")[0], 0)
+        self.assertEqual(self.record()["next"]["cause"], "feedback-10")
+
+    def test_feedback_refusals(self):
+        cases = (
+            ("014-no-feedback", {"feedback": ()}, "no feedback file"),
+            ("015-not-newer", {"later": False}, "feedback-2.md is not newer than decision.md"),
+            ("016-no-decision", {"decision": False}, "no decision file decision.md"),
+        )
+        for job, options, phrase in cases:
+            with self.subTest(job=job):
+                folder = self.escalated_job(job=job, **options)
+                self.assert_refused(["move", job, "build"], phrase, job=job)
+                self.assertFalse((folder / "round-4").exists())
+
+    # ---- User Story 2: end time and next (FR-008, FR-015) ------------------
+
+    def test_waiting_stage_sets_the_end_time_and_running_stage_clears_it(self):
+        self.make_job("intake", files={"intake.md": "DECISION: NEEDS-INFO\n"})
+        self.assertEqual(self.run_main("move", JOB, "needs-info")[0], 0)
+        ended = self.record()["ended_at"]
+        self.assertRegex(ended, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        moment = datetime.fromisoformat(ended.replace("Z", "+00:00"))
+        self.assertEqual(moment.utcoffset(), timedelta(0))
+        self.assertLess(abs(datetime.now(timezone.utc) - moment), timedelta(minutes=5))
+        self.escalated_job(job="017-feedback")
+        self.assertEqual(self.record("017-feedback")["ended_at"], "2026-01-01T00:00:00Z")
+        self.assertEqual(self.run_main("move", "017-feedback", "build")[0], 0)
+        self.assertIsNone(self.record("017-feedback")["ended_at"])
+
+    def test_every_move_clears_resumed(self):
+        next_ = {"running": ["builder"], "live": ["builder"], "resumed": ["builder"],
+                 "cause": "spec"}
+        self.make_job("intake", files={"intake.md": "DECISION: NEEDS-INFO\n"}, next=next_)
+        self.assertEqual(self.run_main("move", JOB, "needs-info")[0], 0)
+        self.assertEqual(self.record()["next"], {"running": ["builder"], "live": ["builder"],
+                                                 "resumed": [], "cause": "spec"})
+        self.make_job("intake", job="018-no-next",
+                      files={"intake.md": "DECISION: NEEDS-INFO\n"})
+        self.assertNotIn("next", self.record("018-no-next"))
+        self.assertEqual(self.run_main("move", "018-no-next", "needs-info")[0], 0)
+        self.assertEqual(self.record("018-no-next")["next"],
+                         {"running": [], "live": [], "resumed": [], "cause": ""})
+
+    def test_publishing_sets_ended_at_to_null_and_clears_resumed(self):
+        self.make_repos()
+        self.build_job(ended_at="2026-01-01T00:00:00Z",
+                       next={"running": [], "live": [], "resumed": ["builder"], "cause": "spec"})
+        self.assertEqual(self.run_main("move", JOB, "gate")[0], 0)
+        record = self.record()
+        self.assertIsNone(record["ended_at"])
+        self.assertEqual(record["next"]["resumed"], [])
+        self.assertEqual(record["next"]["cause"], "spec")
+
     # ---- edge cases: naming a job, the command line ------------------------
 
     def test_issue_number_names_the_job(self):
@@ -519,7 +794,9 @@ class LedgerTest(unittest.TestCase):
             self.make_job("intake", jobs=jobs, files={"intake.md": "DECISION: NEEDS-INFO\n"})
             self.make_job("intake", job="005-other", jobs=jobs, issue=99)
             code, out, err = self.run_main("move", form, "needs-info", jobs=jobs)
-            results.append((code, out, err, (jobs / JOB / "job.json").read_bytes()))
+            record = json.loads((jobs / JOB / "job.json").read_bytes())
+            self.assertTrue(record.pop("ended_at"))  # the move time, which may differ
+            results.append((code, out, err, record))
         self.assertEqual(results[0], results[1])
         self.assertEqual(results[0][:3], (0, f"{JOB}: needs-info (round 1)\n", ""))
 
@@ -653,6 +930,14 @@ class DecisionRecordTest(unittest.TestCase):
                       "`metrics`", "`metrics_error`", "`started_at`", "`ended_at`", "`next`"):
             self.assertIn(field, text)
         for phrase in ("job.lock", "exit", "Set the PR number in the changelog entry"):
+            self.assertIn(phrase, text)
+
+    def test_adr_names_the_round_choices(self):
+        path = PRODUCT_DIR / "docs" / "decisions" / "0011-job-ledger-rounds.md"
+        text = path.read_text(encoding="utf-8")
+        for heading in ("## Context", "## Decision", "## Consequences"):
+            self.assertIn(heading, text)
+        for phrase in ("round_limit", "decision.md", "ESCALATE", "feedback-<k>.md"):
             self.assertIn(phrase, text)
 
 
