@@ -409,6 +409,33 @@ class CreateTest(unittest.TestCase):
         self.assertEqual(self.worktrees(), 1)
         self.assertEqual(git(self.main, "rev-parse", f"factory/{FIRST}"), old)
 
+    def test_existing_worktree_at_the_path_is_kept_with_its_work(self):
+        path = self.main / ".worktrees" / FIRST
+        git(self.main, "worktree", "add", "-q", "-b", f"factory/{FIRST}", path.as_posix())
+        (path / "README.md").write_bytes(b"uncommitted change\n")
+        (path / "draft.txt").write_bytes(b"untracked work\n")
+        found, out, err = self.run_main("create", "12")
+        self.assertEqual((found, out), (1, ""))
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertIn("already exists", err)
+        self.assertEqual(self.job_folders(), [])
+        self.assertEqual(self.worktrees(), 2)
+        self.assertEqual((path / "README.md").read_bytes(), b"uncommitted change\n")
+        self.assertEqual((path / "draft.txt").read_bytes(), b"untracked work\n")
+        self.assertEqual(git(path, "symbolic-ref", "--short", "HEAD"), f"factory/{FIRST}")
+
+    def test_existing_folder_at_the_path_is_refused_and_kept(self):
+        path = self.main / ".worktrees" / FIRST
+        path.mkdir(parents=True)
+        (path / "keep.txt").write_bytes(b"keep\n")
+        found, out, err = self.run_main("create", "12")
+        self.assertEqual((found, out), (1, ""))
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertIn("already exists", err)
+        self.assertEqual(self.job_folders(), [])
+        self.assertEqual(self.factory_branches(), "")
+        self.assertEqual((path / "keep.txt").read_bytes(), b"keep\n")
+
     def test_failed_save_removes_the_workspace_branch_and_folder(self):
         with mock.patch.object(factory_ledger.os, "replace",
                                side_effect=OSError(28, "No space left on device")):
@@ -448,7 +475,8 @@ class CreateTest(unittest.TestCase):
     # ---- bad input -----------------------------------------------------------
 
     def test_non_numeric_issue_is_a_usage_error(self):
-        for argv in (["create", "abc"], ["create", "-1"], ["create", "١٢"], ["create"]):
+        for argv in (["create", "abc"], ["create", "-1"], ["create", "١٢"], ["create", "12\n"],
+                     ["create"]):
             with self.subTest(argv=argv):
                 self.assert_nothing_created(argv, [], code=2)
         self.assertEqual(self.forge.calls, [])

@@ -678,7 +678,7 @@ def move(jobs_dir, job, to, config, forge, project_root=None):
 
 # ---- create ----------------------------------------------------------------
 
-ISSUE_NUMBER = re.compile(r"^[0-9]+$")
+ISSUE_NUMBER = re.compile(r"[0-9]+")
 JOB_NUMBER = re.compile(r"^([0-9]{3})-")
 SLUG_WORD = re.compile(r"[a-z0-9]+")
 SLUG_WORDS = 4
@@ -806,15 +806,19 @@ class Creation:
 
     def add_workspace(self, job_id):
         """004 FR-001: a worktree on factory/<id> at a freshly fetched origin/<base>."""
+        path = self.root / WORKTREES / job_id
+        if path.exists() or path.is_symlink():
+            raise Refusal(f"workspace {path.as_posix()} already exists")
         remote_ref = f"refs/remotes/{REMOTE}/{self.base}"
         git(self.root, "fetch", "-q", REMOTE, f"+refs/heads/{self.base}:{remote_ref}")
         self.branch = f"factory/{job_id}"
         code, _ = git(self.root, "rev-parse", "-q", "--verify", f"refs/heads/{self.branch}",
                       check=False)
         self.branch_existed = code == 0
-        self.workspace = self.root / WORKTREES / job_id
         git(self.root, "worktree", "add", "-q", "--no-track", "-b", self.branch,
-            self.workspace.as_posix(), remote_ref)
+            path.as_posix(), remote_ref)
+        # Only a worktree this run added is ever removed by roll_back.
+        self.workspace = path
 
     def roll_back(self):
         """Remove the worktree, the branch this run made and the job folder."""
@@ -1172,7 +1176,7 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         args = parser.parse_args(argv)
     except SystemExit as e:
         return e.code
-    if args.command == "create" and not ISSUE_NUMBER.match(args.issue):
+    if args.command == "create" and not ISSUE_NUMBER.fullmatch(args.issue):
         print(one_line(f"{TOOL}: the issue must be a number, found {args.issue!r}"), file=err)
         return 2
     if args.command == "sync":

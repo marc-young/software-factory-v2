@@ -53,15 +53,19 @@ names and the exit codes come from ADR 0006.
    creation time as given. When the author is also the operator, an unmarked
    comment counts as the author's.
 7. **Step order and rollback.** Reserve the id by creating the job folder
-   exclusively (an existing folder is a refusal); fetch
-   `+refs/heads/<base>:refs/remotes/origin/<base>` in the main checkout; add
-   the worktree `.worktrees/<id>` with `--no-track -b factory/<id>` at
-   `refs/remotes/origin/<base>`; write `issue.md`; save `job.json` last, so a
-   folder with `job.json` is always a complete job. When a step fails, the
-   create removes the worktree (`git worktree remove --force`, then the
-   folder, then `git worktree prune`), deletes `factory/<id>` only when it did
-   not exist before this run, and removes the job folder. The main checkout's
-   local base branch is never touched.
+   exclusively (an existing folder is a refusal); refuse when anything
+   already exists at `.worktrees/<id>` (for example the worktree of a job
+   whose folder was deleted to retry its issue, which may hold uncommitted
+   work); fetch `+refs/heads/<base>:refs/remotes/origin/<base>` in the main
+   checkout; add the worktree `.worktrees/<id>` with `--no-track -b
+   factory/<id>` at `refs/remotes/origin/<base>`; write `issue.md`; save
+   `job.json` last, so a folder with `job.json` is always a complete job.
+   When a step fails, the create removes the worktree only when its own
+   `worktree add` succeeded (`git worktree remove --force`, then the folder,
+   then `git worktree prune`), deletes `factory/<id>` only when it did not
+   exist before this run, and removes the job folder. It never removes a
+   worktree, folder or branch it did not create. The main checkout's local
+   base branch is never touched.
 8. **The workspace path** is recorded absolute, with forward slashes, under
    `<project root>/.worktrees/<id>`. The project root is the jobs folder's
    grandparent, as for `move`, so agents can `cd` to it from anywhere and
@@ -83,8 +87,9 @@ names and the exit codes come from ADR 0006.
   the jobs folder: the exclusive folder creation keeps two creates from
   sharing an id, but two parallel creates can both take the last slot.
 - A failed create leaves at most an empty `.worktrees/` folder.
-- A stale `factory/<id>` branch blocks the id it would get; the create
-  refuses and leaves the branch as it was.
+- A stale `factory/<id>` branch or `.worktrees/<id>` folder blocks the id it
+  would get; the create refuses and leaves them as they were. Until workspace
+  cleanup (004 User Story 2) exists, the operator removes them by hand.
 - Refreshing the snapshot and resetting the workspace on later stages, and
   posting comments with the marker, are left to other stories; they reuse
   `snapshot()` and `factory_forge.MARKER`.
