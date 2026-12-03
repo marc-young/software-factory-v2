@@ -321,8 +321,10 @@ class CommandLineTest(unittest.TestCase):
         # reports each one as missing and fails, but writes nothing.
         with tempfile.TemporaryDirectory() as tmp:
             result = self.run_tool("--target", tmp, "--check")
+            # The real definitions are not rendered into the empty target.
+            self.assertEqual(result.returncode, 1, result.stderr)
             lines = result.stderr.splitlines()
-            self.assertEqual(result.returncode, 1 if lines else 0, result.stderr)
+            self.assertTrue(lines)
             for line in lines:
                 self.assertTrue(line.endswith(": missing; render again"), line)
             self.assertEqual(list(Path(tmp).iterdir()), [])

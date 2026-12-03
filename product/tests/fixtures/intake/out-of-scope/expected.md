@@ -1,0 +1,4 @@
+DECISION: REJECT
+RISK: high
+SURFACES: ui, security
+RESCOPED: no
