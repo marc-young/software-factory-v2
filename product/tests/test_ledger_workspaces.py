@@ -24,8 +24,10 @@ PRODUCT_DIR = Path(__file__).resolve().parents[1]
 BIN_DIR = PRODUCT_DIR / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
+import factory_forge
 import factory_ledger
-from tests.test_ledger_create import CONFIG, HOST, FakeForge, git
+from tests.test_ledger_create import (AUTHOR, CONFIG, HOST, OPERATOR, STRANGER, STRANGER_TEXT,
+                                      FakeForge, comment, git)
 
 ROUTED = {"code": {"tier": "medium", "model": "model-b"}}
 BUSY = "fatal: cannot remove the worktree: Device or resource busy"
@@ -160,15 +162,88 @@ class WorkspacesTest(unittest.TestCase):
         self.assertEqual(git(self.main, "rev-parse", "main"), local_main)
         self.assertEqual(self.record(job)["stage"], "spec")
 
-    def test_needs_info_to_intake_is_not_supported_and_fetches_nothing(self):
-        job = self.create()
-        self.set_stage(job, "needs-info")
-        self.push_to_origin("new.txt")
+    # ---- 002 FR-004 and 003 US3-2: needs-info -> intake ------------------------
+
+    def needs_info_job(self, job=None, body="Which toggle?"):
+        job = job or self.create()
+        (self.jobs / job / "intake.md").write_bytes(
+            f"DECISION: NEEDS-INFO\nRISK: low\n\n## Questions\n{body}\n".encode())
+        code, out, err = self.run_main("move", job, "needs-info")
+        self.assertEqual((code, out, err), (0, f"{job}: needs-info (round 0)\n", ""))
+        self.assertEqual(self.forge.writes[-1], ("add_label", 12, "factory:needs-info"))
+        return job
+
+    def returned(self, job):
+        code, out, err = self.run_main("move", job, "intake")
+        self.assertEqual((code, out, err), (0, f"{job}: intake (round 0)\n", ""))
+        self.assertEqual(self.forge.writes, [("remove_label", 12, "factory:needs-info")])
+        self.assertEqual(self.record(job)["stage"], "intake")
+
+    def test_needs_info_returns_to_intake_with_a_fresh_snapshot_and_workspace(self):
+        job = self.needs_info_job()
+        first = (self.jobs / job / "intake.md").read_bytes()
+        fresh = self.push_to_origin("new.txt")
+        factory = f"{factory_forge.MARKER}\n### Factory intake: NEEDS-INFO\n\nWhich toggle?"
+        self.forge = FakeForge(issue={"title": "Add a dark mode toggle!"}, comments=[
+            comment(OPERATOR, factory, "2026-11-30T10:00:00Z"),
+            comment(AUTHOR, "The dark one, please.", "2026-11-30T11:00:00Z"),
+            comment(STRANGER, STRANGER_TEXT, "2026-11-30T12:00:00Z"),
+        ])
+        self.returned(job)
+        folder = self.jobs / job
+        self.assertFalse((folder / "intake.md").exists())
+        self.assertEqual((folder / "intake-1.md").read_bytes(), first)
+        snapshot = (folder / "issue.md").read_text(encoding="utf-8")
+        self.assertIn("### @dana at 2026-11-30T11:00:00Z", snapshot)
+        self.assertIn("> The dark one, please.", snapshot)
+        self.assertIn("### factory at 2026-11-30T10:00:00Z", snapshot)
+        self.assertIn("> ### Factory intake: NEEDS-INFO", snapshot)
+        self.assertNotIn(STRANGER_TEXT, snapshot)
+        self.assertNotIn(STRANGER, snapshot)
+        self.assertNotIn(factory_forge.MARKER, snapshot)
+        self.assertEqual(git(self.workspace(job), "rev-parse", "HEAD"), fresh)
+        self.assertEqual(git(self.workspace(job), "symbolic-ref", "--short", "HEAD"),
+                         f"factory/{job}")
+
+        self.needs_info_job(job, body="Light or dark?")
+        second = (folder / "intake.md").read_bytes()
+        self.forge = FakeForge()
+        self.returned(job)
+        self.assertEqual((folder / "intake-1.md").read_bytes(), first)
+        self.assertEqual((folder / "intake-2.md").read_bytes(), second)
+        self.assertFalse((folder / "intake.md").exists())
+
+    def assert_return_refused(self, job, *phrases):
+        folder = self.jobs / job
+        before = {name: (folder / name).read_bytes() for name in ("intake.md", "issue.md")}
         head = git(self.workspace(job), "rev-parse", "HEAD")
         remote = git(self.main, "rev-parse", "refs/remotes/origin/main")
-        self.assert_refused(job, "intake", "not supported yet")
+        self.push_to_origin(f"new-{len(list(self.seed.iterdir()))}.txt")
+        self.assert_refused(job, "intake", *phrases)
+        for name, data in before.items():
+            self.assertEqual((folder / name).read_bytes(), data)
+        self.assertFalse((folder / "intake-1.md").exists())
+        self.assertEqual(self.forge.writes, [])
         self.assertEqual(git(self.workspace(job), "rev-parse", "HEAD"), head)
         self.assertEqual(git(self.main, "rev-parse", "refs/remotes/origin/main"), remote)
+
+    def test_needs_info_return_needs_a_free_slot(self):
+        job = self.needs_info_job()
+        self.shipped.write_text(json.dumps(dict(CONFIG, concurrency=1)), encoding="utf-8")
+        busy = self.jobs / "009-busy"
+        busy.mkdir()
+        (busy / "job.json").write_text(json.dumps({"id": "009-busy", "issue": 13,
+                                                   "stage": "build"}), encoding="utf-8")
+        self.forge = FakeForge()
+        self.assert_return_refused(job, "no free slot", "1 running", "concurrency 1")
+        self.assertEqual(self.forge.calls, [])
+
+    def test_needs_info_return_refuses_on_a_forge_read_error(self):
+        job = self.needs_info_job()
+        for name in ("issue", "operator", "issue_comments"):
+            with self.subTest(name=name):
+                self.forge = FakeForge(fail=name)
+                self.assert_return_refused(job, f"{name} broke")
 
     def assert_refused(self, job, stage, *phrases):
         before = (self.jobs / job / "job.json").read_bytes()

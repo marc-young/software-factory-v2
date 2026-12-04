@@ -87,6 +87,18 @@ class QueueForge:
         self._call("pr_merged", number)
         return number in self.merged
 
+    def comment(self, cwd, number, body):
+        self._call("comment", number, body)
+
+    def add_label(self, cwd, number, label):
+        self._call("add_label", number, label)
+
+    def remove_label(self, cwd, number, label):
+        self._call("remove_label", number, label)
+
+    def mark_ready(self, cwd, number):
+        self._call("mark_ready", number)
+
 
 def labeled(*numbers):
     return {n: {"state": "open", "labels": [LABEL]} for n in numbers}
@@ -364,6 +376,45 @@ class QueueTest(unittest.TestCase):
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(len(err.splitlines()), 1, err)
         self.assertEqual(self.record("017-err")["stage"], "review")
+
+    # ---- spec 003 US3-5: leaving needs-human for merged --------------------------------
+
+    def test_us3_5_move_to_merged_removes_the_needs_human_label(self):
+        self.make_job("030-human", "needs-human", 80, pr=31)
+        self.forge = QueueForge(merged={31})
+        code, out, err = self.run_main("move", "030-human", "merged")
+        self.assertEqual((code, out, err), (0, "030-human: merged (round 1)\n", ""))
+        writes = [c for c in self.forge.calls
+                  if c[0] in ("comment", "add_label", "remove_label", "mark_ready")]
+        self.assertEqual(writes, [("remove_label", 80, "factory:needs-human")])
+
+    def test_intake_to_merged_posts_no_intake_comment(self):
+        self.make_job("034-intake", "intake", 85, pr=35)
+        self.forge = QueueForge(merged={35})
+        code, out, err = self.run_main("move", "034-intake", "merged")
+        self.assertEqual((code, out, err), (0, "034-intake: merged (round 1)\n", ""))
+        self.assertEqual(self.forge.calls, [("pr_merged", 35)])
+
+    def test_us3_5_queue_pre_pass_removes_the_needs_human_label(self):
+        self.make_job("031-human", "needs-human", 81, pr=32)
+        self.make_job("032-review", "review", 82, pr=33)
+        self.forge = QueueForge(issues=labeled(81, 82), merged={32, 33})
+        self.assertEqual(self.rows(), ["skip\t81\t031-human\tmerged\tmerged",
+                                       "skip\t82\t032-review\tmerged\tmerged"])
+        writes = [c for c in self.forge.calls
+                  if c[0] in ("comment", "add_label", "remove_label", "mark_ready")]
+        self.assertEqual(writes, [("remove_label", 81, "factory:needs-human")])
+
+    def test_us3_5_pre_pass_warns_on_a_failed_label_removal(self):
+        self.make_job("033-human", "needs-human", 83, pr=34)
+        self.forge = QueueForge(issues=labeled(83, 84), merged={34}, fail="remove_label")
+        code, out, err = self.run_main("queue")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "new\t84\t-\t-\t-\nskip\t83\t033-human\tmerged\tmerged\n")
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertTrue(err.startswith("factory_ledger: 033-human: moved to merged, but "), err)
+        self.assertIn("do it by hand", err)
+        self.assertEqual(self.record("033-human")["stage"], "merged")
 
     def test_move_from_a_terminal_stage_to_merged_is_illegal(self):
         self.make_job("018-rej", "rejected", 64, pr=24)

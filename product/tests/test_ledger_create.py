@@ -30,7 +30,8 @@ CONFIG = {
     "concurrency": 2,
     "max_rounds": 3,
     "base_branch": "main",
-    "labels": {"queue": "factory", "needs_info": "factory:needs-info"},
+    "labels": {"queue": "factory", "needs_info": "factory:needs-info",
+               "needs_human": "factory:needs-human"},
     "host": HOST,
     "models": {"small": "model-a", "medium": "model-b", "large": "model-c"},
     "protected_paths": [],
@@ -59,7 +60,11 @@ def comment(author, body, created="2026-11-30T10:00:00Z"):
 
 
 class FakeForge:
-    """Stands in for the forge client and records every call."""
+    """Stands in for the forge client and records every call.
+
+    The writes (comment, add_label, remove_label, mark_ready) are also
+    recorded in writes as (name, number, text).
+    """
 
     def __init__(self, issue=None, comments=(), operator=OPERATOR, fail=None):
         self.issue_data = dict(
@@ -71,11 +76,28 @@ class FakeForge:
         self.login = operator
         self.fail = fail
         self.calls = []
+        self.writes = []
 
     def _call(self, name):
         self.calls.append(name)
         if self.fail == name:
             raise factory_forge.ForgeError(f"gh api failed: {name} broke")
+
+    def _write(self, name, number, text=None):
+        self.writes.append((name, number, text))
+        self._call(name)
+
+    def comment(self, cwd, number, body):
+        self._write("comment", number, body)
+
+    def add_label(self, cwd, number, label):
+        self._write("add_label", number, label)
+
+    def remove_label(self, cwd, number, label):
+        self._write("remove_label", number, label)
+
+    def mark_ready(self, cwd, number):
+        self._write("mark_ready", number)
 
     def issue(self, cwd, number):
         self._call("issue")

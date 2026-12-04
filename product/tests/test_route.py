@@ -54,7 +54,16 @@ def intake(risk="medium", surfaces="ui, security", decision="ACCEPT"):
 
 
 class FakeForge:
-    """Stands in for the forge client; routing and intake moves never call it."""
+    """Stands in for the forge client; routing never calls it.
+
+    The intake -> spec move posts its comment, which is recorded in comments.
+    """
+
+    def __init__(self):
+        self.comments = []
+
+    def comment(self, cwd, number, body):
+        self.comments.append((number, body))
 
     def open_prs(self, cwd, head):
         raise AssertionError("the forge was called")
@@ -350,13 +359,16 @@ class RouteTest(unittest.TestCase):
         self.make_job(text=intake("low", "none"), workspace=str(self.make_workspace()))
         self.routes()
         out, err = io.StringIO(), io.StringIO()
+        forge = FakeForge()
         code = factory_ledger.main(
             ["move", JOB, "spec"], jobs_dir=self.jobs, shipped_path=self.shipped,
-            local_path=self.local, hosts_dir=self.hosts, forge=FakeForge(), out=out, err=err,
+            local_path=self.local, hosts_dir=self.hosts, forge=forge, out=out, err=err,
         )
         self.assertNotIn("no routed agents recorded", err.getvalue())
         self.assertEqual((code, err.getvalue()), (0, ""))
         self.assertEqual(self.record()["stage"], "spec")
+        self.assertEqual([number for number, _ in forge.comments], [ISSUE])
+        self.assertIn("(risk low, surfaces: none)", forge.comments[0][1])
 
     # ---- FR-003: only routed changes -------------------------------------------------
 

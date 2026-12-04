@@ -11,6 +11,14 @@ repository from its remote. The real client calls the forge's command-line
 client through one command runner, which tests replace. A PR body goes to the
 client on stdin, never on the command line, and no issue text is ever an
 argument.
+
+The Ledger's moves write through four more operations (spec 003 FR-009). A
+comment on an issue or a PR goes to the REST comments endpoint with its body
+on stdin; the client puts the marker line first when the body doesn't start
+with it, so every factory comment carries it (FR-008). A label is added to an
+issue, or removed from it; removing a label the issue doesn't carry does
+nothing. A draft PR is marked ready for review; a PR that is not a draft is
+left as it is. Label names come only from configuration.
 """
 
 import json
@@ -208,6 +216,39 @@ class Forge:
         if not isinstance(merged, bool):
             raise self._unexpected(endpoint, stdout)
         return merged
+
+    def comment(self, cwd, number, body):
+        """Post a comment on an issue or a PR; the marker is always its first line."""
+        if body.split("\n", 1)[0].strip() != MARKER:
+            body = f"{MARKER}\n{body}"
+        endpoint = f"{REPO}/issues/{int(number)}/comments"
+        # -F body=@- reads the field's value from stdin, unchanged.
+        self._run(["api", endpoint, "--method", "POST", "-F", "body=@-"], cwd, stdin=body)
+
+    def add_label(self, cwd, number, label):
+        """Add a label to an issue; adding one it already carries changes nothing."""
+        endpoint = f"{REPO}/issues/{int(number)}/labels"
+        self._run(["api", endpoint, "--method", "POST", "-f", f"labels[]={label}"], cwd)
+
+    def remove_label(self, cwd, number, label):
+        """Remove a label from an issue; nothing happens when the issue lacks it."""
+        if label not in self.issue(cwd, number)["labels"]:
+            return
+        endpoint = f"{REPO}/issues/{int(number)}/labels/{quote(label, safe='')}"
+        self._run(["api", endpoint, "--method", "DELETE"], cwd)
+
+    def mark_ready(self, cwd, number):
+        """Mark a draft PR ready for review; a PR that is not a draft is left alone."""
+        endpoint = f"{REPO}/pulls/{int(number)}"
+        stdout = self._run(["api", endpoint], cwd)
+        try:
+            draft = json.loads(stdout)["draft"]
+        except (ValueError, TypeError, KeyError):
+            raise self._unexpected(endpoint, stdout) from None
+        if not isinstance(draft, bool):
+            raise self._unexpected(endpoint, stdout)
+        if draft:
+            self._run(["pr", "ready", str(int(number))], cwd)
 
     def operator(self, cwd):
         """The login of the forge's authenticated user (spec 003 FR-010)."""
