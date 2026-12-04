@@ -391,7 +391,8 @@ class RouteTest(unittest.TestCase):
         routed = self.record()["routed"]
         self.set_local({"models": {"small": "model-x", "medium": "model-y", "large": "model-z"}})
         out, err = io.StringIO(), io.StringIO()
-        code = factory_ledger.main(["sync", JOB], jobs_dir=self.jobs, out=out, err=err)
+        code = factory_ledger.main(["sync", JOB], jobs_dir=self.jobs, shipped_path=self.shipped,
+                                   local_path=self.local, hosts_dir=self.hosts, out=out, err=err)
         self.assertEqual((code, err.getvalue()), (0, ""))
         self.assertEqual(self.record()["routed"], routed)
         self.assertEqual(routed["code"]["model"], "model-b")

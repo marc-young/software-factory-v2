@@ -1,6 +1,7 @@
 """The Router: which reviewers a job gets, and on which model tier (spec 006).
 
-The Router syncs the job through the Job Ledger, reads the risk and surfaces
+The Router syncs the job's derived fields (not its cost, which needs the host's
+run records) through the Job Ledger, reads the risk and surfaces
 from its intake, and looks them up in the configuration: the reviewer set
 starts from routing[risk], then each surface's surface_reviewers entry merges
 into it in the intake's order, a later tier overriding an earlier one. Each
@@ -78,7 +79,7 @@ def route(config, risk, surfaces):
 
 def run(jobs_dir, job, config):
     """Sync the job, route it and record the routing. Return the id and routing."""
-    job_id, record = factory_ledger.sync(jobs_dir, job)
+    job_id, record = factory_ledger.sync_fields(jobs_dir, job)
     job_dir = Path(jobs_dir) / job_id
     if factory_ledger.read_text(job_dir / "intake.md") is None:
         raise RouteError(f"{job_id}: no intake file intake.md; routing needs DECISION: "
