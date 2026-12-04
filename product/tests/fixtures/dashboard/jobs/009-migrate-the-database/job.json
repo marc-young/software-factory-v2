@@ -1,0 +1,35 @@
+{
+  "id": "009-migrate-the-database",
+  "issue": 9,
+  "title": "Migrate the database",
+  "issue_url": "https://forge.example/acme/widgets/issues/9",
+  "pr": 20,
+  "pr_url": "https://forge.example/acme/widgets/pull/20",
+  "stage": "needs-human",
+  "round": 2,
+  "round_limit": 2,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "high", "surfaces": []},
+  "routed": {"code": {"tier": "medium"}},
+  "gate": "FAIL tests",
+  "reviews": {"code": "pending"},
+  "cost_usd": 5.15,
+  "metrics": {
+    "groups": [
+      {
+        "name": "Tests",
+        "metrics": {"tests added": 4, "coverage": [640, 1000]},
+        "card": ["tests added", "coverage"],
+        "breakdown": {}
+      },
+      {
+        "name": "Factory",
+        "metrics": {"no-result": [0, 6], "gate fails": [1, 2], "escapes": 0},
+        "card": ["no-result", "gate fails"],
+        "breakdown": {}
+      }
+    ]
+  },
+  "started_at": "2026-12-01T06:00:00Z",
+  "ended_at": null,
+  "next": {"running": [], "live": [], "resumed": [], "cause": "the round limit is reached"}
+}

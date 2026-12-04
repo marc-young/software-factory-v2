@@ -1,0 +1,13 @@
+{
+  "id": "001-add-the-intake-form",
+  "issue": 1,
+  "title": "Add the intake form",
+  "issue_url": "https://forge.example/acme/widgets/issues/1",
+  "stage": "intake",
+  "round": 0,
+  "round_limit": 3,
+  "cost_usd": null,
+  "started_at": "2026-12-01T09:00:00Z",
+  "ended_at": null,
+  "next": {"running": ["intake"], "live": [], "resumed": [], "cause": ""}
+}
