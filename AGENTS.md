@@ -91,6 +91,9 @@ The Gate decides a round with `python3 -B product/factory/bin/factory_gate.py <j
 The Gate reruns failing tests the checks name through the main checkout's `factory/rerun.sh` (spec 005 US5).
 The finish nudge runs the checks fast for a builder about to finish with `python3 -B product/factory/bin/factory_nudge.py <job> [--again]`.
 The limits recorder merges neutral usage-limit windows (JSON on standard input) into `product/factory/limits.json` and prints the status line: `python3 -B product/factory/bin/factory_limits.py < windows.json`.
+The adapter's finish hook, `product/factory/hosts/claude-code/finish_hook.py`, is what the rendered builder's finish hook runs: it reads the host's hook input on standard input, takes the job id from the builder's first prompt and calls the finish nudge.
+The adapter's limits recorder translates the host's status-line JSON (standard input) into neutral windows for the limits recorder and prints its status line: `python3 -B product/factory/hosts/claude-code/limits_status.py < status.json`.
+The render also copies the adapter's permission settings (`product/factory/hosts/claude-code/settings.json`) to `<target>/settings.json`, so `product/claude/settings.json` is rendered too.
 The updater merges a newer upstream factory into the project on a local branch `factory-update/<short>`, one status line per shipped file, makes the applied steps of the upstream changelog's new entries in the same commit and prints their manual steps and local-rule reminders, with `python3 -B product/factory/bin/factory_update.py [--ref REF] [--from URL] [--base SHA]`.
 The changelog parser `product/factory/bin/factory_changelog.py` turns changelog text into entries (PR number, manual steps, applied steps, malformed applied-step lines) for the updater; it does no I/O.
 

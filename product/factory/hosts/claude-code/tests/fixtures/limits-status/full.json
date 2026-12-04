@@ -1,0 +1,14 @@
+{
+  "hook_event_name": "Status",
+  "session_id": "sess-8",
+  "transcript_path": "/home/u/.claude/projects/-repo/sess-8.jsonl",
+  "cwd": "/repo",
+  "model": {"id": "claude-opus-4-1", "display_name": "Opus"},
+  "workspace": {"current_dir": "/repo", "project_dir": "/repo"},
+  "version": "2.1.0",
+  "cost": {"total_cost_usd": 0.42, "total_duration_ms": 120000},
+  "rate_limits": {
+    "five_hour": {"used_percentage": 42, "resets_at": 1764590400},
+    "seven_day": {"used_percentage": 17.6, "resets_at": 1765008000}
+  }
+}

@@ -301,6 +301,71 @@ class DeterminismTest(RenderTestCase):
         self.assertNotIn(b"\r", (self.target / "roles" / "reviewer-code.md").read_bytes())
 
 
+PERMISSIONS_RENDER = dict(RENDER, permissions_path="perms/allow.json", permissions_source="allow-source.json")
+PERMISSIONS_SOURCE = b'{\n  "allow": ["view", "run(ls)"]\n}\n'
+
+
+class PermissionsTest(RenderTestCase):
+    def setUp(self):
+        super().setUp()
+        self.write_adapter(["H1", "H4", "H7", "H11"], render=PERMISSIONS_RENDER)
+        self.source = self.hosts / HOST / "allow-source.json"
+        self.source.write_bytes(PERMISSIONS_SOURCE)
+        self.rendered_path = self.target / "perms" / "allow.json"
+
+    def test_us4_4_declared_source_is_copied_byte_for_byte(self):
+        code, out, err = self.render()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.rendered_path.read_bytes(), PERMISSIONS_SOURCE)
+        self.assertIn("perms/allow.json", out)
+        self.assertEqual(self.render(check=True), (0, "", ""))
+
+    def test_us4_4_without_target_it_goes_under_the_host_folder(self):
+        code, _, _ = self.render(target=None)
+        self.assertEqual(code, 0)
+        self.assertEqual((self.project / ".fake-host" / "perms" / "allow.json").read_bytes(), PERMISSIONS_SOURCE)
+
+    def test_us4_4_check_names_a_missing_or_edited_settings_file(self):
+        self.render()
+        self.rendered_path.unlink()
+        code, _, err = self.render(check=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(err, f"{self.rendered_path}: missing; render again\n")
+        self.render()
+        self.rendered_path.write_bytes(b'{"allow": ["*"]}\n')
+        code, _, err = self.render(check=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(err, f"{self.rendered_path}: out of date; render again\n")
+        self.assertEqual(self.rendered_path.read_bytes(), b'{"allow": ["*"]}\n')
+
+    def test_us4_4_without_the_capability_no_settings_file(self):
+        self.write_adapter(["H1", "H4", "H7"], render=PERMISSIONS_RENDER)
+        code, _, err = self.render()
+        self.assertEqual((code, err), (0, ""))
+        self.assertFalse((self.target / "perms").exists())
+        self.assertEqual(self.render(check=True), (0, "", ""))
+
+    def test_us4_4_without_the_declaration_no_settings_file(self):
+        render = {k: v for k, v in PERMISSIONS_RENDER.items() if k != "permissions_source"}
+        self.write_adapter(["H1", "H4", "H7", "H11"], render=render)
+        code, _, err = self.render()
+        self.assertEqual((code, err), (0, ""))
+        self.assertFalse((self.target / "perms").exists())
+
+    def test_us4_4_missing_source_is_one_line_and_nothing_written(self):
+        self.source.unlink()
+        for kind in ("missing", "folder"):
+            with self.subTest(kind=kind):
+                if kind == "folder":
+                    self.source.mkdir()
+                code, _, err = self.render()
+                self.assertEqual(code, 1)
+                self.assertEqual(len(err.splitlines()), 1, err)
+                self.assertIn("allow-source.json", err)
+                self.assertNotIn("Traceback", err)
+                self.assertFalse(self.target.exists())
+
+
 class CommandLineTest(unittest.TestCase):
     def run_tool(self, *args):
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")

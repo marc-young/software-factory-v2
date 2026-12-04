@@ -110,6 +110,23 @@ class RenderTest(TestCase):
         self.assertEqual(adapter["render"]["host_folder"], ".claude")
         self.assertEqual(adapter["render"]["permissions_path"], "settings.json")
 
+    def test_us4_3_orchestrator_gets_the_scheduling_notes(self):
+        _, _, target = self.render()
+        text = (target / "skills" / "factory" / "SKILL.md").read_text(encoding="utf-8")
+        notes = (ADAPTER_DIR / "notes" / "factory.md").read_text(encoding="utf-8")
+        self.assertTrue(text.endswith("\n\n" + notes))
+        for phrase in ("**Book**: call `CronCreate`", "**List**: call `CronList`", "call `CronDelete`",
+                       "leave it alone", "when the queue drains", "off-switch file", "/factory run",
+                       "one-shot", "`recurring` set to\n  `false`", "five\n  fields, local time",
+                       "On a host without scheduled prompts (no H10), book nothing, and say once per\nrun: "
+                       "\"Automatic restart is unavailable"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+    def test_us4_4_render_copies_the_permission_settings(self):
+        _, _, target = self.render()
+        self.assertEqual((target / "settings.json").read_bytes(), (ADAPTER_DIR / "settings.json").read_bytes())
+
     def test_us1_5_entry_point_is_a_skill(self):
         _, _, target = self.render()
         text = (target / "skills" / "factory" / "SKILL.md").read_text(encoding="utf-8")
