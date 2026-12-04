@@ -1,10 +1,20 @@
-"""The Gate: the project checks decide the round (spec 005 User Stories 1 and 2).
+"""The Gate: the project checks decide the round (spec 005 User Stories 1, 2 and 4).
 
 The Gate runs the main checkout's factory/checks.sh, never the workspace's
 copy, with the job's workspace as the working directory: started with the
 first bash on PATH (on Windows, never one inside %SystemRoot%\\System32), stdin
 closed, stdout and stderr captured together and decoded as UTF-8 with
-replacement. It compares the branch with git merge-base origin/<base> HEAD,
+replacement.
+
+The checks get a copy of the caller's environment in which only
+FACTORY_CHECKS is decided by the Gate: full by default or with
+gate_checks_mode "full", removed with gate_checks_mode "auto", whatever the
+caller had set. One shared rule, checks_mode(caller, mode), decides it for
+every caller: gate and merge get full (unset with auto), nudge always gets
+fast and rerun always gets full. Any other gate_checks_mode is an
+environment error, raised before git or the checks run.
+
+It compares the branch with git merge-base origin/<base> HEAD,
 listing changes with git diff --name-status --no-renames, so a rename counts
 as a delete of the old path and an add of the new one.
 
@@ -80,6 +90,9 @@ FACTORY_OWNED = (
     "factory/rerun.sh",
 )
 FACTORY_OWNED_FOLDERS = ("factory/local",)
+# 005 US4: who runs the checks, for the checks-mode rule (checks_mode).
+CHECKS_CALLERS = ("gate", "merge", "nudge", "rerun")
+CHECKS_VAR = "FACTORY_CHECKS"
 
 
 class GateError(Exception):
@@ -227,13 +240,45 @@ def branch_changes(workspace, base):
 
 # ---- the checks --------------------------------------------------------------------
 
-def run_checks(shell, script, workspace):
-    """Run the checks; return (exit code, seconds, decoded output)."""
+def checks_mode(caller, mode):
+    """The FACTORY_CHECKS value for caller under gate_checks_mode, or None for unset.
+
+    caller is one of CHECKS_CALLERS; mode is None (absent), "full" or "auto".
+    gate and merge get full, or unset with auto; nudge always gets fast and
+    rerun always gets full. Any other mode or caller raises GateError, whether
+    or not the config loader has validated the mode.
+    """
+    if mode is not None and not (isinstance(mode, str)
+                                 and mode in factory_config.GATE_CHECKS_MODES):
+        choices = " or ".join(factory_config.quote(m) for m in factory_config.GATE_CHECKS_MODES)
+        raise GateError(f"gate_checks_mode must be {choices} or absent, found "
+                        f"{factory_config.quote(mode)}")
+    if not isinstance(caller, str) or caller not in CHECKS_CALLERS:
+        raise GateError(f"unknown checks caller {factory_config.quote(caller)}")
+    if caller == "nudge":
+        return "fast"
+    if caller == "rerun" or mode != "auto":
+        return "full"
+    return None
+
+
+def checks_env(env, value):
+    """A copy of env with FACTORY_CHECKS set to value, or removed when value is None."""
+    result = dict(env)
+    if value is None:
+        result.pop(CHECKS_VAR, None)
+    else:
+        result[CHECKS_VAR] = value
+    return result
+
+
+def run_checks(shell, script, workspace, env):
+    """Run the checks with env; return (exit code, seconds, decoded output)."""
     start = time.monotonic()
     try:
         done = subprocess.run(
             [shell, script.as_posix()], cwd=str(workspace), stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
         )
     except OSError as e:
         raise GateError(one_line(f"cannot start {script.as_posix()} with {shell}: "
@@ -293,6 +338,7 @@ def record_text(verdict, head, code, seconds, hits, output):
 
 def gate(jobs_dir, job, config, hosts_dir, project_root, env):
     """Decide the round. Return (verdict, job id, record path, reasons)."""
+    checks_environment = checks_env(env, checks_mode("gate", config.get("gate_checks_mode")))
     job_dir = factory_ledger.find_job(jobs_dir, job)
     record = factory_ledger.read_record(job_dir)
     current, folder = job_round(job_dir, record)
@@ -311,7 +357,7 @@ def gate(jobs_dir, job, config, hosts_dir, project_root, env):
         raise GateError("no POSIX shell: no bash found on PATH")
     head, changes = branch_changes(workspace, base)
     hits = protected_hits(changes, permissions, config["protected_paths"])
-    code, seconds, output = run_checks(shell, script, workspace)
+    code, seconds, output = run_checks(shell, script, workspace, checks_environment)
 
     verdict = "PASS" if code == 0 and not hits else "FAIL"
     factory_ledger.write_text(folder / LOG, output)
