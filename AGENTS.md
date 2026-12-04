@@ -68,6 +68,12 @@ by its installed path (`.claude/...`, `factory/...`). Its test,
 `tests.test_manifest`, fails when a listed file is missing, a shipped file is
 not listed, a never-shipped file is listed or an entry is unsafe.
 
+The dashboard is one static page, `product/factory/dashboard.html`. To view
+the board with the fixture jobs, copy `product/factory/dashboard.html` and
+`product/tests/fixtures/dashboard/jobs/` into one temporary folder, run
+`python3 -m http.server <port> --directory <that folder>` and open
+`/dashboard.html`.
+
 The Job Ledger moves jobs: `python3 -B product/factory/bin/factory_ledger.py move <job> <stage>`.
 After a move is saved, moves post factory comments and set labels on the forge's issue and PR.
 It refreshes a job's derived fields, its cost and its agent-run log (from the host's run records) and its Factory metrics group, and runs the project's metrics script (`factory/metrics.sh`, which must never execute, source or evaluate the job folder's agent-written files) for the project's groups, with `python3 -B product/factory/bin/factory_ledger.py sync <job>`.

@@ -1,0 +1,17 @@
+{
+  "id": "005-cache-the-search-results",
+  "issue": 5,
+  "title": "Cache the search results",
+  "issue_url": "https://forge.example/acme/widgets/issues/5",
+  "stage": "gate",
+  "round": 1,
+  "round_limit": 3,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "low", "surfaces": []},
+  "routed": {"code": {"tier": "small"}},
+  "gate": "",
+  "reviews": {},
+  "cost_usd": 1.35,
+  "started_at": "2026-12-01T09:30:00Z",
+  "ended_at": null,
+  "next": {"running": [], "live": [], "resumed": [], "cause": ""}
+}

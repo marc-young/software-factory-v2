@@ -1,0 +1,13 @@
+{
+  "id": "012-try-the-new-scheduler",
+  "issue": 12,
+  "title": "Try the new scheduler",
+  "issue_url": "https://forge.example/acme/widgets/issues/12",
+  "stage": "parked",
+  "round": 0,
+  "round_limit": 3,
+  "cost_usd": 0.3,
+  "started_at": "2026-12-01T10:00:00Z",
+  "ended_at": null,
+  "next": {"running": [], "live": [], "resumed": [], "cause": ""}
+}

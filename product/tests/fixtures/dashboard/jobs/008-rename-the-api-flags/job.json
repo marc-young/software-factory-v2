@@ -1,0 +1,19 @@
+{
+  "id": "008-rename-the-api-flags",
+  "issue": 8,
+  "title": "Rename the API flags",
+  "issue_url": "https://forge.example/acme/widgets/issues/8",
+  "pr": 19,
+  "pr_url": "https://forge.example/acme/widgets/pull/19",
+  "stage": "merging",
+  "round": 1,
+  "round_limit": 3,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "low", "surfaces": []},
+  "routed": {"code": {"tier": "small"}},
+  "gate": "PASS (flaky: tests.test_api.ApiTest.test_rename)",
+  "reviews": {"code": "PASS"},
+  "cost_usd": 2.6,
+  "started_at": "2026-12-01T07:00:00Z",
+  "ended_at": null,
+  "next": {"running": [], "live": [], "resumed": [], "cause": ""}
+}

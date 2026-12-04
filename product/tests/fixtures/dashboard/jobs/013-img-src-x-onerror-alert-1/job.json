@@ -1,0 +1,14 @@
+{
+  "id": "013-img-src-x-onerror-alert-1",
+  "issue": 13,
+  "title": "<img src=x onerror=alert(1)><script>alert(2)</script>",
+  "issue_url": "javascript:alert(3)",
+  "stage": "spec",
+  "round": 0,
+  "round_limit": 3,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "<b>low</b>", "surfaces": []},
+  "cost_usd": 0.1,
+  "started_at": "2026-12-01T10:30:00Z",
+  "ended_at": null,
+  "next": {"running": ["spec-writer"], "live": [], "resumed": [], "cause": ""}
+}

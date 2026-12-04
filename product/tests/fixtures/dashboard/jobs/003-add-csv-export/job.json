@@ -1,0 +1,15 @@
+{
+  "id": "003-add-csv-export",
+  "issue": 3,
+  "title": "Add CSV export",
+  "issue_url": "https://forge.example/acme/widgets/issues/3",
+  "stage": "spec",
+  "round": 0,
+  "round_limit": 3,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "low", "surfaces": []},
+  "routed": {"code": {"tier": "small"}},
+  "cost_usd": 0.45,
+  "started_at": "2026-12-01T09:10:00Z",
+  "ended_at": null,
+  "next": {"running": ["spec-writer"], "live": [], "resumed": [], "cause": ""}
+}

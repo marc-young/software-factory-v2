@@ -36,6 +36,9 @@ factory/bin/factory_render.py
 factory/bin/factory_route.py
 factory/bin/factory_update.py
 
+# The dashboard page.
+factory/dashboard.html
+
 # The shipped configuration and the host adapter.
 factory/config.json
 factory/hosts/claude-code/adapter.json
