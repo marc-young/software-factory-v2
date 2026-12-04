@@ -63,6 +63,11 @@ The product tests also check every portable agent definition against the agent
 contract in `product/factory/bin/factory_contract.py`. Run that check on its
 own with `python3 -B product/factory/bin/factory_contract.py`.
 
+The shipping manifest `product/factory/manifest.txt` lists every shipped file
+by its installed path (`.claude/...`, `factory/...`). Its test,
+`tests.test_manifest`, fails when a listed file is missing, a shipped file is
+not listed, a never-shipped file is listed or an entry is unsafe.
+
 The Job Ledger moves jobs: `python3 -B product/factory/bin/factory_ledger.py move <job> <stage>`.
 After a move is saved, moves post factory comments and set labels on the forge's issue and PR.
 It refreshes a job's derived fields, its cost and its agent-run log (from the host's run records) and its Factory metrics group, and runs the project's metrics script (`factory/metrics.sh`, which must never execute, source or evaluate the job folder's agent-written files) for the project's groups, with `python3 -B product/factory/bin/factory_ledger.py sync <job>`.
@@ -97,8 +102,8 @@ The updater merges a newer upstream factory into the project on a local branch `
 - Text files use LF line endings, on every OS (`.gitattributes` enforces it).
   Tools write `\n`, never `\r\n`: in Python, open text files for writing with
   `newline="\n"`, because the default writes CRLF on Windows.
-- Once `product/` has a shipping manifest (spec 021), every new shipped file
-  is added to it in the same PR. A change that installed projects must act on
+- Every new shipped file is added to the shipping manifest in the same PR. A
+  change that installed projects must act on
   gets a changelog entry: `### Applied steps` for a new permission allowlist
   entry or ignore line, which the updater makes, and `### Manual steps` for
   anything else. Head a new entry `## #PRNUM: <title>`; the factory numbers it
