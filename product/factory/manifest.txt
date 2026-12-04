@@ -23,6 +23,7 @@ factory/agents/reviewer-ux.md
 factory/agents/spec-writer.md
 
 # The tools.
+factory/bin/factory_changelog.py
 factory/bin/factory_config.py
 factory/bin/factory_contract.py
 factory/bin/factory_forge.py
