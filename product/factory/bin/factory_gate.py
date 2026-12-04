@@ -1,4 +1,4 @@
-"""The Gate: the project checks decide the round (spec 005 User Story 1).
+"""The Gate: the project checks decide the round (spec 005 User Stories 1 and 2).
 
 The Gate runs the main checkout's factory/checks.sh, never the workspace's
 copy, with the job's workspace as the working directory: started with the
@@ -6,9 +6,19 @@ first bash on PATH (on Windows, never one inside %SystemRoot%\\System32), stdin
 closed, stdout and stderr captured together and decoded as UTF-8 with
 replacement. It compares the branch with git merge-base origin/<base> HEAD,
 listing changes with git diff --name-status --no-renames, so a rename counts
-as a delete and an add. A branch that adds, modifies, deletes or renames a
-factory-owned file fails, even when the checks pass. The verdict is PASS only
-when the checks exit 0 and no factory-owned file changed.
+as a delete of the old path and an add of the new one.
+
+Protected paths, each changed path counted once, in diff order:
+- A branch that adds, modifies, deletes or renames a factory-owned file
+  fails, even when the checks pass and whatever protected_paths says. Both
+  paths of a rename count.
+- The merged configuration's protected_paths are glob patterns in which `*`
+  also matches `/`. Any change but an add to a matching path fails the
+  branch, so a rename counts only its old path. A path that is factory-owned
+  too is reported as factory-owned.
+- All matching ignores case on every OS: fnmatchcase on case-folded strings
+  for patterns, exact paths and folder prefixes for factory-owned files.
+The verdict is PASS only when the checks exit 0 and no protected path changed.
 
     python3 -B factory_gate.py <job>
 
@@ -21,16 +31,21 @@ when the checks exit 0 and no factory-owned file changed.
 
     ## Summary
     - checks passed or failed, with the exit code and the seconds taken
-    - the factory-owned paths changed, or none
+    - Protected paths changed: <path> (factory-owned), <path> (pattern <p>)
+      ..., or none
     - the short commit
 
     ## Protected paths
-    - <status letter> <path>: factory-owned      (or None.)
+    - <status letter> <path>: factory-owned
+    - <status letter> <path>: matches protected pattern <first pattern matched>
+    (or None.)
 
     ## checks.sh
     the last 80 lines of output, in a fenced block
 
-It prints one line, starting GATE: PASS or GATE: FAIL and naming the record.
+It prints one line, starting GATE: PASS or GATE: FAIL and naming the record,
+with the reasons for a FAIL (checks exited <code>; protected paths changed:
+<paths>).
 It never writes job.json and never moves the job. Exit codes: 0 pass, 1 fail,
 2 usage or environment error (one line on stderr, nothing written).
 """
@@ -40,6 +55,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse
+import fnmatch
 import os
 import subprocess
 import time
@@ -97,8 +113,41 @@ def factory_owned_paths(permissions):
 
 
 def is_factory_owned(path, permissions):
+    """Exact files and folder prefixes, ignoring case (FR-005)."""
     files, folders = factory_owned_paths(permissions)
-    return path in files or any(path == f or path.startswith(f + "/") for f in folders)
+    path = path.casefold()
+    return (any(path == f.casefold() for f in files)
+            or any(path == f.casefold() or path.startswith(f.casefold() + "/") for f in folders))
+
+
+def matching_pattern(path, patterns):
+    """The first configured pattern matching path, or None.
+
+    fnmatchcase on case-folded strings, so `*` also matches `/` and case is
+    ignored on every OS (FR-005).
+    """
+    folded = path.casefold()
+    for pattern in patterns:
+        if fnmatch.fnmatchcase(folded, pattern.casefold()):
+            return pattern
+    return None
+
+
+def protected_hits(changes, permissions, patterns):
+    """[(status letter, path, pattern)] in diff order; pattern is None when factory-owned.
+
+    Factory-owned paths count on any status. Configured patterns count on
+    every status but an add, so a rename counts only its old path (FR-004).
+    """
+    hits = []
+    for status, path in changes:
+        if is_factory_owned(path, permissions):
+            hits.append((status, path, None))
+        elif status != "A":
+            pattern = matching_pattern(path, patterns)
+            if pattern is not None:
+                hits.append((status, path, pattern))
+    return hits
 
 
 # ---- the shell -------------------------------------------------------------------
@@ -211,9 +260,19 @@ def fence(lines):
     return "`" * max(3, longest + 1)
 
 
+def hit_line(status, path, pattern):
+    if pattern is None:
+        return f"- {status} {path}: factory-owned"
+    return f"- {status} {path}: matches protected pattern {pattern}"
+
+
+def hit_entry(path, pattern):
+    return f"{path} (factory-owned)" if pattern is None else f"{path} (pattern {pattern})"
+
+
 def record_text(verdict, head, code, seconds, hits, output):
     passed = "passed" if code == 0 else "failed"
-    changed = ", ".join(path for _, path in hits) if hits else "none"
+    changed = ", ".join(hit_entry(path, pattern) for _, path, pattern in hits) or "none"
     tail = output_lines(output)[-TAIL:]
     marks = fence(tail)
     lines = [
@@ -222,12 +281,12 @@ def record_text(verdict, head, code, seconds, hits, output):
         "",
         "## Summary",
         f"- Checks {passed}: exit {code} after {seconds:.1f} seconds.",
-        f"- Factory-owned paths changed: {changed}.",
+        f"- Protected paths changed: {changed}.",
         f"- Commit {head[:7]}.",
         "",
         "## Protected paths",
     ]
-    lines += [f"- {status} {path}: factory-owned" for status, path in hits] or ["None."]
+    lines += [hit_line(*hit) for hit in hits] or ["None."]
     lines += ["", "## checks.sh", marks] + tail + [marks]
     return "\n".join(lines) + "\n"
 
@@ -251,7 +310,7 @@ def gate(jobs_dir, job, config, hosts_dir, project_root, env):
     if shell is None:
         raise GateError("no POSIX shell: no bash found on PATH")
     head, changes = branch_changes(workspace, base)
-    hits = [(status, path) for status, path in changes if is_factory_owned(path, permissions)]
+    hits = protected_hits(changes, permissions, config["protected_paths"])
     code, seconds, output = run_checks(shell, script, workspace)
 
     verdict = "PASS" if code == 0 and not hits else "FAIL"
@@ -262,7 +321,7 @@ def gate(jobs_dir, job, config, hosts_dir, project_root, env):
     if code != 0:
         reasons.append(f"checks exited {code}")
     if hits:
-        reasons.append("factory-owned paths changed: " + ", ".join(p for _, p in hits))
+        reasons.append("protected paths changed: " + ", ".join(p for _, p, _ in hits))
     return verdict, job_dir.name, f"{job_dir.name}/round-{current}/{RECORD}", reasons
 
 
