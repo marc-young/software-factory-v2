@@ -33,6 +33,8 @@ HOST = "fake-host"
 CONFIG = {
     "max_rounds": 3,
     "base_branch": "main",
+    "labels": {"queue": "factory", "needs_info": "factory:needs-info",
+               "needs_human": "factory:needs-human"},
     "host": HOST,
     "models": {"small": "model-a", "medium": "model-b", "large": "model-c"},
     "protected_paths": [],
@@ -43,6 +45,8 @@ ISSUE = 12
 SPEC = "# Dark mode for the dashboard\n\n## Summary\n- spec text\n"
 SUMMARY = "- Adds a dark theme\n- Keeps the light theme"
 PR_URL = "https://forge.example/owner/repo/pull/{}"
+INTAKE_BODY = "## Summary\nAdd a dark theme.\n\n## Questions\n- Which one? --flag $(x)\n"
+INTAKE_DECISIONS = {"needs-info": "NEEDS-INFO", "rejected": "REJECT"}
 
 
 def build_report(first="STATUS: READY (round 1)"):
@@ -50,12 +54,35 @@ def build_report(first="STATUS: READY (round 1)"):
 
 
 class FakeForge:
-    """Stands in for the forge client and records every call."""
+    """Stands in for the forge client and records every call.
 
-    def __init__(self, open_prs=()):
+    The writes (comment, add_label, remove_label, mark_ready) are recorded in
+    writes as (name, number, text); a write named in fail raises ForgeError.
+    """
+
+    def __init__(self, open_prs=(), fail=()):
         self.prs = [dict(pr) for pr in open_prs]
         self.calls = []
+        self.writes = []
+        self.fail = set(fail)
         self.next_number = 42
+
+    def _write(self, name, number, text=None):
+        self.writes.append((name, number, text))
+        if name in self.fail:
+            raise factory_forge.ForgeError(f"gh api failed: {name} broke")
+
+    def comment(self, cwd, number, body):
+        self._write("comment", number, body)
+
+    def add_label(self, cwd, number, label):
+        self._write("add_label", number, label)
+
+    def remove_label(self, cwd, number, label):
+        self._write("remove_label", number, label)
+
+    def mark_ready(self, cwd, number):
+        self._write("mark_ready", number)
 
     def open_prs(self, cwd, head):
         self.calls.append(("open_prs", head))
@@ -648,13 +675,13 @@ class LedgerTest(unittest.TestCase):
     ROUTED = {"code": {"tier": "medium"}, "security": {"tier": "large"},
               "ux": {"tier": "medium"}}
 
-    def review_job(self, round_, round_limit, verdicts, job=JOB, routed=None):
+    def review_job(self, round_, round_limit, verdicts, job=JOB, routed=None, **fields):
         files = {f"round-{round_}/review-{name}.md": f"VERDICT: {verdict}\n\nbody\n"
                  for name, verdict in verdicts.items()}
         return self.make_job("review", job=job, files=files, round=round_,
                              round_limit=round_limit,
                              routed=self.ROUTED if routed is None else routed,
-                             reviews=dict(verdicts))
+                             reviews=dict(verdicts), **fields)
 
     def test_review_changes_in_the_last_round_escalates(self):
         folder = self.review_job(3, 3, {"code": "CHANGES", "security": "PASS",
@@ -878,6 +905,162 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in folder.iterdir()),
                          ["intake.md", "job.json", "job.lock"])
 
+    # ---- spec 003 User Story 3: moves talk to the issue and the PR -----------
+
+    def intake_job(self, decision, surfaces="security", **fields):
+        text = (f"DECISION: {decision}\nRISK: medium\nSURFACES: {surfaces}\nRESCOPED: no\n\n"
+                f"{INTAKE_BODY}")
+        return self.make_job("intake", files={"intake.md": text}, **fields)
+
+    def assert_marked(self):
+        comments = [w for w in self.forge.writes if w[0] == "comment"]
+        for _, _, body in comments:
+            self.assertEqual(body.split("\n")[0], factory_forge.MARKER)
+        return comments
+
+    def accept(self, surfaces):
+        self.make_repos(ahead=False)
+        self.intake_job("ACCEPT", surfaces, workspace=str(self.work),
+                        routed={"code": {"tier": "medium"}})
+        code, out, err = self.run_main("move", JOB, "spec")
+        self.assertEqual((code, out, err), (0, f"{JOB}: spec (round 1)\n", ""))
+        self.assert_marked()
+        return self.forge.writes
+
+    def test_us3_1_accept_posts_the_intake_comment_on_the_issue(self):
+        self.assertEqual(self.accept("security"), [(
+            "comment", ISSUE,
+            f"{factory_forge.MARKER}\n### Factory intake: ACCEPT (risk medium, surfaces: "
+            f"security)\n\n{INTAKE_BODY}",
+        )])
+
+    def test_us3_1_empty_surfaces_show_none(self):
+        writes = self.accept("")
+        self.assertEqual(writes[0][2].split("\n")[1],
+                         "### Factory intake: ACCEPT (risk medium, surfaces: none)")
+
+    def test_us3_2_needs_info_posts_the_comment_and_adds_the_label(self):
+        self.intake_job("NEEDS-INFO")
+        code, out, err = self.run_main("move", JOB, "needs-info")
+        self.assertEqual((code, out, err), (0, f"{JOB}: needs-info (round 1)\n", ""))
+        self.assertEqual(self.forge.writes, [
+            ("comment", ISSUE,
+             f"{factory_forge.MARKER}\n### Factory intake: NEEDS-INFO\n\n{INTAKE_BODY}"),
+            ("add_label", ISSUE, "factory:needs-info"),
+        ])
+
+    def test_us3_3_reject_posts_the_comment_and_removes_the_queue_label(self):
+        self.intake_job("REJECT")
+        code, out, err = self.run_main("move", JOB, "rejected")
+        self.assertEqual((code, out, err), (0, f"{JOB}: rejected (round 1)\n", ""))
+        self.assertEqual(self.forge.writes, [
+            ("comment", ISSUE,
+             f"{factory_forge.MARKER}\n### Factory intake: REJECT\n\n{INTAKE_BODY}"),
+            ("remove_label", ISSUE, "factory"),
+        ])
+        self.assertEqual(self.record()["stage"], "rejected")
+
+    def assert_needs_human(self, folder, target, pr):
+        code, out, err = self.run_main("move", JOB, "needs-human")
+        self.assertEqual((code, out, err), (0, f"{JOB}: needs-human (round 3)\n", ""))
+        decision = (folder / "decision.md").read_text(encoding="utf-8")
+        body = decision[len("ESCALATE\n\n"):]
+        self.assertTrue(body.startswith("## Why\n"))
+        expected = [
+            ("comment", target, f"{factory_forge.MARKER}\n### Factory: needs a human\n\n{body}"),
+            ("add_label", ISSUE, "factory:needs-human"),
+        ]
+        if pr:
+            expected.insert(0, ("mark_ready", target, None))
+        self.assertEqual(self.forge.writes, expected)
+        self.assert_marked()
+
+    def test_us3_4_gate_escalation_with_a_pr_marks_it_ready_and_comments_on_it(self):
+        folder = self.failed_gate_job(3, round_limit=3, pr=7)
+        self.assert_needs_human(folder, 7, pr=True)
+
+    def test_us3_4_review_escalation_with_a_pr_marks_it_ready_and_comments_on_it(self):
+        folder = self.review_job(3, 3, {"code": "CHANGES"}, pr=7)
+        self.assert_needs_human(folder, 7, pr=True)
+
+    def test_us3_4_escalation_without_a_pr_comments_on_the_issue(self):
+        folder = self.failed_gate_job(3, round_limit=3)
+        self.assert_needs_human(folder, ISSUE, pr=False)
+
+    def test_us3_5_feedback_removes_the_needs_human_label(self):
+        self.escalated_job()
+        code, out, err = self.run_main("move", JOB, "build")
+        self.assertEqual((code, out, err), (0, f"{JOB}: build (round 4)\n", ""))
+        self.assertEqual(self.forge.writes, [("remove_label", ISSUE, "factory:needs-human")])
+
+    def test_us3_6_build_to_gate_writes_no_comment_or_label(self):
+        # The push and the draft PR that closes the issue are covered by
+        # test_publishes_the_branch_and_opens_a_draft_pr and test_reuses_an_open_pr.
+        self.make_repos()
+        self.build_job()
+        code, out, err = self.run_main("move", JOB, "gate")
+        self.assertEqual((code, out, err), (0, f"{JOB}: gate (round 1)\n", ""))
+        self.assertEqual(self.forge.writes, [])
+        self.assertEqual(len(self.forge.creations()), 1)
+
+    def test_refused_intake_move_makes_no_forge_write(self):
+        self.intake_job("REJECT", routed={"code": {"tier": "medium"}})
+        self.assert_refused(["move", JOB, "spec"], "DECISION: REJECT")
+        self.assertEqual(self.forge.writes, [])
+
+    def test_missing_or_invalid_label_refuses_before_any_write(self):
+        cases = (("needs_info", "needs-info"), ("queue", "rejected"),
+                 ("needs_human", "needs-human"))
+        values = (None, "", "two words", "-flag", 3)
+        root = self.dir
+        for key, to in cases:
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    self.dir = Path(tempfile.mkdtemp(dir=root))
+                    self.jobs = self.dir / "factory" / "jobs"
+                    self.forge = FakeForge()
+                    labels = dict(CONFIG["labels"])
+                    if value is None:
+                        del labels[key]
+                    else:
+                        labels[key] = value
+                    self.shipped.write_text(json.dumps(dict(CONFIG, labels=labels)),
+                                            encoding="utf-8")
+                    if to == "needs-human":
+                        folder = self.failed_gate_job(3, round_limit=3, pr=7)
+                    else:
+                        folder = self.intake_job(INTAKE_DECISIONS[to])
+                    self.assert_refused(["move", JOB, to], f"labels.{key}")
+                    self.assertEqual(self.forge.writes, [])
+                    self.assertFalse((folder / "decision.md").exists())
+
+    def test_failed_forge_write_keeps_the_move_and_warns_once(self):
+        self.forge = FakeForge(fail={"comment"})
+        self.intake_job("NEEDS-INFO", round=0)
+        code, out, err = self.run_main("move", JOB, "needs-info")
+        self.assertEqual((code, out), (0, f"{JOB}: needs-info (round 0)\n"))
+        self.assertEqual(self.record()["stage"], "needs-info")
+        self.assertIn(("add_label", ISSUE, "factory:needs-info"), self.forge.writes)
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertTrue(err.startswith(f"factory_ledger: {JOB}: moved to needs-info, but "), err)
+        self.assertIn("post the intake comment on issue #12", err)
+        self.assertIn("comment broke", err)
+        self.assertTrue(err.rstrip("\n").endswith("; do it by hand"), err)
+        self.assertNotIn("Traceback", err)
+
+    def test_every_failed_write_is_named_and_the_cleanup_warning_stays_its_own_line(self):
+        self.forge = FakeForge(fail={"comment", "remove_label"})
+        self.intake_job("REJECT")
+        with mock.patch.object(factory_ledger, "cleanup", return_value="cleanup warning"):
+            code, out, err = self.run_main("move", JOB, "rejected")
+        self.assertEqual((code, out), (0, f"{JOB}: rejected (round 1)\n"))
+        lines = err.splitlines()
+        self.assertEqual(len(lines), 2, err)
+        self.assertIn("post the intake comment", lines[0])
+        self.assertIn("remove the label factory from issue #12", lines[0])
+        self.assertEqual(lines[1], "factory_ledger: cleanup warning")
+        self.assertEqual(self.record()["stage"], "rejected")
+
 
 class ForgeClientTest(unittest.TestCase):
     def runner(self, replies):
@@ -923,8 +1106,105 @@ class ForgeClientTest(unittest.TestCase):
                 self.assertIn(phrase, str(caught.exception))
                 self.assertNotIn("\n", str(caught.exception))
 
+    # ---- spec 003 FR-008 and FR-009: the writes ------------------------------
+
+    def issue_json(self, labels):
+        return json.dumps({"number": ISSUE, "title": "t", "state": "open",
+                           "user": {"login": "dana"}, "html_url": "https://f/issues/12",
+                           "labels": [{"name": name} for name in labels], "body": ""})
+
+    def test_comment_adds_the_marker_and_sends_the_body_as_data(self):
+        body = "### Heading --flag $(x)\nsecond line"
+        run, calls = self.runner([(0, "{}", "")])
+        factory_forge.Forge(run).comment("/work", ISSUE, body)
+        args, cwd, stdin = calls[0]
+        self.assertEqual(args, ["gh", "api", "repos/{owner}/{repo}/issues/12/comments",
+                                "--method", "POST", "-F", "body=@-"])
+        self.assertEqual(cwd, "/work")
+        self.assertEqual(stdin, f"{factory_forge.MARKER}\n{body}")
+        for arg in args:
+            self.assertNotIn("$(x)", arg)
+            self.assertNotIn("--flag", arg)
+            self.assertNotIn("second line", arg)
+
+    def test_comment_does_not_double_the_marker(self):
+        body = f"{factory_forge.MARKER}\n### Factory intake: REJECT\n\nbody\n"
+        run, calls = self.runner([(0, "{}", "")])
+        factory_forge.Forge(run).comment("/work", 7, body)
+        self.assertEqual(calls[0][2], body)
+        self.assertEqual(calls[0][0][2], "repos/{owner}/{repo}/issues/7/comments")
+
+    def test_add_label(self):
+        run, calls = self.runner([(0, "[]", "")])
+        factory_forge.Forge(run).add_label("/work", ISSUE, "factory:needs-info")
+        self.assertEqual(calls, [(
+            ["gh", "api", "repos/{owner}/{repo}/issues/12/labels", "--method", "POST",
+             "-f", "labels[]=factory:needs-info"], "/work", None,
+        )])
+
+    def test_remove_label(self):
+        run, calls = self.runner([(0, self.issue_json(["factory:needs-info"]), ""),
+                                  (0, "[]", "")])
+        factory_forge.Forge(run).remove_label("/work", ISSUE, "factory:needs-info")
+        self.assertEqual([c[0] for c in calls], [
+            ["gh", "api", "repos/{owner}/{repo}/issues/12"],
+            ["gh", "api", "repos/{owner}/{repo}/issues/12/labels/factory%3Aneeds-info",
+             "--method", "DELETE"],
+        ])
+
+    def test_remove_label_the_issue_lacks_does_nothing(self):
+        run, calls = self.runner([(0, self.issue_json(["bug"]), "")])
+        factory_forge.Forge(run).remove_label("/work", ISSUE, "factory")
+        self.assertEqual([c[0] for c in calls], [["gh", "api", "repos/{owner}/{repo}/issues/12"]])
+
+    def test_mark_ready(self):
+        run, calls = self.runner([(0, '{"number": 7, "draft": true}', ""), (0, "", "")])
+        factory_forge.Forge(run).mark_ready("/work", 7)
+        self.assertEqual([c[0] for c in calls], [["gh", "api", "repos/{owner}/{repo}/pulls/7"],
+                                                 ["gh", "pr", "ready", "7"]])
+
+    def test_mark_ready_of_a_pr_that_is_not_a_draft_does_nothing(self):
+        run, calls = self.runner([(0, '{"number": 7, "draft": false}', "")])
+        factory_forge.Forge(run).mark_ready("/work", 7)
+        self.assertEqual(len(calls), 1)
+
+    def test_write_failures_are_one_line(self):
+        failure = (1, "", "error:\nHTTP 403\n")
+        cases = (
+            ("comment", ("/work", ISSUE, "body"), [failure]),
+            ("add_label", ("/work", ISSUE, "factory"), [failure]),
+            ("remove_label", ("/work", ISSUE, "factory"), [failure]),
+            ("remove_label", ("/work", ISSUE, "factory"),
+             [(0, self.issue_json(["factory"]), ""), failure]),
+            ("mark_ready", ("/work", 7), [failure]),
+            ("mark_ready", ("/work", 7), [(0, '{"draft": true}', ""), failure]),
+            ("mark_ready", ("/work", 7), [(0, '{"draft": "yes"}', "")]),
+        )
+        for method, args, replies in cases:
+            with self.subTest(method=method, replies=replies):
+                run, _ = self.runner(list(replies))
+                with self.assertRaises(factory_forge.ForgeError) as caught:
+                    getattr(factory_forge.Forge(run), method)(*args)
+                self.assertEqual(len(str(caught.exception).splitlines()), 1)
+
 
 class DecisionRecordTest(unittest.TestCase):
+    def test_adr_0021_names_the_order_and_the_failure_policy(self):
+        path = PRODUCT_DIR / "docs" / "decisions" / "0021-ledger-forge-side-effects.md"
+        text = path.read_text(encoding="utf-8")
+        for heading in ("## Context", "## Decision", "## Consequences"):
+            self.assertIn(heading, text)
+        for phrase in ("save_record", "do it by hand", "exits 0", "intake-<k>.md",
+                       "### Factory: needs a human", "mark_ready", "remove_label",
+                       "ended_at"):
+            self.assertIn(phrase, text)
+        agents = (PRODUCT_DIR.parent / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("post factory comments and set labels", agents)
+        for phrase in ("forge writes after the save", "needs-human label", "intake-<k>.md"):
+            self.assertIn(phrase, factory_ledger.__doc__)
+        for phrase in ("comment", "marker", "label", "ready for review"):
+            self.assertIn(phrase, factory_forge.__doc__)
+
     def test_adr_names_fields_lock_exit_codes_and_publishing(self):
         path = PRODUCT_DIR / "docs" / "decisions" / "0006-job-ledger-record-and-moves.md"
         text = path.read_text(encoding="utf-8")
