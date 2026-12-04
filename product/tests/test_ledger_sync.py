@@ -1,8 +1,10 @@
 """Tests for the Job Ledger's sync operation (spec 002, User Story 4).
 
-Every test builds its job folders in a temporary directory and sets the routed
-reviewers straight in the fixture record. Nothing touches the product's jobs
-folder, the configuration, the real forge or the network.
+Every test builds its job folders, configuration and hosts folder in a
+temporary directory and sets the routed reviewers straight in the fixture
+record. The hosts folder's adapter has no run records (H8), so sync never
+reads a host home. Nothing touches the product's jobs folder, the product's
+configuration, the real forge or the network.
 """
 
 import sys
@@ -29,6 +31,9 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 ROUTED = {"code": {"tier": "large", "model": "model-c"},
           "ux": {"tier": "medium", "model": "model-b"}}
 INTAKE = "DECISION: ACCEPT\nRISK: medium\nSURFACES: ui, security\nRESCOPED: no\n\n## Summary\n"
+HOST = "fake-host"
+CONFIG = {"host": HOST, "models": {"small": "model-a", "medium": "model-b", "large": "model-c"},
+          "protected_paths": []}
 
 
 class SyncTest(unittest.TestCase):
@@ -38,6 +43,14 @@ class SyncTest(unittest.TestCase):
         self.dir = Path(tmp.name)
         self.jobs = self.dir / "factory" / "jobs"
         self.jobs.mkdir(parents=True)
+        self.hosts = self.dir / "hosts"
+        (self.hosts / HOST).mkdir(parents=True)
+        (self.hosts / HOST / "adapter.json").write_text(
+            json.dumps({"name": HOST, "usage_categories": ["input"]}), encoding="utf-8"
+        )
+        self.shipped = self.dir / "config.json"
+        self.shipped.write_text(json.dumps(CONFIG), encoding="utf-8")
+        self.local = self.dir / "config.local.json"
 
     # ---- fixtures --------------------------------------------------------
 
@@ -62,9 +75,12 @@ class SyncTest(unittest.TestCase):
     def record(self, job=JOB):
         return json.loads(self.record_bytes(job))
 
-    def run_main(self, *argv, jobs=None):
+    def run_main(self, *argv, jobs=None, shipped=None, hosts=None):
         out, err = io.StringIO(), io.StringIO()
-        code = factory_ledger.main(list(argv), jobs_dir=jobs or self.jobs, out=out, err=err)
+        code = factory_ledger.main(
+            list(argv), jobs_dir=jobs or self.jobs, shipped_path=shipped or self.shipped,
+            local_path=self.local, hosts_dir=hosts or self.hosts, out=out, err=err,
+        )
         return code, out.getvalue(), err.getvalue()
 
     def sync(self, job=JOB):
@@ -252,20 +268,34 @@ class SyncTest(unittest.TestCase):
         self.sync()
         data = self.record_bytes()
         after = json.loads(data)
-        for field in ("id", "issue", "title", "cost_usd", "stage", "round", "routed", "pr"):
+        for field in ("id", "issue", "title", "stage", "round", "routed", "pr"):
             self.assertEqual(after[field], before[field], field)
         self.assertTrue(data.endswith(b"}\n"))
         self.assertNotIn(b"\r\n", data)
 
-    def test_sync_needs_no_configuration(self):
-        self.make_job("build", files={"intake.md": INTAKE})
-        out, err = io.StringIO(), io.StringIO()
+    def test_sync_fails_on_a_configuration_or_adapter_error(self):
         missing = self.dir / "missing"
-        code = factory_ledger.main(
-            ["sync", JOB], jobs_dir=self.jobs, shipped_path=missing / "config.json",
-            local_path=missing / "config.local.json", hosts_dir=missing, out=out, err=err,
+        broken = self.dir / "broken-hosts"
+        (broken / HOST).mkdir(parents=True)
+        (broken / HOST / "adapter.json").write_text(
+            json.dumps({"name": HOST, "usage_categories": ["input"], "short_name": "("}),
+            encoding="utf-8",
         )
-        self.assertEqual((code, err.getvalue()), (0, ""))
+        cases = (
+            ("missing config", {"shipped": missing / "config.json"}, "config.json"),
+            ("adapter cannot load", {"hosts": broken}, "short_name"),
+        )
+        self.make_job("build", files={"intake.md": INTAKE})
+        before = self.record_bytes()
+        for name, kwargs, phrase in cases:
+            with self.subTest(name):
+                code, out, err = self.run_main("sync", JOB, **kwargs)
+                self.assertEqual((code, out), (1, ""))
+                self.assertEqual(len(err.splitlines()), 1, err)
+                self.assertTrue(err.startswith("factory_ledger: "), err)
+                self.assertIn(phrase, err)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(self.record_bytes(), before)
 
     # ---- naming a job, the command line ------------------------------------
 

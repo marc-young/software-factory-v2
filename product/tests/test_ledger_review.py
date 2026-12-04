@@ -2,8 +2,10 @@
 
 Every test builds its job folders in a temporary directory, sets the routed
 reviewers straight in the fixture record and feeds the review text through an
-injected input stream. Nothing touches the product's jobs folder, the real
-standard input, the configuration, the real forge or the network.
+injected input stream. The sync test gets a temporary configuration and hosts
+folder whose adapter has no run records. Nothing touches the product's jobs
+folder, the real standard input, the product's configuration, the real forge
+or the network.
 """
 
 import sys
@@ -31,6 +33,9 @@ ROUTED = {"code": {"tier": "large", "model": "model-c"},
 PASS = b"VERDICT: PASS\n\nThe change is fine.\n"
 CHANGES = b"VERDICT: CHANGES\n\n1. Fix the lock.\n"
 NEEDED = "VERDICT: PASS or VERDICT: CHANGES"
+HOST = "fake-host"
+CONFIG = {"host": HOST, "models": {"small": "model-a", "medium": "model-b", "large": "model-c"},
+          "protected_paths": []}
 
 
 class ReviewTest(unittest.TestCase):
@@ -183,7 +188,16 @@ class ReviewTest(unittest.TestCase):
     def test_sync_shows_the_saved_verdict(self):
         self.make_job()
         self.assertEqual(self.review(CHANGES)[0], 0)
-        code, out, err = self.run_main("sync", JOB)
+        hosts = self.dir / "hosts"
+        (hosts / HOST).mkdir(parents=True)
+        (hosts / HOST / "adapter.json").write_text(
+            json.dumps({"name": HOST, "usage_categories": ["input"]}), encoding="utf-8"
+        )
+        shipped = self.dir / "config.json"
+        shipped.write_text(json.dumps(CONFIG), encoding="utf-8")
+        code, out, err = self.run_main("sync", JOB, shipped_path=shipped,
+                                       local_path=self.dir / "config.local.json",
+                                       hosts_dir=hosts)
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(json.loads(self.record_bytes())["reviews"],
                          {"code": "CHANGES", "ux": "pending"})

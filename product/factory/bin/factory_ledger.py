@@ -6,7 +6,12 @@ refuses with one line. Every read-modify-write runs under the job's exclusive
 lock, and every save replaces the record atomically. The build -> gate move
 publishes the job branch: push, draft PR, changelog PR number. A sync
 refreshes the record's derived fields (intake, gate, reviews) from the job's
-files. A summary prints a table of jobs with their total cost; it refreshes
+files, and its cost_usd from the active host adapter's run log (spec 008), so
+it loads the configuration and the adapter. The runs whose first prompt holds
+"Job folder: <job folder>/" are priced per usage category from
+prices_usd_per_mtok, rounded to cents; a model with tokens and no price fails
+the sync. Without run records cost_usd is n/a and metrics_error says so. A
+summary prints a table of jobs with their total cost; it refreshes
 each record in memory for display and saves nothing. A review saves a routed
 reviewer's review, read from standard input, as the current round's
 review-<reviewer>.md. Record-routing (a function the Router calls, no
@@ -122,6 +127,7 @@ from pathlib import Path
 
 import factory_config
 import factory_forge
+import factory_hosts
 
 TOOL = "factory_ledger"
 JOBS_DIR = factory_config.FACTORY_DIR / "jobs"
@@ -1539,6 +1545,7 @@ def queue(jobs_dir, config, forge, err, project_root=None):
 REVIEW_STAGES = STAGES[STAGES.index("review"):]
 VERDICTS = {"VERDICT: PASS": "PASS", "VERDICT: CHANGES": "CHANGES"}
 RESCOPED = {"yes": True, "no": False}
+NO_RUN_RECORDS = "agent runs: the host provides no run records"
 
 
 def round_number(record):
@@ -1616,11 +1623,68 @@ def refresh(job_dir, record):
     return record
 
 
-def sync(jobs_dir, job):
-    """Sync a job under its lock. Return the saved record, or raise Refusal."""
+def tied(run, tie):
+    """Whether the run's first prompt message contains the job's tie line (008 FR-001)."""
+    for message in run.get("messages") or ():
+        if message.get("role") == "prompt":
+            return tie in (message.get("text") or "")
+    return False
+
+
+def message_cost(job_id, message, categories, prices):
+    """One agent message's cost: each declared category's tokens at the model's rate."""
+    model = message["model"]
+    usage = message.get("usage") or {}
+    row = prices.get(model)
+    cost = 0.0
+    for category in categories:
+        tokens = usage.get(category) or 0
+        if not tokens:
+            continue
+        if not isinstance(row, dict):
+            raise Refusal(f"{job_id}: no price for model {model} in prices_usd_per_mtok")
+        if category not in row:
+            raise Refusal(f"{job_id}: no {category} price for model {model} "
+                          f"in prices_usd_per_mtok")
+        cost += tokens * row[category] / 1_000_000
+    return cost
+
+
+def job_cost(job_dir, config, adapter, project_root):
+    """The job's cost_usd and metrics_error from the adapter's run log (008 FR-002)."""
+    log = factory_hosts.run_log(adapter, project_root)
+    if not log.available:
+        return "n/a", NO_RUN_RECORDS
+    job_dir = Path(job_dir)
+    tie = f"Job folder: {job_dir.resolve().as_posix()}/"
+    categories = adapter.declarations["usage_categories"]
+    prices = config.get("prices_usd_per_mtok") or {}
+    total = 0.0
+    for run in log.records:
+        if not tied(run, tie):
+            continue
+        for message in run.get("messages") or ():
+            if message.get("role") == "agent" and message.get("model") is not None:
+                total += message_cost(job_dir.name, message, categories, prices)
+    return round(total, 2), ""
+
+
+def sync_fields(jobs_dir, job):
+    """Refresh and save the derived fields only, under the job's lock (the Router's sync)."""
     job_dir = find_job(jobs_dir, job)
     with job_lock(job_dir):
         record = refresh(job_dir, read_record(job_dir))
+        save_record(job_dir, record)
+    return job_dir.name, record
+
+
+def sync(jobs_dir, job, config, adapter, project_root):
+    """Sync a job and its cost under its lock. Return the saved record, or raise Refusal."""
+    job_dir = find_job(jobs_dir, job)
+    with job_lock(job_dir):
+        record = refresh(job_dir, read_record(job_dir))
+        record["cost_usd"], record["metrics_error"] = job_cost(
+            job_dir, config, adapter, project_root)
         save_record(job_dir, record)
     return job_dir.name, record
 
@@ -1635,15 +1699,24 @@ def sync_line(job_id, record):
     return " ".join(parts)
 
 
-def run_sync(jobs_dir, job, out, err):
-    """The sync command: no configuration, no forge, no git."""
+def run_sync(jobs_dir, job, shipped_path, local_path, hosts_dir, adapter, out, err):
+    """The sync command: the configuration and the adapter's run log, no forge, no git."""
+    jobs_dir = Path(jobs_dir)
+    hosts_dir = factory_config.HOSTS_DIR if hosts_dir is None else hosts_dir
     try:
-        job_id, record = sync(jobs_dir, job)
+        config = factory_config.load(TOOL, shipped_path, local_path,
+                                     factory_config.HostRegistry(hosts_dir))
+        if adapter is None:
+            adapter = factory_hosts.load_adapter(config["host"], hosts_dir)
+        job_id, record = sync(jobs_dir, job, config, adapter, jobs_dir.parent.parent)
     except UsageError as e:
         print(one_line(f"{TOOL}: {e}"), file=err)
         return 2
-    except Refusal as e:
-        print(one_line(f"{TOOL}: {e}"), file=err)
+    except (Refusal, factory_config.ConfigError, factory_hosts.HostError) as e:
+        message = str(e)
+        if not message.startswith(f"{TOOL}: "):
+            message = f"{TOOL}: {message}"
+        print(one_line(message), file=err)
         return 1
     except Exception as e:  # constitution XII: one line, never a stack trace
         print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
@@ -1899,7 +1972,7 @@ class Parser(argparse.ArgumentParser):
 
 
 def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir=None,
-         forge=None, out=None, err=None, inp=None):
+         forge=None, adapter=None, out=None, err=None, inp=None):
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
     parser = Parser(prog=TOOL, description="The Job Ledger: move jobs between stages.",
@@ -1912,8 +1985,9 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
     move_parser.add_argument("job", help="a job id or an issue number")
     move_parser.add_argument("stage", help="the stage to move to")
     sync_parser = commands.add_parser(
-        "sync", help="refresh a job's derived fields",
-        description="Refresh a job's derived fields from its files.", out=out, err=err,
+        "sync", help="refresh a job's derived fields and cost",
+        description="Refresh a job's derived fields from its files and its cost from the "
+                    "host's run records.", out=out, err=err,
     )
     sync_parser.add_argument("job", help="a job id or an issue number")
     review_parser = commands.add_parser(
@@ -1972,7 +2046,8 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         print(one_line(f"{TOOL}: the issue must be a number, found {args.issue!r}"), file=err)
         return 2
     if args.command == "sync":
-        return run_sync(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, out, err)
+        return run_sync(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, shipped_path,
+                        local_path, hosts_dir, adapter, out, err)
     if args.command == "summary":
         return run_summary(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, out, err)
     if args.command == "review":
