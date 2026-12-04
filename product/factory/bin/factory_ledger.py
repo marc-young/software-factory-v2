@@ -31,7 +31,18 @@ saved, the Ledger cleans the job up: it force-removes the worktree
 factory/<id>. A cleanup never fails the move; it prints at most one warning
 line on stderr. The cleanup command does the same for every terminal job,
 prints only warnings and always exits 0, so a later run retries what an
-earlier one left behind.
+earlier one left behind. Any non-terminal job may move to merged, but only
+when its recorded PR is merged on the forge.
+
+The queue (spec 003 User Story 1) says what to do with each issue. It first
+moves every unfinished job whose recorded PR is merged to merged, through the
+same locked move, and cleans up every terminal job; warnings go to stderr.
+Then it prints one tab-separated row per job and per open queue-labeled issue
+without a job: action (resume, new, hold, wait or skip), issue, job, stage,
+note, with "-" for a missing value and no header. Running jobs' resume rows
+come first; then replied needs-info jobs and new issues by issue number, as
+many as there are free slots (the rest hold); then every other row. A forge
+or configuration error prints no rows.
 
 Each pass through build, gate and review is one round. Every move into build
 starts a round: the round number goes up, round-<N>/ is created and the gate
@@ -47,9 +58,11 @@ back to build and raises round_limit to the current round plus max_rounds.
     python3 -B factory_ledger.py summary [job ...]
     python3 -B factory_ledger.py create <issue>
     python3 -B factory_ledger.py cleanup
+    python3 -B factory_ledger.py queue
 
 <job> is a job id or an issue number; <issue> is an issue number. Exit codes:
-0 moved, synced, saved, summarized, created or cleaned up, 1 refused, 2 usage
+0 moved, synced, saved, summarized, created, cleaned up or queue printed, 1
+refused, 2 usage
 error (an unknown job or a non-numeric issue included). cleanup exits 0 even
 with warnings.
 """
@@ -60,6 +73,7 @@ sys.dont_write_bytecode = True
 
 import argparse
 import contextlib
+import functools
 import json
 import os
 import re
@@ -447,10 +461,12 @@ class Move:
         """Check the move and make it. Return the new record."""
         if not is_legal(self.stage, self.to):
             self.refuse(f"{self.stage} -> {self.to} is not a legal transition")
-        if self.stage == "gate":
+        if self.stage == "gate" and self.to != "merged":
             self.check_gate_commit()
         cause = escalation = None
-        if self.stage == "intake":
+        if self.to == "merged":
+            self.check_merged()
+        elif self.stage == "intake":
             self.check_intake_decision()
         elif (self.stage, self.to) == ("build", "gate"):
             self.publish()
@@ -585,6 +601,18 @@ class Move:
             self.refuse(f"{newest[1]} is not newer than {DECISION}; build needs newer feedback")
         self.record["round_limit"] = self.round + self.config["max_rounds"]
         return f"feedback-{newest[0]}"
+
+    def check_merged(self):
+        """-> merged: the job's recorded PR is merged on the forge (002 FR-004)."""
+        pr = self.record.get("pr")
+        if not is_int(pr):
+            self.refuse("no PR recorded; merged needs the job's PR merged on the forge")
+        try:
+            merged = self.forge.pr_merged(self.project_root, pr)
+        except factory_forge.ForgeError as e:
+            self.refuse(str(e))
+        if not merged:
+            self.refuse(f"PR #{pr} is not merged; merged needs the job's PR merged on the forge")
 
     def check_intake_decision(self):
         needed = INTAKE_DECISIONS[self.to]
@@ -1041,6 +1069,148 @@ def create(jobs_dir, number, config, forge, project_root=None):
     return job_id, record
 
 
+# ---- queue -----------------------------------------------------------------
+
+def utc_time(value):
+    """An ISO 8601 time as an aware UTC datetime, or None when it isn't one."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def author_replied(record, comments, author, operator):
+    """FR-005: the author or the operator commented after the cutoff.
+
+    The cutoff is the latest factory comment, or the record's ended_at (the
+    time the job entered needs-info) when the issue has none yet.
+    """
+    kept = []
+    for attribution, created, _ in kept_comments(comments, author, operator):
+        when = utc_time(created)
+        if when is None:
+            raise Refusal(one_line(f"issue {record.get('issue')}: comment time {created!r} "
+                                   f"is not an ISO 8601 time"))
+        kept.append((attribution == "factory", when))
+    factory = [when for is_factory, when in kept if is_factory]
+    cutoff = max(factory) if factory else utc_time(record.get("ended_at"))
+    if cutoff is None:
+        return False
+    return any(not is_factory and when > cutoff for is_factory, when in kept)
+
+
+def merged_pre_pass(jobs_dir, project_root, config, forge, err):
+    """FR-004: move every unfinished job whose PR is merged, then clean up.
+
+    The move is the locked, evidence-checked move. A refused move (a race)
+    and every cleanup warning is one stderr line; a forge error is raised.
+    """
+    for folder in all_jobs(jobs_dir):
+        try:
+            record = read_record(folder)
+        except Refusal:
+            continue
+        pr = record.get("pr")
+        if record.get("stage") in TERMINAL or not is_int(pr):
+            continue
+        if not forge.pr_merged(project_root, pr):
+            continue
+        try:
+            # The sweep below retries the move's cleanup and prints its warning.
+            move(jobs_dir, folder.name, "merged", config, forge, project_root)
+        except (Refusal, UsageError) as e:
+            print(one_line(f"{TOOL}: {e}"), file=err)
+    sweep(jobs_dir, project_root, err)
+
+
+def row_key(row):
+    """Sort rows by issue number, then by job id."""
+    return (int(row[1]) if row[1].isdigit() else sys.maxsize, row[2])
+
+
+def job_row(action, note, job_id, record):
+    """A job's row: (action, issue, job, stage, note), "-" for a missing value."""
+    issue = record.get("issue")
+    stage = record.get("stage")
+    return (action, str(issue) if is_int(issue) else NONE, job_id,
+            stage if isinstance(stage, str) and stage else NONE, note)
+
+
+def queue_rows(jobs_dir, project_root, concurrency, label, forge):
+    """The rows in FR-002 order: running resumes, candidates, then the rest."""
+    jobs = []
+    for folder in all_jobs(jobs_dir):
+        try:
+            jobs.append((folder.name, read_record(folder)))
+        except Refusal:
+            continue
+    listed = {item["number"] for item in forge.open_issues(project_root, label)
+              if item["state"] == "open" and label in item["labels"]}
+    operator = []
+    running, candidates, rest = [], [], []
+    for job_id, record in jobs:
+        stage = record.get("stage")
+        issue = record.get("issue")
+        row = functools.partial(job_row, job_id=job_id, record=record)
+        if stage == "merged":
+            rest.append(row("skip", "merged"))
+        elif stage == "rejected":
+            rest.append(row("skip", f"rejected: delete {(Path(jobs_dir) / job_id).as_posix()} "
+                                    f"to retry"))
+        elif stage not in STAGES or not is_int(issue):
+            rest.append(row("skip", "invalid record: no known stage or issue number"))
+        elif issue not in listed:
+            state = forge.issue(project_root, issue)["state"]
+            rest.append(row("skip", "issue closed" if state != "open"
+                            else f"issue lost the label {label}"))
+        elif stage in RUNNING:
+            running.append(row("resume", f"round {record.get('round', 0)}"))
+        elif stage == "needs-info":
+            author = forge.issue(project_root, issue)["author"]
+            comments = forge.issue_comments(project_root, issue)
+            if not operator:
+                operator.append(forge.operator(project_root))
+            if author_replied(record, comments, author, operator[0]):
+                candidates.append(row("resume", "author replied"))
+            else:
+                rest.append(row("wait", "waiting for the author"))
+        else:
+            pr = record.get("pr")
+            rest.append(row("wait", f"merge PR #{pr}, or give feedback" if is_int(pr)
+                            else "give feedback"))
+    named = {record.get("issue") for _, record in jobs}
+    candidates += [("new", str(number), NONE, NONE, NONE)
+                   for number in listed if number not in named]
+    # FR-003: a running job holds its slot even when its issue is closed or unlabeled.
+    held = sum(1 for _, record in jobs if record.get("stage") in RUNNING)
+    free = max(0, concurrency - held)
+    candidates.sort(key=row_key)
+    candidates[free:] = [("hold",) + row[1:4] + (f"concurrency {concurrency} reached",)
+                         for row in candidates[free:]]
+    return sorted(running, key=row_key) + candidates + sorted(rest, key=row_key)
+
+
+def queue(jobs_dir, config, forge, err, project_root=None):
+    """The queue (spec 003 User Story 1): the pre-pass, then the rows.
+
+    Return a list of (action, issue, job, stage, note); raise Refusal on a
+    configuration or forge error.
+    """
+    jobs_dir = Path(jobs_dir)
+    project_root = jobs_dir.parent.parent if project_root is None else project_root
+    concurrency, _, _, label = create_settings(config)
+    try:
+        merged_pre_pass(jobs_dir, project_root, config, forge, err)
+        return queue_rows(jobs_dir, project_root, concurrency, label, forge)
+    except factory_forge.ForgeError as e:
+        raise Refusal(str(e)) from None
+
+
 # ---- sync ------------------------------------------------------------------
 
 REVIEW_STAGES = STAGES[STAGES.index("review"):]
@@ -1450,6 +1620,13 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
                     "Prints only warnings and always exits 0.",
         out=out, err=err,
     )
+    commands.add_parser(
+        "queue", help="print what to do with each issue",
+        description="Move jobs whose PR is merged to merged, clean up terminal jobs, then "
+                    "print one tab-separated row per job and per open queue-labeled issue: "
+                    "action, issue, job, stage, note.",
+        out=out, err=err,
+    )
     try:
         args = parser.parse_args(argv)
     except SystemExit as e:
@@ -1477,6 +1654,8 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         if args.command == "create":
             job_id, record = create(JOBS_DIR if jobs_dir is None else jobs_dir,
                                     int(args.issue), config, forge)
+        elif args.command == "queue":
+            rows = queue(JOBS_DIR if jobs_dir is None else jobs_dir, config, forge, err)
         else:
             job_id, record, warning = move(JOBS_DIR if jobs_dir is None else jobs_dir,
                                            args.job, args.stage, config, forge)
@@ -1492,6 +1671,10 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
     except Exception as e:  # constitution XII: one line, never a stack trace
         print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
         return 1
+    if args.command == "queue":
+        for row in rows:
+            print("\t".join(row), file=out)
+        return 0
     print(f"{job_id}: {record['stage']} (round {record.get('round', 0)})", file=out)
     if warning:
         print(one_line(f"{TOOL}: {warning}"), file=err)

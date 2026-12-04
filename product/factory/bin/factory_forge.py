@@ -3,16 +3,20 @@
 The interface is the smallest one the Ledger needs. Publishing lists the open
 PRs whose head is a branch and creates a draft PR. Creating a job reads one
 issue, every comment on it (to the last page) and the operator, the forge's
-authenticated user (spec 003 FR-010). Every call names the local checkout it
-runs in, so the forge finds the repository from its remote. The real client
-calls the forge's command-line client through one command runner, which tests
-replace. A PR body goes to the client on stdin, never on the command line, and
-no issue text is ever an argument.
+authenticated user (spec 003 FR-010). The queue lists every open issue with
+the queue label from the forge's REST issue listing, to the last page and with
+pull requests left out (spec 003 FR-011), and reads whether a PR is merged.
+Every call names the local checkout it runs in, so the forge finds the
+repository from its remote. The real client calls the forge's command-line
+client through one command runner, which tests replace. A PR body goes to the
+client on stdin, never on the command line, and no issue text is ever an
+argument.
 """
 
 import json
 import re
 import subprocess
+from urllib.parse import quote
 
 FORGE_CLI = "gh"
 PR_URL = re.compile(r"/pull/(\d+)\s*$")
@@ -28,6 +32,22 @@ class ForgeError(Exception):
 
 def one_line(text):
     return " ".join(str(text).split())
+
+
+def json_pages(text):
+    """The JSON values that --paginate prints one after the other; at least one."""
+    decoder = json.JSONDecoder()
+    text = text.strip()
+    pages = []
+    pos = 0
+    while pos < len(text):
+        page, pos = decoder.raw_decode(text, pos)
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        pages.append(page)
+    if not pages:
+        raise ValueError("no page")
+    return pages
 
 
 def run_command(args, cwd, stdin=None):
@@ -125,15 +145,7 @@ class Forge:
         comments = []
         try:
             # --paginate prints one JSON array per page, one after the other.
-            decoder = json.JSONDecoder()
-            text = stdout.strip()
-            pos = 0
-            pages = 0
-            while pos < len(text):
-                page, pos = decoder.raw_decode(text, pos)
-                while pos < len(text) and text[pos].isspace():
-                    pos += 1
-                pages += 1
+            for page in json_pages(stdout):
                 for data in page:
                     user = data["user"] or {}
                     comment = {
@@ -144,11 +156,58 @@ class Forge:
                     if not all(isinstance(value, str) for value in comment.values()):
                         raise TypeError("not a string")
                     comments.append(comment)
-            if not pages:
-                raise ValueError("no page")
         except (ValueError, TypeError, KeyError, AttributeError):
             raise self._unexpected(endpoint, stdout) from None
         return comments
+
+    def open_issues(self, cwd, label):
+        """Every open issue with the label, from every page and without pull requests.
+
+        A list of {number, title, state, labels}. The forge's REST issue listing
+        is read, never a search index, and there is no cap (spec 003 FR-011).
+        """
+        endpoint = (f"{REPO}/issues?state=open&labels={quote(label, safe='')}"
+                    f"&per_page=100")
+        stdout = self._run(["api", endpoint, "--paginate"], cwd)
+        issues = []
+        try:
+            for page in json_pages(stdout):
+                if not isinstance(page, list):
+                    raise TypeError("not a list")
+                for data in page:
+                    if not isinstance(data, dict):
+                        raise TypeError("not an object")
+                    if "pull_request" in data:
+                        continue
+                    item = {
+                        "number": data["number"],
+                        "title": data["title"],
+                        "state": data["state"],
+                        "labels": [entry["name"] for entry in data["labels"]],
+                    }
+                    if not (isinstance(item["number"], int)
+                            and not isinstance(item["number"], bool)
+                            and isinstance(item["title"], str)
+                            and isinstance(item["state"], str)
+                            and all(isinstance(name, str) for name in item["labels"])):
+                        raise TypeError("unexpected item")
+                    item["state"] = item["state"].lower()
+                    issues.append(item)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise self._unexpected(endpoint, stdout) from None
+        return issues
+
+    def pr_merged(self, cwd, number):
+        """Whether the PR is merged, from the forge's merged field."""
+        endpoint = f"{REPO}/pulls/{int(number)}"
+        stdout = self._run(["api", endpoint], cwd)
+        try:
+            merged = json.loads(stdout)["merged"]
+        except (ValueError, TypeError, KeyError):
+            raise self._unexpected(endpoint, stdout) from None
+        if not isinstance(merged, bool):
+            raise self._unexpected(endpoint, stdout)
+        return merged
 
     def operator(self, cwd):
         """The login of the forge's authenticated user (spec 003 FR-010)."""
