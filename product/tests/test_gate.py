@@ -530,7 +530,137 @@ class GateTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GATE_TEST_VALUE": "kept"}):
             os.environ.pop("FACTORY_CHECKS", None)
             self.assertEqual(self.run_gate()[0], 0)
-        self.assertIn("mode=unset x=kept", self.log_text())
+            self.assertNotIn("FACTORY_CHECKS", os.environ)
+        self.assertIn("mode=full x=kept", self.log_text())
+
+    # ---- US4: the checks mode ---------------------------------------------------
+
+    MODE_SCRIPT = '#!/bin/sh\necho "mode=${FACTORY_CHECKS-unset}"\nexit 0\n'
+
+    def set_mode(self, mode):
+        self.local.write_text(json.dumps({"gate_checks_mode": mode}), encoding="utf-8")
+
+    def assert_mode(self, caller_value, expected):
+        """Run the Gate with FACTORY_CHECKS as caller_value (None: absent)."""
+        with mock.patch.dict(os.environ):
+            if caller_value is None:
+                os.environ.pop("FACTORY_CHECKS", None)
+            else:
+                os.environ["FACTORY_CHECKS"] = caller_value
+            code, out, err = self.run_gate()
+            self.assertEqual(os.environ.get("FACTORY_CHECKS"), caller_value)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn(f"mode={expected}\n", self.log_text())
+
+    def test_us4_1_the_default_configuration_runs_full_checks(self):
+        self.set_checks(self.MODE_SCRIPT)
+        self.commit(write={"src/app.txt": "feature\n"})
+        for caller_value in (None, "fast"):
+            with self.subTest(caller=caller_value):
+                self.assert_mode(caller_value, "full")
+
+    def test_us4_1_gate_checks_mode_full_runs_full_checks(self):
+        self.set_mode("full")
+        self.set_checks(self.MODE_SCRIPT)
+        self.commit(write={"src/app.txt": "feature\n"})
+        for caller_value in (None, "fast"):
+            with self.subTest(caller=caller_value):
+                self.assert_mode(caller_value, "full")
+
+    def test_us4_3_auto_leaves_factory_checks_unset(self):
+        self.set_mode("auto")
+        self.set_checks(self.MODE_SCRIPT)
+        self.commit(write={"src/app.txt": "feature\n"})
+        for caller_value in ("full", "fast", None):
+            with self.subTest(caller=caller_value):
+                self.assert_mode(caller_value, "unset")
+
+    def test_us4_3_rule_reruns_get_full_and_the_nudge_fast(self):
+        rule = factory_gate.checks_mode
+        for mode in (None, "full", "auto"):
+            with self.subTest(mode=mode):
+                self.assertEqual(rule("rerun", mode), "full")
+                self.assertEqual(rule("nudge", mode), "fast")
+        for caller in ("gate", "merge"):
+            with self.subTest(caller=caller):
+                self.assertEqual([rule(caller, m) for m in (None, "full", "auto")],
+                                 ["full", "full", None])
+
+    def test_us4_4_another_gate_checks_mode_exits_2_before_running_anything(self):
+        marker = self.dir / "marker.txt"
+        self.set_checks(f'#!/bin/sh\necho ran > "{marker.as_posix()}"\nexit 0\n')
+        self.commit(write={"src/app.txt": "feature\n"})
+        for mode in ("fast", "FULL", "", 1, None, True, ["full"]):
+            with self.subTest(mode=mode):
+                self.set_mode(mode)
+                self.assert_refused("gate_checks_mode")
+                self.assertFalse(marker.exists())
+
+    def test_us4_4_the_gate_refuses_an_unvalidated_mode_before_running_anything(self):
+        marker = self.dir / "marker.txt"
+        self.set_checks(f'#!/bin/sh\necho ran > "{marker.as_posix()}"\nexit 0\n')
+        self.commit(write={"src/app.txt": "feature\n"})
+        before = (self.job_dir / "job.json").read_bytes()
+        config = dict(CONFIG, protected_paths=[], gate_checks_mode="fast")
+        with mock.patch.object(factory_ledger, "git", side_effect=AssertionError("git ran")):
+            with self.assertRaisesRegex(factory_gate.GateError, "gate_checks_mode"):
+                factory_gate.gate(self.jobs, JOB, config, self.hosts, self.main, os.environ)
+        self.assertFalse(marker.exists())
+        self.assertEqual([p for p in self.job_dir.rglob("checks.*")], [])
+        self.assert_clean(before)
+
+    def test_us4_4_rule_raises_for_an_invalid_mode_or_caller(self):
+        for caller in factory_gate.CHECKS_CALLERS:
+            for mode in ("fast", "FULL", "", 1, True, ["full"]):
+                with self.subTest(caller=caller, mode=mode):
+                    with self.assertRaisesRegex(factory_gate.GateError, "gate_checks_mode"):
+                        factory_gate.checks_mode(caller, mode)
+        for caller in ("builder", "", None, "GATE"):
+            for mode in (None, "full", "auto"):
+                with self.subTest(caller=caller, mode=mode):
+                    with self.assertRaises(factory_gate.GateError):
+                        factory_gate.checks_mode(caller, mode)
+
+    def test_us4_5_a_script_that_ignores_the_variable_runs_as_before(self):
+        for script, verdict, expected in ((PASSING, "PASS", 0),
+                                          ("#!/bin/sh\necho checks ran\nexit 1\n", "FAIL", 1)):
+            if script != PASSING:
+                self.set_checks(script)
+            for mode in (None, "auto"):
+                with self.subTest(mode=mode, verdict=verdict):
+                    if mode is None:
+                        self.local.unlink(missing_ok=True)
+                    else:
+                        self.set_mode(mode)
+                    git(self.workspace, "reset", "-q", "--hard", "origin/main")
+                    head = self.commit(write={"src/app.txt": "feature\n"})
+                    code, out, err = self.run_gate()
+                    self.assertEqual((code, err), (expected, ""), out)
+                    self.assertTrue(out.startswith(f"GATE: {verdict} "), out)
+                    text = self.record_text()
+                    self.assertEqual(text.split("\n")[:2], [f"GATE: {verdict}", f"COMMIT: {head}"])
+                    self.assertIn(f"exit {expected} after", text)
+                    self.assertEqual(self.section(text, "## Protected paths"), "None.")
+                    self.assertEqual(self.block(text), ["checks ran"])
+                    self.assertEqual(self.log_text(), "checks ran\n")
+
+    def test_the_environment_helper_returns_a_copy(self):
+        caller = {"FACTORY_CHECKS": "fast", "OTHER": "kept"}
+        built = factory_gate.checks_env(caller, "full")
+        self.assertEqual(built, {"FACTORY_CHECKS": "full", "OTHER": "kept"})
+        self.assertEqual(caller, {"FACTORY_CHECKS": "fast", "OTHER": "kept"})
+        built["OTHER"] = "changed"
+        self.assertEqual(caller["OTHER"], "kept")
+        removed = factory_gate.checks_env(caller, None)
+        self.assertEqual(removed, {"OTHER": "kept"})
+        self.assertEqual(caller, {"FACTORY_CHECKS": "fast", "OTHER": "kept"})
+        self.assertEqual(factory_gate.checks_env({}, None), {})
+        with mock.patch.dict(os.environ, {"FACTORY_CHECKS": "fast"}):
+            built = factory_gate.checks_env(os.environ, None)
+            self.assertNotIn("FACTORY_CHECKS", built)
+            self.assertEqual(os.environ["FACTORY_CHECKS"], "fast")
+            factory_gate.checks_env(os.environ, "full")
+            self.assertEqual(os.environ["FACTORY_CHECKS"], "fast")
 
     def test_the_checks_get_no_stdin(self):
         self.set_checks("#!/bin/sh\nif read line; then echo GOT-INPUT; else echo NO-INPUT; fi\n")
@@ -635,6 +765,14 @@ class DocsTest(unittest.TestCase):
         for heading in ("## Context", "## Decision", "## Consequences"):
             self.assertIn(heading, text)
         for phrase in ("fnmatchcase", "casefold", "factory-owned"):
+            self.assertIn(phrase, text)
+        for phrase in ("FACTORY_CHECKS", "gate_checks_mode"):
+            self.assertIn(phrase, factory_gate.__doc__)
+        path = PRODUCT_DIR / "docs" / "decisions" / "0025-gate-checks-mode.md"
+        text = path.read_text(encoding="utf-8")
+        for heading in ("## Context", "## Decision", "## Consequences"):
+            self.assertIn(heading, text)
+        for phrase in ("FACTORY_CHECKS", "auto", "ADR 0022"):
             self.assertIn(phrase, text)
 
 
