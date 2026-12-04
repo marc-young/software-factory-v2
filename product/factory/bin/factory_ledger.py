@@ -25,6 +25,23 @@ review-<reviewer>.md. Record-routing (a function the Router calls, no
 subcommand) saves a job's routed reviewers, only while the job is in intake
 and intake.md says DECISION: ACCEPT.
 
+A sync also runs the project's optional metrics script, factory/metrics.sh in
+the main checkout (spec 009), before it takes the job's lock: bash from PATH
+runs it with the main checkout as its working directory and the absolute job
+folder (forward slashes) as its only argument, nothing on stdin. The job
+folder's files were written by agents: a metrics script must treat them as
+untrusted data and never execute, source or evaluate them. Its stdout must be
+UTF-8 JSON, {"groups": [...]}: at most 5 groups, each with a unique name of 1
+to 40 characters other than Factory, metrics (at most 12 keys of 1 to 40
+characters, each a count or a [num, den] ratio of counts with num <= den), an
+optional card (distinct metrics keys) and an optional breakdown (at most 20
+keys of 1 to 40 characters with count values), and no other keys. The valid
+groups go in metrics, in order, before the Factory group. A non-zero exit,
+invalid output, no bash, or running past METRICS_TIMEOUT_SECONDS (60; the
+script and every process it started are killed) drops the project groups and
+puts one line naming the failure first in metrics_error; it never fails the
+sync. Only sync runs the script; moves and the other commands never do.
+
 A create makes the job for one forge issue (spec 003 User Story 2). It
 refuses, creating nothing, when the issue is not open, lacks the queue label,
 is a pull request or already has a job, or when no slot is free. Otherwise it
@@ -151,6 +168,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -2342,10 +2360,229 @@ def with_factory_group(metrics, group):
     return {"groups": kept + [group]}
 
 
-def agent_runs(job_dir, record, adapter, log):
+# ---- the project's metrics script (spec 009) ------------------------------------
+
+METRICS_SCRIPT = "factory/metrics.sh"
+METRICS_TIMEOUT_SECONDS = 60
+METRICS_KILL_WAIT_SECONDS = 5
+METRICS_GROUPS = 5
+METRICS_KEYS = 12
+METRICS_NAME_LIMIT = 40
+GROUP_KEYS = ("name", "metrics", "card", "breakdown")
+
+
+class MetricsFailure(Exception):
+    """The metrics script failed; its message is the metrics_error text."""
+
+
+class OutputError(Exception):
+    """The script's output broke a rule; its message names the first one."""
+
+
+def kill_tree(proc):
+    """Kill the script and every process it started, then reap it (SC-001)."""
+    if os.name == "nt":
+        with contextlib.suppress(OSError):
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=False)
+        with contextlib.suppress(OSError):
+            proc.kill()
+    else:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=METRICS_KILL_WAIT_SECONDS)
+
+
+def run_metrics_script(script, project_root, job_dir):
+    """Run bash <script> <absolute job folder> in the main checkout.
+
+    Return (exit code, stdout bytes, stderr bytes), or raise MetricsFailure.
+    Output goes to temporary files, not pipes, so a process that outlives the
+    kill can't keep the read waiting.
+    """
+    # Imported here, not at the top: factory_gate imports this module (ADR 0029).
+    import factory_gate
+    shell = factory_gate.find_shell(os.environ.get("PATH", ""), os.name == "nt",
+                                    os.environ.get("SystemRoot"))
+    if shell is None:
+        raise MetricsFailure("metrics.sh: no bash found on PATH")
+    timeout = METRICS_TIMEOUT_SECONDS
+    if os.name == "nt":
+        group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    else:
+        group = {"start_new_session": True}
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            proc = subprocess.Popen(
+                [shell, script.as_posix(), Path(job_dir).resolve().as_posix()],
+                cwd=str(project_root), stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                **group,
+            )
+        except OSError as e:
+            raise MetricsFailure(f"metrics.sh: cannot start: {e.strerror or e}") from None
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+            raise MetricsFailure(f"metrics.sh did not exit within {timeout} s") from None
+        out.seek(0)
+        err.seek(0)
+        return code, out.read(), err.read()
+
+
+def reject_constant(name):
+    raise OutputError(f"{name} is not JSON")
+
+
+def unique_keys(pairs):
+    seen = {}
+    for key, value in pairs:
+        if key in seen:
+            raise OutputError(f"duplicate key {factory_config.quote(key)}")
+        seen[key] = value
+    return seen
+
+
+def is_count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def check_key(where, key):
+    if not 1 <= len(key) <= METRICS_NAME_LIMIT:
+        raise OutputError(f"{where}: a key of {len(key)} characters, not 1 to "
+                          f"{METRICS_NAME_LIMIT}")
+
+
+def check_metric(where, value):
+    if is_count(value):
+        return
+    if isinstance(value, list) and len(value) == 2 and all(is_count(v) for v in value):
+        if value[0] > value[1]:
+            raise OutputError(f"{where}: {factory_config.quote(value)} has num > den")
+        return
+    raise OutputError(f"{where}: {factory_config.quote(value)} is not a count or a "
+                      f"[num, den] ratio of counts")
+
+
+def check_group(where, group, names):
+    """Raise OutputError naming the group's first broken rule (FR-001)."""
+    if not isinstance(group, dict):
+        raise OutputError(f"{where} is not an object")
+    for key in group:
+        if key not in GROUP_KEYS:
+            raise OutputError(f"{where}: unknown key {factory_config.quote(key)}")
+    for key in ("name", "metrics"):
+        if key not in group:
+            raise OutputError(f"{where}: no {factory_config.quote(key)}")
+    name = group["name"]
+    if not isinstance(name, str):
+        raise OutputError(f"{where}.name is not a string")
+    if not 1 <= len(name) <= METRICS_NAME_LIMIT:
+        raise OutputError(f"{where}.name: {len(name)} characters, not 1 to "
+                          f"{METRICS_NAME_LIMIT}")
+    if name == FACTORY_GROUP:
+        raise OutputError(f"{where}.name {factory_config.quote(name)} is reserved")
+    if name in names:
+        raise OutputError(f"{where}.name {factory_config.quote(name)} is a duplicate")
+    metrics = group["metrics"]
+    if not isinstance(metrics, dict):
+        raise OutputError(f"{where}.metrics is not an object")
+    if len(metrics) > METRICS_KEYS:
+        raise OutputError(f"{where}.metrics: {len(metrics)} entries, at most {METRICS_KEYS}")
+    for key, value in metrics.items():
+        check_key(f"{where}.metrics", key)
+        check_metric(f"{where}.metrics.{key}", value)
+    if "card" in group:
+        card = group["card"]
+        if not isinstance(card, list):
+            raise OutputError(f"{where}.card is not a list")
+        for i, key in enumerate(card):
+            if not isinstance(key, str) or key not in metrics:
+                raise OutputError(f"{where}.card: {factory_config.quote(key)} is not a "
+                                  f"metrics key")
+            if key in card[:i]:
+                raise OutputError(f"{where}.card: {factory_config.quote(key)} is a duplicate")
+    if "breakdown" in group:
+        counts = group["breakdown"]
+        if not isinstance(counts, dict):
+            raise OutputError(f"{where}.breakdown is not an object")
+        if len(counts) > BREAKDOWN_KEYS:
+            raise OutputError(f"{where}.breakdown: {len(counts)} entries, at most "
+                              f"{BREAKDOWN_KEYS}")
+        for key, value in counts.items():
+            check_key(f"{where}.breakdown", key)
+            if not is_count(value):
+                raise OutputError(f"{where}.breakdown.{key}: {factory_config.quote(value)} "
+                                  f"is not a count")
+
+
+def metrics_groups(data):
+    """The validated groups of the script's output, or raise OutputError (FR-001)."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise OutputError("not UTF-8") from None
+    try:
+        value = json.loads(text, parse_constant=reject_constant, object_pairs_hook=unique_keys)
+    except (ValueError, RecursionError):
+        raise OutputError("not JSON") from None
+    if not isinstance(value, dict):
+        raise OutputError("the top level is not an object")
+    for key in value:
+        if key != "groups":
+            raise OutputError(f"unknown top-level key {factory_config.quote(key)}")
+    if "groups" not in value:
+        raise OutputError('no "groups"')
+    groups = value["groups"]
+    if not isinstance(groups, list):
+        raise OutputError("groups is not a list")
+    if len(groups) > METRICS_GROUPS:
+        raise OutputError(f"groups: {len(groups)} groups, at most {METRICS_GROUPS}")
+    names = []
+    for i, group in enumerate(groups):
+        check_group(f"groups[{i}]", group, names)
+        names.append(group["name"])
+    return groups
+
+
+def last_line(data):
+    lines = [line.strip() for line in data.decode("utf-8", "replace").splitlines()]
+    lines = [line for line in lines if line]
+    return lines[-1] if lines else None
+
+
+def project_metrics(project_root, job_dir):
+    """Run the project's metrics script, if any (spec 009 User Story 1).
+
+    Return (groups, None) on success, (None, message) on failure and
+    (None, None) when there is no script. Never raises.
+    """
+    script = Path(project_root) / METRICS_SCRIPT
+    try:
+        if not script.is_file():
+            return None, None
+        code, out, err = run_metrics_script(script, project_root, job_dir)
+        if code != 0:
+            line = last_line(err)
+            return None, f"metrics.sh exited {code}" + (f": {line}" if line else "")
+        return metrics_groups(out), None
+    except MetricsFailure as e:
+        return None, str(e)
+    except OutputError as e:
+        return None, f"metrics.sh output: {e}"
+    except Exception as e:  # FR-002: the script never fails the sync
+        return None, f"metrics.sh: {type(e).__name__}: {e}"
+
+
+def agent_runs(job_dir, record, adapter, log, groups=None, problem=None):
     """Write the agent-run log and set metrics and metrics_error (008 FR-003 to FR-009).
 
-    Run-record trouble only adds an "agent runs:" note; it never fails the sync.
+    groups are the project's validated groups from this sync, None for none;
+    problem is the metrics script's failure message, which goes first in
+    metrics_error. Run-record trouble only adds an "agent runs:" note; it
+    never fails the sync.
     """
     job_dir = Path(job_dir)
     old, unreadable = read_runs(job_dir)
@@ -2367,10 +2604,10 @@ def agent_runs(job_dir, record, adapter, log):
                 write_text(job_dir / AGENT_RUNS, text)
             except Refusal as e:
                 notes.append(f"agent runs: {e}")
-    record["metrics"] = with_factory_group(record.get("metrics"),
-                                           factory_group(job_dir, rows, adapter))
-    error = "; ".join(notes) if log.available else NO_RUN_RECORDS
-    record["metrics_error"] = one_line(error)[:METRICS_ERROR_LIMIT]
+    project = {"groups": groups} if groups is not None else None
+    record["metrics"] = with_factory_group(project, factory_group(job_dir, rows, adapter))
+    parts = ([problem] if problem else []) + (notes if log.available else [NO_RUN_RECORDS])
+    record["metrics_error"] = one_line("; ".join(parts))[:METRICS_ERROR_LIMIT]
     return record
 
 
@@ -2384,16 +2621,18 @@ def sync_fields(jobs_dir, job):
 
 
 def sync(jobs_dir, job, config, adapter, project_root):
-    """Sync a job, its cost and its agent runs under its lock.
+    """Sync a job, its cost, its agent runs and its metrics under its lock.
 
-    Return the saved record, or raise Refusal.
+    The project's metrics script runs first, outside the lock, so a move never
+    waits on it (009 SC-001). Return the saved record, or raise Refusal.
     """
     job_dir = find_job(jobs_dir, job)
+    groups, problem = project_metrics(project_root, job_dir)
     with job_lock(job_dir):
         record = refresh(job_dir, read_record(job_dir))
         log = factory_hosts.run_log(adapter, project_root)
         record["cost_usd"] = job_cost(job_dir, config, adapter, log)
-        agent_runs(job_dir, record, adapter, log)
+        agent_runs(job_dir, record, adapter, log, groups, problem)
         save_record(job_dir, record)
     return job_dir.name, record
 
@@ -2694,9 +2933,12 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
     move_parser.add_argument("job", help="a job id or an issue number")
     move_parser.add_argument("stage", help="the stage to move to")
     sync_parser = commands.add_parser(
-        "sync", help="refresh a job's derived fields, cost, agent runs and metrics",
+        "sync", help="refresh a job's derived fields, cost, agent runs and metrics, running "
+                     "the project metrics script",
         description="Refresh a job's derived fields from its files, its cost and its agent-run "
-                    "log from the host's run records, and its Factory metrics group.",
+                    "log from the host's run records, its Factory metrics group, and its "
+                    "project metrics from the project metrics script factory/metrics.sh, "
+                    "when there is one.",
         out=out, err=err,
     )
     sync_parser.add_argument("job", help="a job id or an issue number")

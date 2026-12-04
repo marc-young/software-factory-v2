@@ -65,7 +65,7 @@ own with `python3 -B product/factory/bin/factory_contract.py`.
 
 The Job Ledger moves jobs: `python3 -B product/factory/bin/factory_ledger.py move <job> <stage>`.
 After a move is saved, moves post factory comments and set labels on the forge's issue and PR.
-It refreshes a job's derived fields, its cost and its agent-run log (from the host's run records) and its Factory metrics group with `python3 -B product/factory/bin/factory_ledger.py sync <job>`.
+It refreshes a job's derived fields, its cost and its agent-run log (from the host's run records) and its Factory metrics group, and runs the project's metrics script (`factory/metrics.sh`, which must never execute, source or evaluate the job folder's agent-written files) for the project's groups, with `python3 -B product/factory/bin/factory_ledger.py sync <job>`.
 It saves a review with `python3 -B product/factory/bin/factory_ledger.py review <job> <reviewer>`, the review text on standard input.
 It saves feedback on a needs-human job and moves it back to build with `python3 -B product/factory/bin/factory_ledger.py feedback <job>`, the feedback text on standard input.
 It rejects a needs-info or needs-human job with `python3 -B product/factory/bin/factory_ledger.py reject <job>`, the reason on standard input.

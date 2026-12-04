@@ -24,6 +24,7 @@ PRODUCT_DIR = Path(__file__).resolve().parents[1]
 BIN_DIR = PRODUCT_DIR / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
+import factory_gate
 import factory_ledger
 
 JOB = "001-a"
@@ -633,9 +634,14 @@ class RunsTest(unittest.TestCase):
     # ---- FR-007: placement ------------------------------------------------
 
     def test_fr_007_the_factory_group_comes_after_the_project_groups(self):
+        if factory_gate.find_shell(os.environ.get("PATH", ""), os.name == "nt",
+                                   os.environ.get("SystemRoot")) is None:
+            self.skipTest("no bash on PATH to run the fixture metrics script")
         hooks = {"name": "Hooks", "metrics": {"runs": 3}}
         stale = {"name": "Factory", "metrics": {"stale": 1}}
-        self.make_job(metrics={"groups": [stale, hooks]})
+        (self.dir / "factory" / "metrics.sh").write_bytes(
+            f"printf '%s\\n' '{json.dumps({'groups': [hooks]})}'\n".encode("utf-8"))
+        self.make_job(metrics={"groups": [stale]})
         groups = self.sync()["metrics"]["groups"]
         self.assertEqual([g["name"] for g in groups], ["Hooks", "Factory"])
         self.assertEqual(groups[0], hooks)
