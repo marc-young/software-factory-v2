@@ -1,4 +1,4 @@
-"""Tests for the Ledger's next-action operation (spec 025 User Stories 1 and 2).
+"""Tests for the Ledger's next-action operation (spec 025 User Stories 1, 2 and 3).
 
 Every test builds a temporary bare origin, a main checkout cloned from it with
 factory/jobs/ inside, and the job's workspace on factory/<id>, as
@@ -13,6 +13,7 @@ sys.dont_write_bytecode = True
 
 import io
 import json
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -380,7 +381,8 @@ class NextTest(unittest.TestCase):
         self.assertIn("DECISION: MAYBE", lines[0])
         (self.job_dir / "intake.md").unlink()
         lines = self.run_next(f"intake-{JOB}")
-        self.assertEqual(lines, [f"STOP {JOB}: intake-{JOB} returned without intake.md"])
+        self.assertEqual(lines[0], f"SPAWN intake - intake-{JOB}")
+        self.assertIn("Your file intake.md is missing.", lines[1])
         self.intake("ACCEPT")
         lines = self.run_next(f"intake-{JOB}", router=FakeRouter(error=f"{JOB}: unknown risk"))
         self.assertEqual(lines, [f"STOP {JOB}: unknown risk"])
@@ -396,10 +398,13 @@ class NextTest(unittest.TestCase):
         self.assertEqual((record["stage"], record["round"]), ("build", 1))
         self.assertTrue((self.job_dir / "round-1").is_dir())
 
-    def test_us2_2_spec_writer_without_a_spec_stops(self):
+    def test_us2_2_spec_writer_without_a_spec_is_resumed(self):
         self.write_record("spec", round=0)
-        self.assertEqual(self.run_next(f"spec-writer-{JOB}"),
-                         [f"STOP {JOB}: spec-writer-{JOB} returned without spec.md"])
+        self.assertEqual(self.run_next(f"spec-writer-{JOB}"), [
+            f"SPAWN spec-writer - spec-writer-{JOB}",
+            f"{self.header()} You are resuming: Your file spec.md is missing. It is required: "
+            f"write it, then reply."])
+        self.assertEqual(self.record()["stage"], "spec")
 
     def build_job(self, first, **fields):
         self.write_record("build", files={"build.md": report(first), "spec.md": "# Next\n"},
@@ -424,7 +429,7 @@ class NextTest(unittest.TestCase):
         self.assertEqual(decision, "ESCALATE\n\n## Why\nThe spec needs a protected file.\n")
         self.assertEqual(self.gate.calls, [])
 
-    def test_us2_3_other_build_reports_stop(self):
+    def test_us2_3_other_build_reports_resume_the_builder(self):
         for first in ("STATUS: READY (round 2)", "STATUS: READY", None):
             with self.subTest(first=first):
                 if first is None:
@@ -433,10 +438,10 @@ class NextTest(unittest.TestCase):
                 else:
                     self.build_job(first)
                 lines = self.run_next(f"builder-{JOB}")
-                self.assertEqual(len(lines), 1)
-                self.assertTrue(lines[0].startswith(f"STOP {JOB}: builder-{JOB} returned with "),
-                                lines)
-                self.assertIn("build.md", lines[0])
+                self.assertEqual(lines[0], f"SPAWN builder - builder-{JOB}")
+                self.assertTrue(lines[1].endswith(
+                    "You are resuming: Build round 1. Port: 5170. build.md has no STATUS line "
+                    "for round 1. Finish round 1 and write build.md, then reply."), lines)
                 self.assertEqual(self.record()["stage"], "build")
 
     def test_us2_4_gate_pass_spawns_every_reviewer_with_its_model_and_port(self):
@@ -548,10 +553,11 @@ class NextTest(unittest.TestCase):
                                             f"round-1/review-code.md has no valid verdict"), lines)
         self.assertEqual(self.record()["stage"], "review")
 
-    def test_us2_5_a_reviewer_without_its_review_stops(self):
+    def test_us2_5_a_reviewer_without_its_review_is_resumed(self):
         names = self.review_job({"code": "VERDICT: PASS"}, running=[f"reviewer-code-{JOB}-r1"])
-        self.assertEqual(self.run_next(names[1]),
-                         [f"STOP {JOB}: {names[1]} returned without round-1/review-security.md"])
+        lines = self.run_next(names[1])
+        self.assertEqual(lines[0], f"RESUME {names[1]}")
+        self.assertIn("Your review round-1/review-security.md is missing.", lines[1])
 
     def approve_job(self, decision):
         files = {} if decision is None else {"decision.md": decision}
@@ -583,8 +589,9 @@ class NextTest(unittest.TestCase):
                           f"or ESCALATE"])
         self.approve_job(None)
         (self.job_dir / "decision.md").unlink()
-        self.assertEqual(self.run_next(f"approver-{JOB}"),
-                         [f"STOP {JOB}: approver-{JOB} returned without decision.md"])
+        lines = self.run_next(f"approver-{JOB}")
+        self.assertEqual(lines[0], f"SPAWN approver - approver-{JOB}")
+        self.assertIn("You are resuming: Your file decision.md is missing.", lines[1])
 
     def test_us2_7_a_name_outside_the_step_stops(self):
         self.write_record("build")
@@ -612,6 +619,227 @@ class NextTest(unittest.TestCase):
         self.assertEqual(self.record()["stage"], "review")
         lines = self.run_next(f"builder-{JOB}", "--limit")
         self.assertTrue(lines[0].startswith("STOP "), lines)
+
+    # ---- User Story 3: missing files and refusals -------------------------------
+
+    def missing(self, kind, live=True):
+        """A job whose <kind> agent returns without its required file.
+
+        Return (name, the step's SPAWN line, the step's prompt, the message without
+        the header, the file's path in the job folder).
+        """
+        shutil.rmtree(self.job_dir)
+        self.job_dir.mkdir()
+        main = self.main.resolve().as_posix()
+        fields, files = {}, {}
+        if kind == "reviewer":
+            stage, name = "review", f"reviewer-security-{JOB}-r1"
+            path = "round-1/review-security.md"
+            spawn = f"SPAWN reviewer-security model-c {name}"
+            prompt = f"{self.header()} Review round 1."
+            message = (f"Your review {path} is missing. It is required: save it with python3 -B "
+                       f"{main}/factory/bin/factory_ledger.py review {JOB} security, then reply.")
+            fields["pr"] = PR
+            files["round-1/review-code.md"] = "VERDICT: PASS\n\nbody\n"
+        elif kind == "builder":
+            stage, name, path = "build", f"builder-{JOB}", "build.md"
+            spawn = f"SPAWN builder - {name}"
+            prompt = f"{self.header()} Build round 1. Port: {BUILDER_PORT}."
+            message = (f"Build round 1. Port: {BUILDER_PORT}. build.md has no STATUS line for "
+                       f"round 1. Finish round 1 and write build.md, then reply.")
+            files["spec.md"] = "# Next\n"
+        else:
+            stage, path = {"intake": ("intake", "intake.md"), "spec-writer": ("spec", "spec.md"),
+                           "approver": ("approve", "decision.md")}[kind]
+            name = f"{kind}-{JOB}"
+            spawn = f"SPAWN {kind} - {name}"
+            prompt = self.header()
+            message = f"Your file {path} is missing. It is required: write it, then reply."
+            if kind == "approver":
+                fields["pr"] = PR
+                prompt += (f" PR: #{PR}. Final round: 1. Job files: round-1/checks.md. "
+                           f"No feedback files.")
+            else:
+                fields["round"] = 0
+        self.write_record(stage, files=files, next={
+            "running": [name], "live": [name] if live else [], "resumed": [], "cause": "spec"},
+            **fields)
+        if kind == "approver":
+            self.write_checks()
+        return name, spawn, prompt, message, path
+
+    KINDS = ("intake", "spec-writer", "approver", "reviewer", "builder")
+
+    def set_next(self, **fields):
+        record = self.record()
+        record["next"].update(fields)
+        (self.job_dir / "job.json").write_text(json.dumps(record, indent=2) + "\n",
+                                               encoding="utf-8", newline="\n")
+
+    def test_us3_1_a_missing_file_resumes_the_agent_once(self):
+        for kind in self.KINDS:
+            with self.subTest(kind=kind):
+                name, _, _, message, _ = self.missing(kind)
+                stage = self.record()["stage"]
+                self.assertEqual(self.run_next(name),
+                                 [f"RESUME {name}", f"{self.header()} {message}"])
+                record = self.record()
+                self.assertIn(name, record["next"]["running"])
+                self.assertEqual(record["next"]["resumed"], [name])
+                self.assertEqual(record["stage"], stage)
+
+    def test_us3_1_a_malformed_build_report_resumes_the_builder(self):
+        name, _, _, message, _ = self.missing("builder")
+        for first in ("STATUS: READY (round 2)", "STATUS: READY", "Done.",
+                      "STATUS: BLOCKED (round 2)"):
+            with self.subTest(first=first):
+                self.set_next(resumed=[])
+                self.write("build.md", report(first))
+                self.assertEqual(self.run_next(name),
+                                 [f"RESUME {name}", f"{self.header()} {message}"])
+                self.assertEqual(self.record()["next"]["resumed"], [name])
+
+    def test_us3_2_a_second_miss_stops(self):
+        for kind in self.KINDS:
+            with self.subTest(kind=kind):
+                name, _, _, _, path = self.missing(kind)
+                stage = self.record()["stage"]
+                self.assertTrue(self.run_next(name)[0].startswith("RESUME "))
+                lines = self.run_next(name)
+                self.assertEqual(len(lines), 1, lines)
+                self.assertTrue(lines[0].startswith(f"STOP {JOB}: "), lines)
+                self.assertIn(name, lines[0])
+                self.assertIn(path, lines[0])
+                self.assertFalse((self.job_dir / path).exists())
+                self.assertEqual(self.record()["stage"], stage)
+                self.assertEqual(self.record()["next"]["resumed"], [name])
+
+    def test_us3_3_a_refused_build_to_gate_move_resumes_then_stops(self):
+        name = f"builder-{JOB}"
+        self.build_job("STATUS: READY (round 1)",
+                       next={"running": [name], "live": [name], "resumed": [], "cause": "spec"})
+        (self.workspace / "stray.txt").write_bytes(b"stray\n")
+        lines = self.run_next(name)
+        self.assertEqual(len(lines), 2, lines)
+        self.assertEqual(lines[0], f"RESUME {name}")
+        command = (f"python3 -B {self.main.resolve().as_posix()}/factory/bin/factory_ledger.py "
+                   f"move {JOB} gate refused: ")
+        self.assertTrue(lines[1].startswith(f"{self.header()} {command}"), lines[1])
+        self.assertIn("uncommitted changes: ?? stray.txt", lines[1])
+        self.assertTrue(lines[1].endswith(". Fix it, then reply."), lines[1])
+        self.assertEqual(self.gate.calls, [])
+        self.assertEqual(self.record()["stage"], "build")
+        self.assertEqual(self.record()["next"]["resumed"], [name])
+        lines = self.run_next(name)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith(f"STOP {JOB}: {name} "), lines)
+        self.assertIn("uncommitted changes: ?? stray.txt", lines[0])
+        self.assertEqual(self.gate.calls, [])
+        self.assertEqual(self.record()["stage"], "build")
+
+    def test_us3_3_one_resume_per_name_whatever_the_trouble(self):
+        name, _, _, _, _ = self.missing("builder")
+        self.assertTrue(self.run_next(name)[0].startswith("RESUME "))
+        self.write("build.md", report("STATUS: READY (round 1)"))
+        (self.workspace / "stray.txt").write_bytes(b"stray\n")
+        lines = self.run_next(name)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith(f"STOP {JOB}: {name} "), lines)
+        self.assertIn("refused again", lines[0])
+
+    def test_us3_4_a_missing_review_resumes_without_wait(self):
+        names = self.review_job({"code": "VERDICT: PASS"}, running=[
+            f"reviewer-code-{JOB}-r1", f"reviewer-security-{JOB}-r1"])
+        _, _, _, message, _ = self.missing("reviewer")
+        self.review_job({"code": "VERDICT: PASS"}, running=list(names))
+        lines = self.run_next(names[1])
+        self.assertEqual(lines, [f"RESUME {names[1]}", f"{self.header()} {message}"])
+        self.assertNotIn("WAIT", lines)
+        self.assertEqual(self.record()["next"]["running"], names)
+
+    def test_us3_5_a_refused_move_leaves_the_record_and_stops(self):
+        keys = ("stage", "round", "pr", "reviews")
+        cases = (("review → approve", "has no valid verdict"),
+                 ("spec → build", "not UTF-8"))
+        for move, refusal in cases:
+            with self.subTest(move=move):
+                if move.startswith("review"):
+                    # reviews as the sync derives them from the files, so only a move changes them
+                    names = self.review_job({"code": "LGTM", "security": "VERDICT: PASS"},
+                                            reviews={"code": "invalid", "security": "PASS"})
+                    name = names[1]
+                else:
+                    self.write_record("spec", round=0)
+                    (self.job_dir / "spec.md").write_bytes(b"\xff\xfe# Next\n")
+                    name = f"spec-writer-{JOB}"
+                self.set_next(resumed=[f"intake-{JOB}"], cause="feedback-1")
+                record = self.record()
+                before = ({key: record.get(key) for key in keys}, record["next"]["cause"],
+                          record["next"]["resumed"])
+                lines = self.run_next(name)
+                self.assertEqual(len(lines), 1, lines)
+                self.assertTrue(lines[0].startswith("STOP "), lines)
+                self.assertIn(refusal, lines[0])
+                record = self.record()
+                self.assertEqual(({key: record.get(key) for key in keys},
+                                  record["next"]["cause"], record["next"]["resumed"]), before)
+
+    def test_us3_6_an_agent_not_live_is_spawned_with_you_are_resuming(self):
+        cases = (("not live", True, False), ("no H6", False, True))
+        for case, h6, live in cases:
+            adapter = FakeAdapter(("H6",) if h6 else ())
+            for kind in self.KINDS:
+                with self.subTest(case=case, kind=kind):
+                    name, spawn, prompt, message, path = self.missing(kind, live=live)
+                    lines = self.run_next(name, adapter=adapter)
+                    self.assertEqual(lines, [spawn, f"{prompt} You are resuming: {message}"])
+                    self.assertFalse(any(line.startswith("RESUME") for line in lines))
+                    state = self.record()["next"]
+                    self.assertEqual(state["resumed"], [name])
+                    self.assertIn(name, state["running"])
+                    self.assertIn(name, state["live"])
+                    lines = self.run_next(name, adapter=adapter)
+                    self.assertEqual(len(lines), 1, lines)
+                    self.assertTrue(lines[0].startswith(f"STOP {JOB}: "), lines)
+                    self.assertIn(path, lines[0])
+
+    def test_resumes_are_cleared_by_a_move(self):
+        name, _, _, message, _ = self.missing("builder")
+        self.assertEqual(self.run_next(name), [f"RESUME {name}", f"{self.header()} {message}"])
+        self.write("build.md", report("STATUS: READY (round 1)"))
+        lines = self.run_next(name, gate=FakeGate(self.workspace, code=1))
+        self.assertEqual(lines[:3], [self.moved("build → gate"),
+                                     self.moved("gate → build (round 2)"), f"RESUME {name}"])
+        record = self.record()
+        self.assertEqual((record["stage"], record["round"]), ("build", 2))
+        self.assertEqual(record["next"]["resumed"], [])
+        lines = self.run_next(name)
+        self.assertEqual(lines[0], f"RESUME {name}")
+        self.assertIn("build.md has no STATUS line for round 2.", lines[1])
+        self.assertEqual(self.record()["next"]["resumed"], [name])
+
+    def test_a_start_call_keeps_the_resumes(self):
+        name, _, _, _, _ = self.missing("builder")
+        self.run_next(name)
+        self.run_next()
+        state = self.record()["next"]
+        self.assertEqual((state["running"], state["live"], state["resumed"]),
+                         ([name], [name], [name]))
+
+    def test_a_missing_resumed_list_is_empty(self):
+        for value in (None, "builder", {"a": 1}):
+            with self.subTest(value=value):
+                name, _, _, message, _ = self.missing("builder")
+                record = self.record()
+                if value is None:
+                    del record["next"]["resumed"]
+                else:
+                    record["next"]["resumed"] = value
+                (self.job_dir / "job.json").write_text(json.dumps(record) + "\n",
+                                                       encoding="utf-8", newline="\n")
+                self.assertEqual(self.run_next(name),
+                                 [f"RESUME {name}", f"{self.header()} {message}"])
+                self.assertEqual(self.record()["next"]["resumed"], [name])
 
     # ---- FR-007, edge cases ------------------------------------------------------
 
@@ -642,6 +870,18 @@ class NextTest(unittest.TestCase):
         record = self.record()
         self.assertEqual(record["stage"], "build")
         self.assertEqual(record["next"]["running"], [])
+
+    def test_a_failed_sync_adds_no_resume(self):
+        tie = f"Job: {JOB}. Job folder: {self.job_dir.resolve().as_posix()}/"
+        run = {"id": "r1", "agent": "spec-writer", "start": "2026-12-01T00:00:00Z",
+               "messages": [{"role": "prompt", "text": tie},
+                            {"role": "agent", "model": "model-x", "usage": {"input": 5}}]}
+        name, _, _, _, _ = self.missing("spec-writer")
+        lines = self.run_next(name, adapter=FakeAdapter(("H6", "H8"), [run]))
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("STOP the sync failed: "), lines)
+        state = self.record()["next"]
+        self.assertEqual((state["running"], state["resumed"]), ([], []))
 
     def test_the_router_runs_without_the_job_lock(self):
         self.intake("ACCEPT")
@@ -741,6 +981,13 @@ class DecisionRecordTest(unittest.TestCase):
         self.assertIn("It prints a job's next action with `python3 -B product/factory/bin/"
                       "factory_ledger.py next <job> [<name> [--limit]]`.", agents)
         self.assertIn("next <job> [<name> [--limit]]", factory_ledger.__doc__)
+
+    def test_adr_0039(self):
+        text = (PRODUCT_DIR / "docs" / "decisions" / "0039-next-action-retries.md").read_text(
+            encoding="utf-8")
+        for heading in ("## Context", "## Decision", "## Consequences"):
+            self.assertIn(heading, text)
+        self.assertIn("ADR 0035", text)
 
 
 if __name__ == "__main__":
