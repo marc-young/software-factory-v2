@@ -84,6 +84,20 @@ def _record(transcript, rules):
     }
 
 
+def first_prompt(transcript):
+    """The text of a transcript's first prompt, wrappers stripped, or None when it has none."""
+    run = _Run()
+    for number, entry in _entries(Path(transcript)):
+        try:
+            run.add(entry)
+        except (KeyError, TypeError, ValueError, AttributeError) as e:
+            raise Unparseable(f"line {number}: unexpected entry ({type(e).__name__}: {e})") from None
+        for item in run._items:
+            if item.get("role") == "prompt":
+                return item["text"]
+    return None
+
+
 def _agent_type(meta):
     try:
         data = json.loads(meta.read_text(encoding="utf-8"))

@@ -1,0 +1,12 @@
+{
+  "session_id": "sess-8",
+  "transcript_path": "{host_home}/projects/project/sess-8.jsonl",
+  "cwd": "/repo",
+  "permission_mode": "default",
+  "hook_event_name": "SubagentStop",
+  "stop_hook_active": false,
+  "agent_id": "f1",
+  "agent_type": "builder",
+  "agent_transcript_path": "{host_home}/projects/project/sess-8/subagents/agent-f1.jsonl",
+  "last_assistant_message": "Done."
+}
