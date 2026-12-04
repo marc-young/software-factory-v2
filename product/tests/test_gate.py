@@ -1,4 +1,4 @@
-"""Tests for the Gate: the project checks decide the round (spec 005 User Story 1).
+"""Tests for the Gate: the project checks decide the round (spec 005 User Stories 1, 2, 4 and 5).
 
 Every test builds a temporary bare origin, a main checkout cloned from it with
 a fixture factory/checks.sh and factory/jobs/ inside, the job's workspace on
@@ -744,6 +744,379 @@ class GateTest(unittest.TestCase):
         self.assertEqual((job, record["stage"], record["round"], failed, warning),
                          (JOB, "build", 2, None, None))
 
+    # ---- US5: flaky tests ----------------------------------------------------------
+
+    NAME_ALL = 'for t in "$@"; do echo "$t" >> "$FACTORY_FAILED_TESTS"; done\nexit 1\n'
+
+    def set_rerun(self, behaviour, marker="RERUN"):
+        """Commit the main checkout's own factory/rerun.sh (never pushed).
+
+        The script counts its attempts in a file outside the repositories, logs
+        each attempt's arguments, working folder, FACTORY_CHECKS and failed-tests
+        file there too, prints "<marker> <attempt>: <args>", then runs behaviour.
+        """
+        log = (self.dir / "rerun.log").as_posix()
+        count = (self.dir / "rerun.count").as_posix()
+        script = ("#!/bin/sh\n"
+                  f'n=$(cat "{count}" 2>/dev/null || echo 0)\n'
+                  "n=$((n + 1))\n"
+                  f'echo "$n" > "{count}"\n'
+                  f'echo "{marker} $n: $*"\n'
+                  "{\n"
+                  '  size=$(wc -c < "$FACTORY_FAILED_TESTS" | tr -d " ")\n'
+                  '  echo "attempt=$n args=$# mode=${FACTORY_CHECKS-unset} size=$size '
+                  'path=$FACTORY_FAILED_TESTS"\n'
+                  '  echo "pwd=$(pwd)"\n'
+                  '  for a in "$@"; do echo "arg=$a"; done\n'
+                  f'}} >> "{log}"\n' + behaviour)
+        (self.main / "factory" / "rerun.sh").write_bytes(script.encode())
+        git(self.main, "add", "factory/rerun.sh")
+        git(self.main, "commit", "-q", "-m", "Set the rerun script")
+
+    def pass_on(self, attempt):
+        return f'if [ "$n" -ge {attempt} ]; then exit 0; fi\n' + self.NAME_ALL
+
+    def name_tests(self, *names, code=1, output=None):
+        """Checks that print output (default: a FAIL line per test), name the tests and exit."""
+        output = [f"FAIL {name}: boom" for name in names] if output is None else output
+        lines = ["#!/bin/sh", "echo 'checks start'"] + [f"echo '{line}'" for line in output]
+        lines += [f"echo '{name}' >> \"$FACTORY_FAILED_TESTS\"" for name in names]
+        lines.append(f"exit {code}")
+        self.set_checks("\n".join(lines) + "\n")
+
+    def rerun_calls(self):
+        """[(attempt line, pwd line, [arguments])] from the rerun script's log."""
+        path = self.dir / "rerun.log"
+        if not path.exists():
+            return []
+        calls = []
+        for line in path.read_bytes().decode("utf-8").split("\n"):
+            if line.startswith("attempt="):
+                calls.append((line, None, []))
+            elif line.startswith("pwd="):
+                calls[-1] = (calls[-1][0], line, calls[-1][2])
+            elif line.startswith("arg="):
+                calls[-1][2].append(line[len("arg="):])
+        return calls
+
+    def reset_reruns(self):
+        for name in ("rerun.log", "rerun.count"):
+            (self.dir / name).unlink(missing_ok=True)
+
+    def headings(self, text):
+        return [line for line in text.split("\n") if line.startswith("## ")]
+
+    def test_us5_1_checks_get_a_fresh_failed_tests_file(self):
+        temp = self.dir / "tmp"
+        temp.mkdir()
+        self.commit(write={"src/app.txt": "feature\n"})
+        before = (self.job_dir / "job.json").read_bytes()
+        report = ('echo "path=$FACTORY_FAILED_TESTS"\n'
+                  'echo "size=$(wc -c < "$FACTORY_FAILED_TESTS" | tr -d " ")"\n')
+        for code, caller in ((0, None), (1, None), (0, "C:/elsewhere/names.txt"),
+                             (1, "/elsewhere/names.txt")):
+            with self.subTest(code=code, caller=caller):
+                self.set_checks(f"#!/bin/sh\n{report}exit {code}\n")
+                with mock.patch.dict(os.environ):
+                    if caller is None:
+                        os.environ.pop("FACTORY_FAILED_TESTS", None)
+                    else:
+                        os.environ["FACTORY_FAILED_TESTS"] = caller
+                    with mock.patch.object(tempfile, "tempdir", str(temp)):
+                        result = self.run_gate()
+                    self.assertEqual(os.environ.get("FACTORY_FAILED_TESTS"), caller)
+                self.assertEqual(result[0], code, result)
+                log = self.log_text().split("\n")
+                self.assertIn("size=0", log)
+                path = Path(log[0][len("path="):])
+                self.assertNotEqual(str(path), caller)
+                self.assertEqual(path.resolve().parent, temp.resolve())
+                for folder in (self.workspace, self.job_dir):
+                    self.assertFalse(path.resolve().is_relative_to(folder.resolve()))
+                self.assertFalse(path.exists())
+                self.assertEqual(list(temp.iterdir()), [])
+        for action in ('rm "$FACTORY_FAILED_TESTS"',
+                       'rm "$FACTORY_FAILED_TESTS"; mkdir "$FACTORY_FAILED_TESTS"',
+                       'echo other > "$FACTORY_FAILED_TESTS"'):
+            with self.subTest(action=action):
+                self.set_checks(f"#!/bin/sh\n{action}\nexit 0\n")
+                with mock.patch.object(tempfile, "tempdir", str(temp)):
+                    self.assertEqual(self.run_gate()[0], 0)
+                self.assertEqual(list(temp.iterdir()), [])
+        self.assert_clean(before)
+
+    def test_us5_2_reruns_the_main_copy_with_each_test_as_an_argument(self):
+        self.set_mode("auto")
+        names = ["tests.a", "tests b", "tests.c"]
+        self.set_checks('#!/bin/sh\necho "checks path=$FACTORY_FAILED_TESTS"\n'
+                        + "".join(f"echo '{name}' >> \"$FACTORY_FAILED_TESTS\"\n"
+                                  for name in names)
+                        + "exit 1\n")
+        self.set_rerun(self.pass_on(1))
+        self.commit(write={"src/app.txt": "feature\n"})
+        before = (self.job_dir / "job.json").read_bytes()
+        branch_marker = self.dir / "branch-marker"
+        branch_copy = self.workspace / "factory" / "rerun.sh"
+        branch_copy.write_bytes(f'#!/bin/sh\necho BRANCH-COPY\necho ran > '
+                                f'"{branch_marker.as_posix()}"\nexit 0\n'.encode())
+        try:
+            with mock.patch.dict(os.environ, {"FACTORY_CHECKS": "fast"}):
+                code, out, err = self.run_gate()
+        finally:
+            branch_copy.unlink()
+        self.assertEqual((code, err), (0, ""), out)
+        log = self.log_text()
+        self.assertNotIn("BRANCH-COPY", log)
+        self.assertFalse(branch_marker.exists())
+        calls = self.rerun_calls()
+        self.assertEqual(len(calls), 1)
+        attempt, pwd, args = calls[0]
+        self.assertEqual(args, names)
+        self.assertTrue(attempt.startswith("attempt=1 args=3 mode=full size=0 path="), attempt)
+        checks_path = [line for line in log.split("\n") if line.startswith("checks path=")][0]
+        rerun_path = attempt.split(" path=", 1)[1]
+        self.assertNotEqual(rerun_path, checks_path[len("checks path="):])
+        self.assertTrue(rerun_path)
+        self.assertFalse(Path(rerun_path).exists())
+        self.assertTrue(pwd.endswith(f"/.worktrees/{JOB}"), pwd)
+        self.assert_clean(before)
+
+    def test_us5_2_second_attempt_runs_only_the_tests_still_failing(self):
+        self.name_tests("a", "b", "c")
+        self.set_rerun('if [ "$n" -eq 1 ]; then echo b >> "$FACTORY_FAILED_TESTS"; exit 1; fi\n'
+                       "exit 0\n")
+        self.commit(write={"src/app.txt": "feature\n"})
+        before = (self.job_dir / "job.json").read_bytes()
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual([args for _, _, args in self.rerun_calls()], [["a", "b", "c"], ["b"]])
+        self.assert_clean(before)
+
+    def test_us5_2_at_most_two_attempts(self):
+        self.name_tests("a", "b")
+        self.set_rerun(self.NAME_ALL)
+        self.commit(write={"src/app.txt": "feature\n"})
+        before = (self.job_dir / "job.json").read_bytes()
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (1, ""), out)
+        self.assertEqual([args for _, _, args in self.rerun_calls()], [["a", "b"], ["a", "b"]])
+        self.assertEqual((self.dir / "rerun.count").read_text(encoding="utf-8").strip(), "2")
+        self.assert_clean(before)
+
+    def test_us5_2_more_than_20_tests_are_not_rerun(self):
+        self.set_rerun(self.pass_on(1))
+        self.commit(write={"src/app.txt": "feature\n"})
+        before = (self.job_dir / "job.json").read_bytes()
+        many = [f"tests.t{i:02}" for i in range(1, 22)]
+        with self.subTest(case="21 names"):
+            self.reset_reruns()
+            self.name_tests(*many)
+            code, out, err = self.run_gate()
+            self.assertEqual((code, err), (1, ""), out)
+            self.assertTrue(out.startswith("GATE: FAIL"), out)
+            self.assertFalse((self.dir / "rerun.log").exists())
+            text = self.record_text()
+            self.assertNotIn("FLAKY:", text)
+            reruns = self.section(text, "## Reruns").split("\n")
+            self.assertEqual(reruns[0], "Tests:")
+            self.assertEqual(reruns[1:22], [f"- {name}: not rerun; first failure: FAIL {name}: boom"
+                                            for name in many])
+            self.assertEqual(reruns[22:], ["Attempts:", "- None: 21 tests named, more than 20."])
+            self.assertNotIn("=====", self.log_text())
+        for case, names in (("20 names", many[:20]), ("21 lines, 20 distinct",
+                                                       many[:20] + many[:1])):
+            with self.subTest(case=case):
+                self.reset_reruns()
+                self.name_tests(*names)
+                code, out, err = self.run_gate()
+                self.assertEqual((code, err), (0, ""), out)
+                self.assertEqual([args for _, _, args in self.rerun_calls()], [many[:20]])
+                self.assertEqual(json.loads(self.record_text().split("\n")[2][len("FLAKY: "):]),
+                                 many[:20])
+        self.assert_clean(before)
+
+    def test_us5_3_reading_a_rerun_result(self):
+        self.name_tests("a", "b")
+        self.commit(write={"src/app.txt": "feature\n"})
+        before = (self.job_dir / "job.json").read_bytes()
+        cases = [
+            ("exit 0, names nothing", "exit 0\n", 0,
+             ["- a: passed on rerun 1", "- b: passed on rerun 1"]),
+            ("non-zero, names b", 'echo b >> "$FACTORY_FAILED_TESTS"\nexit 1\n', 1,
+             ["- a: passed on rerun 1", "- b: still failing"]),
+            ("non-zero, names none of its tests", 'echo zz >> "$FACTORY_FAILED_TESTS"\nexit 1\n',
+             1, ["- a: still failing", "- b: still failing"]),
+        ]
+        for case, behaviour, expected, outcomes in cases:
+            with self.subTest(case=case):
+                self.reset_reruns()
+                self.set_rerun(behaviour)
+                code, out, err = self.run_gate()
+                self.assertEqual((code, err), (expected, ""), out)
+                tests = self.section(self.record_text(), "## Reruns").split("\n")[1:3]
+                self.assertEqual([line.split(";")[0] for line in tests], outcomes)
+        rule = factory_gate.still_failing
+        self.assertEqual(rule(["a", "b"], 0, []), [])
+        self.assertEqual(rule(["a", "b"], 0, ["b"]), ["b"])
+        self.assertEqual(rule(["a", "b"], 0, ["zz"]), [])
+        self.assertEqual(rule(["a", "b"], 1, ["b", "zz"]), ["b"])
+        self.assertEqual(rule(["a", "b"], 1, ["zz"]), ["a", "b"])
+        self.assertEqual(rule(["a", "b"], 3, []), ["a", "b"])
+        self.assert_clean(before)
+
+    def assert_flaky_pass(self, attempts):
+        self.name_tests("tests.b", "tests.a", "tests.b")
+        self.set_rerun(self.pass_on(attempts))
+        head = self.commit(write={"src/app.txt": "feature\n"})
+        before = (self.job_dir / "job.json").read_bytes()
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (0, ""), out)
+        word = "attempt" if attempts == 1 else "attempts"
+        self.assertEqual(out, f"GATE: PASS (flaky: tests.b, tests.a; {attempts} rerun {word}) "
+                              f"{JOB}/round-1/checks.md\n")
+        text = self.record_text()
+        lines = text.split("\n")
+        self.assertEqual(lines[:2], ["GATE: PASS", f"COMMIT: {head}"])
+        self.assertTrue(lines[2].startswith("FLAKY: "), lines[2])
+        self.assertEqual(json.loads(lines[2][len("FLAKY: "):]), ["tests.b", "tests.a"])
+        self.assertEqual(lines[3], "")
+        summary = self.section(text, "## Summary").split("\n")
+        self.assertIn("exit 1 after", summary[0])
+        self.assertEqual(summary[-1], f"- Flaky tests: tests.b, tests.a (passed after "
+                                      f"{attempts} rerun {word}).")
+        fields = factory_ledger.header(text)
+        self.assertEqual((fields["GATE"], fields["COMMIT"]), ("PASS", head))
+        self.assertEqual(factory_ledger.gate_verdict(self.job_dir, 1), "PASS")
+        self.assert_clean(before)
+
+    def test_us5_4_flaky_pass_on_the_first_rerun(self):
+        self.assert_flaky_pass(1)
+
+    def test_us5_4_flaky_pass_on_the_second_rerun(self):
+        self.assert_flaky_pass(2)
+
+    def test_us5_5_a_test_still_failing_fails_the_round(self):
+        self.name_tests("tests.a", "tests.b")
+        self.set_rerun('echo tests.b >> "$FACTORY_FAILED_TESTS"\nexit 1\n')
+        self.commit(write={"src/app.txt": "feature\n"})
+        before = (self.job_dir / "job.json").read_bytes()
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (1, ""), out)
+        self.assertTrue(out.startswith("GATE: FAIL"), out)
+        self.assertIn("checks exited 1", out)
+        text = self.record_text()
+        self.assertEqual(text.split("\n")[2], "")
+        self.assertNotIn("FLAKY", factory_ledger.header(text))
+        self.assertNotIn("FLAKY:", text)
+        self.assertNotIn("Flaky tests", text)
+        self.assertEqual(factory_ledger.gate_verdict(self.job_dir, 1), "FAIL")
+        self.assert_clean(before)
+
+    def test_us5_6_reruns_section_and_log(self):
+        long_line = "  FAIL tests.a " + "x" * 300 + "  "
+        self.name_tests("tests.a", "tests.b", "tests.c",
+                        output=[long_line, "  tests.c failed here  ", "tests.c again"])
+        self.set_rerun('if [ "$n" -eq 1 ]; then echo tests.b >> "$FACTORY_FAILED_TESTS"; '
+                       "exit 4; fi\nexit 0\n")
+        self.commit(write={"src/app.txt": "feature\n"})
+        before = (self.job_dir / "job.json").read_bytes()
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (0, ""), out)
+        text = self.record_text()
+        self.assertEqual(self.headings(text), ["## Summary", "## Protected paths", "## Reruns",
+                                               "## checks.sh"])
+        reruns = self.section(text, "## Reruns").split("\n")
+        self.assertEqual(reruns[:4], [
+            "Tests:",
+            "- tests.a: passed on rerun 1; first failure: " + long_line.strip()[:200],
+            "- tests.b: passed on rerun 2; first failure: (not in the log)",
+            "- tests.c: passed on rerun 1; first failure: tests.c failed here",
+        ])
+        self.assertEqual(len(reruns[1]), len("- tests.a: passed on rerun 1; first failure: ") + 200)
+        self.assertEqual(reruns[4], "Attempts:")
+        self.assertRegex(reruns[5], r"^- Rerun 1: exit 4 after \d+\.\d seconds: "
+                                    r"tests\.a, tests\.b, tests\.c$")
+        self.assertRegex(reruns[6], r"^- Rerun 2: exit 0 after \d+\.\d seconds: tests\.b$")
+        self.assertEqual(len(reruns), 7)
+        self.assertEqual(self.log_text(), "\n".join([
+            "checks start", long_line, "  tests.c failed here  ", "tests.c again",
+            "===== rerun 1: tests.a, tests.b, tests.c =====",
+            "RERUN 1: tests.a tests.b tests.c",
+            "===== rerun 2: tests.b =====",
+            "RERUN 2: tests.b",
+        ]) + "\n")
+        self.assertEqual(self.block(text), ["checks start", long_line, "  tests.c failed here  ",
+                                            "tests.c again"])
+        self.assert_clean(before)
+
+    def assert_plain_record(self, expected=1):
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (expected, ""), out)
+        self.assertTrue(out.startswith("GATE: PASS " if expected == 0 else "GATE: FAIL "), out)
+        self.assertFalse((self.dir / "rerun.log").exists())
+        text = self.record_text()
+        self.assertNotIn("FLAKY:", text)
+        self.assertEqual(text.split("\n")[2], "")
+        self.assertEqual(self.headings(text), ["## Summary", "## Protected paths", "## checks.sh"])
+        self.assertNotIn("=====", self.log_text())
+
+    def test_us5_7_no_rerun_without_script_names_or_with_a_protected_hit(self):
+        start = self.commit(write={"src/app.txt": "feature\n"})
+        before = (self.job_dir / "job.json").read_bytes()
+        with self.subTest(case="no rerun script"):
+            self.name_tests("tests.a")
+            self.assert_plain_record()
+        self.set_rerun(self.pass_on(1))
+        with self.subTest(case="no named tests"):
+            self.name_tests()
+            self.assert_plain_record()
+        with self.subTest(case="passing checks that name tests"):
+            self.name_tests("tests.a", code=0)
+            self.assert_plain_record(expected=0)
+        with self.subTest(case="protected hit"):
+            self.name_tests("tests.a")
+            self.commit(write={"factory/config.json": '{"x": 1}\n'})
+            self.assert_plain_record()
+            self.assertEqual(self.section(self.record_text(), "## Protected paths"),
+                             "- M factory/config.json: factory-owned")
+            git(self.workspace, "reset", "-q", "--hard", start)
+        self.assert_clean(before)
+
+    def test_us5_branch_rerun_script_change_fails(self):
+        self.set_rerun(self.pass_on(1), marker="MAIN-RERUN")
+        self.name_tests("tests.a")
+        branch_script = "#!/bin/sh\necho BRANCH-RERUN\nexit 0\n"
+        for letter in ("A", "M"):
+            with self.subTest(letter=letter):
+                if letter == "M":
+                    self.base_commit({"factory/rerun.sh": "#!/bin/sh\nexit 1\n"})
+                hits = self.assert_fails_on("factory/rerun.sh",
+                                            write={"factory/rerun.sh": branch_script})
+                self.assertEqual(hits, f"- {letter} factory/rerun.sh: factory-owned")
+                self.assertNotIn("BRANCH-RERUN", self.log_text())
+                self.assertNotIn("## Reruns", self.record_text())
+                self.assertFalse((self.dir / "rerun.log").exists())
+
+    def test_us5_rerun_script_that_cannot_start_exits_2(self):
+        temp = self.dir / "tmp"
+        temp.mkdir()
+        self.name_tests("tests.a")
+        self.set_rerun(self.pass_on(1))
+        self.commit(write={"src/app.txt": "feature\n"})
+        before = (self.job_dir / "job.json").read_bytes()
+        real = factory_gate.subprocess.run
+
+        def run(args, *rest, **kwargs):
+            if len(args) > 1 and str(args[1]).endswith("factory/rerun.sh"):
+                raise FileNotFoundError(2, "No such file or directory")
+            return real(args, *rest, **kwargs)
+
+        with mock.patch.object(factory_gate.subprocess, "run", side_effect=run), \
+                mock.patch.object(tempfile, "tempdir", str(temp)):
+            self.assert_refused("rerun.sh", "No such file or directory")
+        self.assertEqual(list(temp.iterdir()), [])
+        self.assert_clean(before)
+
 
 class DocsTest(unittest.TestCase):
     def test_agents_md_docstring_and_adr(self):
@@ -773,6 +1146,17 @@ class DocsTest(unittest.TestCase):
         for heading in ("## Context", "## Decision", "## Consequences"):
             self.assertIn(heading, text)
         for phrase in ("FACTORY_CHECKS", "auto", "ADR 0022"):
+            self.assertIn(phrase, text)
+        self.assertIn("factory/rerun.sh", agents)
+        for phrase in ("FACTORY_FAILED_TESTS", "FLAKY:", "## Reruns", "rerun.sh", "===== rerun",
+                       "GATE: PASS (flaky:"):
+            self.assertIn(phrase, factory_gate.__doc__)
+        path = PRODUCT_DIR / "docs" / "decisions" / "0026-gate-flaky-reruns.md"
+        text = path.read_text(encoding="utf-8")
+        for heading in ("## Context", "## Decision", "## Consequences"):
+            self.assertIn(heading, text)
+        for phrase in ("FACTORY_FAILED_TESTS", "ADR 0022", "ADR 0025", "tempfile",
+                       "(not in the log)", "fails closed"):
             self.assertIn(phrase, text)
 
 
