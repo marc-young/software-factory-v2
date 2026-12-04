@@ -75,6 +75,7 @@ It removes the worktree and local branch of every terminal job with `python3 -B 
 It prints the queue with `python3 -B product/factory/bin/factory_ledger.py queue`.
 The Router records a job's reviewers: `python3 -B product/factory/bin/factory_route.py <job>`.
 The Gate decides a round with `python3 -B product/factory/bin/factory_gate.py <job>`.
+The Gate reruns failing tests the checks name through the main checkout's `factory/rerun.sh` (spec 005 US5).
 
 ## Conventions
 

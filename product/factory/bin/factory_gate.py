@@ -1,4 +1,4 @@
-"""The Gate: the project checks decide the round (spec 005 User Stories 1, 2 and 4).
+"""The Gate: the project checks decide the round (spec 005 User Stories 1, 2, 4 and 5).
 
 The Gate runs the main checkout's factory/checks.sh, never the workspace's
 copy, with the job's workspace as the working directory: started with the
@@ -14,6 +14,22 @@ every caller: gate and merge get full (unset with auto), nudge always gets
 fast and rerun always gets full. Any other gate_checks_mode is an
 environment error, raised before git or the checks run.
 
+Every run also sets FACTORY_FAILED_TESTS to the path of a new empty file in
+the system temporary folder, whatever the caller had set. The checks may
+write the names of their failing tests there, one per line. The Gate reads it
+as UTF-8 with replacement, strips each line, skips blank lines and drops later
+duplicates, then removes the file, whatever happened.
+
+Flaky tests (US5): when the checks exit non-zero, no protected path changed,
+they named 1 to 20 distinct tests and the main checkout has factory/rerun.sh,
+the Gate reruns them with the main checkout's factory/rerun.sh (never the
+workspace's), each test its own argument, in the same shell and workspace,
+with FACTORY_CHECKS from checks_mode("rerun", ...) (always full) and its own
+new FACTORY_FAILED_TESTS file. It tries at most 2 times, each time with only
+the tests still failing. An attempt's named tests still fail and the others
+passed; when it names none of its tests, they all passed on exit 0 and all
+still fail otherwise. Names outside the attempt's tests are ignored.
+
 It compares the branch with git merge-base origin/<base> HEAD,
 listing changes with git diff --name-status --no-renames, so a rename counts
 as a delete of the old path and an add of the new one.
@@ -28,34 +44,50 @@ Protected paths, each changed path counted once, in diff order:
   too is reported as factory-owned.
 - All matching ignores case on every OS: fnmatchcase on case-folded strings
   for patterns, exact paths and folder prefixes for factory-owned files.
-The verdict is PASS only when the checks exit 0 and no protected path changed.
+The verdict is PASS only when no protected path changed and the checks exit
+0 or every test they named passed on a rerun (a flaky pass).
 
     python3 -B factory_gate.py <job>
 
 <job> is a job id or an issue number. The job's record must have a round of
 1 or more, and round-<N>/ must exist. The Gate writes round-<N>/checks.log
-(the full output) and then round-<N>/checks.md, overwriting both on a rerun:
+(the first run's full output, then each rerun's output after a line
+===== rerun <k>: <t1>, <t2> =====) and then round-<N>/checks.md,
+overwriting both when the Gate runs again:
 
     GATE: PASS|FAIL
     COMMIT: <full sha of the workspace HEAD, read before the checks run>
+    FLAKY: ["<test>", ...] (only on a flaky pass, in the order named)
 
     ## Summary
     - checks passed or failed, with the exit code and the seconds taken
     - Protected paths changed: <path> (factory-owned), <path> (pattern <p>)
       ..., or none
     - the short commit
+    - Flaky tests: <t1>, <t2> (passed after <n> rerun attempt(s)). (flaky only)
 
     ## Protected paths
     - <status letter> <path>: factory-owned
     - <status letter> <path>: matches protected pattern <first pattern matched>
     (or None.)
 
+    ## Reruns (when the Gate reran, or skipped over 20 named tests)
+    Tests:
+    - <test>: passed on rerun <k>|still failing|not rerun; first failure: <line>
+    Attempts:
+    - Rerun <k>: exit <code> after <s> seconds: <t1>, <t2>
+    (or - None: <count> tests named, more than 20.)
+
     ## checks.sh
-    the last 80 lines of output, in a fenced block
+    the last 80 lines of the first run's output, in a fenced block
+
+<line> is the first line of the first run's output containing the test name,
+stripped and cut to 200 characters, or (not in the log).
 
 It prints one line, starting GATE: PASS or GATE: FAIL and naming the record,
 with the reasons for a FAIL (checks exited <code>; protected paths changed:
-<paths>).
+<paths>). A flaky pass prints
+GATE: PASS (flaky: <t1>, <t2>; <n> rerun attempt(s)) <record>.
 It never writes job.json and never moves the job. Exit codes: 0 pass, 1 fail,
 2 usage or environment error (one line on stderr, nothing written).
 """
@@ -67,7 +99,10 @@ sys.dont_write_bytecode = True
 import argparse
 import fnmatch
 import os
+import json
+import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -93,6 +128,12 @@ FACTORY_OWNED_FOLDERS = ("factory/local",)
 # 005 US4: who runs the checks, for the checks-mode rule (checks_mode).
 CHECKS_CALLERS = ("gate", "merge", "nudge", "rerun")
 CHECKS_VAR = "FACTORY_CHECKS"
+# 005 US5: the failed-tests file, the rerun script and its limits.
+FAILED_VAR = "FACTORY_FAILED_TESTS"
+RERUN = "factory/rerun.sh"
+RERUN_ATTEMPTS = 2
+RERUN_LIMIT = 20
+FIRST_FAILURE = 200
 
 
 class GateError(Exception):
@@ -272,19 +313,145 @@ def checks_env(env, value):
     return result
 
 
-def run_checks(shell, script, workspace, env):
-    """Run the checks with env; return (exit code, seconds, decoded output)."""
-    start = time.monotonic()
+def failed_tests_file():
+    """A new empty file in the system temporary folder, for FACTORY_FAILED_TESTS."""
     try:
-        done = subprocess.run(
-            [shell, script.as_posix()], cwd=str(workspace), stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
-        )
+        handle, name = tempfile.mkstemp(prefix="factory-failed-tests-", suffix=".txt")
+        os.close(handle)
     except OSError as e:
-        raise GateError(one_line(f"cannot start {script.as_posix()} with {shell}: "
-                                 f"{e.strerror or e}")) from None
-    seconds = time.monotonic() - start
-    return done.returncode, seconds, done.stdout.decode("utf-8", "replace")
+        raise GateError(one_line(f"cannot create a failed-tests file: {e.strerror or e}")) from None
+    return Path(name)
+
+
+def remove_file(path):
+    """Remove path, also when the script removed it or put a folder there."""
+    try:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+    except OSError as e:
+        raise GateError(one_line(f"cannot remove {path.as_posix()}: {e.strerror or e}")) from None
+
+
+def read_names(path):
+    """The test names in path: one per line, stripped, no blanks, first occurrence kept.
+
+    A missing file (or anything but a file) reads as no names.
+    """
+    if not path.is_file():
+        return []
+    try:
+        text = path.read_bytes().decode("utf-8", "replace")
+    except OSError as e:
+        raise GateError(one_line(f"cannot read {path.as_posix()}: {e.strerror or e}")) from None
+    names = []
+    for line in text.split("\n"):
+        name = line.strip()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def run_checks(shell, script, workspace, env, args=()):
+    """Run <shell> <script> <args...> with env and a new FACTORY_FAILED_TESTS file.
+
+    Return (exit code, seconds, decoded output, test names the script wrote).
+    The file is removed afterwards, whatever happened.
+    """
+    path = failed_tests_file()
+    try:
+        env = dict(env)
+        env[FAILED_VAR] = path.as_posix()
+        start = time.monotonic()
+        try:
+            done = subprocess.run(
+                [shell, script.as_posix(), *args], cwd=str(workspace),
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                env=env,
+            )
+        except OSError as e:
+            raise GateError(one_line(f"cannot start {script.as_posix()} with {shell}: "
+                                     f"{e.strerror or e}")) from None
+        seconds = time.monotonic() - start
+        names = read_names(path)
+    finally:
+        remove_file(path)
+    return done.returncode, seconds, done.stdout.decode("utf-8", "replace"), names
+
+
+def still_failing(tests, code, named):
+    """The tests of one rerun attempt that still fail (005 US5.3).
+
+    The tests it named still fail; names outside tests are ignored. When it
+    named none of its tests, all of them still fail unless it exited 0.
+    """
+    failing = [test for test in tests if test in named]
+    if failing or code == 0:
+        return failing
+    return list(tests)
+
+
+def first_failure(test, lines):
+    """The first output line containing test, stripped and cut, or (not in the log)."""
+    for line in lines:
+        if test in line:
+            return line.strip()[:FIRST_FAILURE]
+    return "(not in the log)"
+
+
+def attempts_word(count):
+    return f"{count} rerun attempt" if count == 1 else f"{count} rerun attempts"
+
+
+def rerun(shell, script, workspace, env, tests):
+    """Rerun tests up to RERUN_ATTEMPTS times, each time with the tests still failing.
+
+    Return ({test: attempt it passed on}, [still failing], [(attempt, exit
+    code, seconds, tests, output)]).
+    """
+    passed, failing, attempts = {}, list(tests), []
+    for attempt in range(1, RERUN_ATTEMPTS + 1):
+        if not failing:
+            break
+        code, seconds, output, named = run_checks(shell, script, workspace, env, failing)
+        attempts.append((attempt, code, seconds, failing, output))
+        still = still_failing(failing, code, named)
+        for test in failing:
+            if test not in still:
+                passed[test] = attempt
+        failing = still
+    return passed, failing, attempts
+
+
+def log_text(output, attempts):
+    """The first run's output, then each attempt's output after its ===== rerun line."""
+    parts = [output]
+    for attempt, _, _, tests, text in attempts:
+        if parts[-1] and not parts[-1].endswith("\n"):
+            parts.append("\n")
+        parts.append(f"===== rerun {attempt}: {', '.join(tests)} =====\n")
+        parts.append(text)
+    return "".join(parts)
+
+
+def reruns_lines(tests, passed, attempts, output):
+    """The ## Reruns section; no attempts means the reruns were skipped (over the limit)."""
+    lines = output_lines(output)
+    result = ["## Reruns", "Tests:"]
+    for test in tests:
+        if test in passed:
+            outcome = f"passed on rerun {passed[test]}"
+        else:
+            outcome = "still failing" if attempts else "not rerun"
+        result.append(f"- {test}: {outcome}; first failure: {first_failure(test, lines)}")
+    result.append("Attempts:")
+    for attempt, code, seconds, attempt_tests, _ in attempts:
+        result.append(f"- Rerun {attempt}: exit {code} after {seconds:.1f} seconds: "
+                      f"{', '.join(attempt_tests)}")
+    if not attempts:
+        result.append(f"- None: {len(tests)} tests named, more than {RERUN_LIMIT}.")
+    return result
 
 
 def output_lines(text):
@@ -315,30 +482,40 @@ def hit_entry(path, pattern):
     return f"{path} (factory-owned)" if pattern is None else f"{path} (pattern {pattern})"
 
 
-def record_text(verdict, head, code, seconds, hits, output):
+def record_text(verdict, head, code, seconds, hits, output, flaky=None, reruns=None):
+    """The record. flaky is (tests, attempts) on a flaky pass; reruns the ## Reruns lines."""
     passed = "passed" if code == 0 else "failed"
     changed = ", ".join(hit_entry(path, pattern) for _, path, pattern in hits) or "none"
     tail = output_lines(output)[-TAIL:]
     marks = fence(tail)
-    lines = [
-        f"GATE: {verdict}",
-        f"COMMIT: {head}",
+    lines = [f"GATE: {verdict}", f"COMMIT: {head}"]
+    if flaky is not None:
+        lines.append(f"FLAKY: {json.dumps(flaky[0])}")
+    lines += [
         "",
         "## Summary",
         f"- Checks {passed}: exit {code} after {seconds:.1f} seconds.",
         f"- Protected paths changed: {changed}.",
         f"- Commit {head[:7]}.",
-        "",
-        "## Protected paths",
     ]
+    if flaky is not None:
+        lines.append(f"- Flaky tests: {', '.join(flaky[0])} "
+                     f"(passed after {attempts_word(flaky[1])}).")
+    lines += ["", "## Protected paths"]
     lines += [hit_line(*hit) for hit in hits] or ["None."]
+    if reruns is not None:
+        lines += [""] + reruns
     lines += ["", "## checks.sh", marks] + tail + [marks]
     return "\n".join(lines) + "\n"
 
 
 def gate(jobs_dir, job, config, hosts_dir, project_root, env):
-    """Decide the round. Return (verdict, job id, record path, reasons)."""
+    """Decide the round. Return (verdict, job id, record path, reasons, flaky).
+
+    flaky is (tests, rerun attempts) on a flaky pass, else None.
+    """
     checks_environment = checks_env(env, checks_mode("gate", config.get("gate_checks_mode")))
+    rerun_environment = checks_env(env, checks_mode("rerun", config.get("gate_checks_mode")))
     job_dir = factory_ledger.find_job(jobs_dir, job)
     record = factory_ledger.read_record(job_dir)
     current, folder = job_round(job_dir, record)
@@ -357,21 +534,34 @@ def gate(jobs_dir, job, config, hosts_dir, project_root, env):
         raise GateError("no POSIX shell: no bash found on PATH")
     head, changes = branch_changes(workspace, base)
     hits = protected_hits(changes, permissions, config["protected_paths"])
-    code, seconds, output = run_checks(shell, script, workspace, checks_environment)
+    code, seconds, output, named = run_checks(shell, script, workspace, checks_environment)
 
-    verdict = "PASS" if code == 0 and not hits else "FAIL"
-    factory_ledger.write_text(folder / LOG, output)
-    factory_ledger.write_text(folder / RECORD,
-                              record_text(verdict, head, code, seconds, hits, output))
+    rerun_script = Path(project_root) / RERUN
+    attempts, reruns, flaky = [], None, None
+    if code != 0 and not hits and named and rerun_script.is_file():
+        passed = {}
+        if len(named) <= RERUN_LIMIT:
+            passed, failing, attempts = rerun(shell, rerun_script, workspace,
+                                              rerun_environment, named)
+            if not failing:
+                flaky = (named, len(attempts))
+        reruns = reruns_lines(named, passed, attempts, output)
+
+    verdict = "PASS" if (code == 0 or flaky is not None) and not hits else "FAIL"
+    factory_ledger.write_text(folder / LOG, log_text(output, attempts))
+    factory_ledger.write_text(folder / RECORD, record_text(verdict, head, code, seconds, hits,
+                                                           output, flaky, reruns))
     reasons = []
-    if code != 0:
+    if code != 0 and flaky is None:
         reasons.append(f"checks exited {code}")
     if hits:
         reasons.append("protected paths changed: " + ", ".join(p for _, p, _ in hits))
-    return verdict, job_dir.name, f"{job_dir.name}/round-{current}/{RECORD}", reasons
+    return verdict, job_dir.name, f"{job_dir.name}/round-{current}/{RECORD}", reasons, flaky
 
 
-def verdict_line(verdict, record, reasons):
+def verdict_line(verdict, record, reasons, flaky=None):
+    if flaky is not None:
+        verdict = f"{verdict} (flaky: {', '.join(flaky[0])}; {attempts_word(flaky[1])})"
     line = f"GATE: {verdict} {record}"
     return one_line(f"{line}: {'; '.join(reasons)}" if reasons else line)
 
@@ -407,7 +597,7 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
     try:
         config = factory_config.load(TOOL, shipped_path, local_path,
                                      factory_config.HostRegistry(hosts_dir))
-        verdict, _, record, reasons = gate(
+        verdict, _, record, reasons, flaky = gate(
             factory_ledger.JOBS_DIR if jobs_dir is None else jobs_dir, args.job, config,
             hosts_dir, factory_config.FACTORY_DIR.parent if project_root is None else project_root,
             os.environ,
@@ -422,7 +612,7 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
     except Exception as e:  # constitution XII: one line, never a stack trace
         print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
         return 2
-    print(verdict_line(verdict, record, reasons), file=out)
+    print(verdict_line(verdict, record, reasons, flaky), file=out)
     return 0 if verdict == "PASS" else 1
 
 
