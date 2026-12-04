@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factory board</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --panel: #e9ebef;
+    --card: #ffffff;
+    --text: #1d2330;
+    --muted: #5b6475;
+    --line: #d3d7de;
+    --accent: #2457c5;
+    --pass: #1e7b3a;
+    --pass-bg: #e3f4e8;
+    --fail: #b3261e;
+    --fail-bg: #fbe5e3;
+    --changes: #8a5a00;
+    --changes-bg: #fdf0d5;
+    --pending: #1f5fa8;
+    --pending-bg: #e2edfa;
+    --waiting: #4f5663;
+    --waiting-bg: #eceef1;
+    --invalid: #6b2d8f;
+    --invalid-bg: #f1e6f8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  a { color: var(--accent); }
+  .top, .bottom {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    align-items: baseline;
+    padding: 12px 16px;
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+  }
+  .bottom { border-top: 1px solid var(--line); border-bottom: 0; color: var(--muted); }
+  .top h1 { margin: 0; font-size: 18px; }
+  .repo { overflow-wrap: anywhere; }
+  code { font: 12px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; }
+  .banner {
+    margin: 12px 16px 0;
+    padding: 8px 12px;
+    border: 1px solid var(--fail);
+    border-radius: 6px;
+    background: var(--fail-bg);
+    color: var(--fail);
+    overflow-wrap: anywhere;
+  }
+  .banner p { margin: 0; }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 12px;
+    padding: 12px 16px;
+    align-items: start;
+  }
+  .column { background: var(--panel); border-radius: 8px; padding: 8px; min-width: 0; }
+  .column h2 { margin: 0; font-size: 15px; display: flex; justify-content: space-between; gap: 8px; }
+  .count {
+    min-width: 24px;
+    padding: 0 6px;
+    border-radius: 10px;
+    background: var(--card);
+    text-align: center;
+    font-weight: 600;
+  }
+  .worker { margin: 2px 0 8px; color: var(--muted); font-size: 12px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 8px;
+    margin-bottom: 8px;
+    overflow-wrap: anywhere;
+  }
+  .card.human { border: 2px solid var(--fail); }
+  .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; }
+  .num { font-weight: 700; }
+  .slug { color: var(--muted); }
+  .pulse {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--pass);
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+  @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+  .flag {
+    padding: 0 6px;
+    border-radius: 4px;
+    font-weight: 700;
+    background: var(--changes-bg);
+    color: var(--changes);
+  }
+  .flag.call { background: var(--fail); color: #fff; }
+  .flag.done { background: var(--waiting-bg); color: var(--waiting); }
+  .title { margin: 4px 0; font-weight: 600; }
+  .links { margin: 4px 0; display: flex; gap: 10px; font-size: 12px; }
+  .rounds, .metrics { list-style: none; margin: 4px 0; padding: 0; }
+  .rounds li, .metrics { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .rounds li { margin-bottom: 3px; }
+  .round-n { font-size: 11px; color: var(--muted); min-width: 20px; }
+  .chip {
+    padding: 0 6px;
+    border-radius: 10px;
+    border: 1px solid currentColor;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .st-pass { color: var(--pass); background: var(--pass-bg); }
+  .st-fail { color: var(--fail); background: var(--fail-bg); }
+  .st-changes { color: var(--changes); background: var(--changes-bg); }
+  .st-pending { color: var(--pending); background: var(--pending-bg); border-style: dashed; }
+  .st-waiting { color: var(--waiting); background: var(--waiting-bg); border-style: dotted; }
+  .st-invalid { color: var(--invalid); background: var(--invalid-bg); border-style: double; border-width: 3px; }
+  .metric { color: var(--text); background: var(--panel); border-color: var(--line); white-space: normal; }
+  .facts { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 4px 0 0; font-size: 12px; }
+  .facts div { display: flex; gap: 4px; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; }
+  .ask { margin: 6px 0 0; padding: 6px; border-radius: 4px; background: var(--fail-bg); font-size: 12px; }
+  .ask p { margin: 0 0 4px; }
+  .ask p:last-child { margin: 0; }
+  .empty { color: var(--muted); font-size: 12px; margin: 0; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (max-width: 1400px) { .board { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (max-width: 900px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 600px) {
+    .board { grid-template-columns: minmax(0, 1fr); padding: 8px; }
+    .top, .bottom { padding: 10px 8px; }
+    .banner { margin: 8px 8px 0; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Factory board</h1>
+  <span class="repo" id="repo"></span>
+</header>
+<div id="banner"></div>
+<main class="board" id="board" aria-live="polite"></main>
+<footer class="bottom" id="footer"></footer>
+
+<script type="application/json" id="board-columns">
+[
+  {"name": "Intake", "worker": "intake agent", "stages": ["intake", "needs-info"]},
+  {"name": "Spec", "worker": "spec writer", "stages": ["spec"]},
+  {"name": "Build", "worker": "builder, then the gate", "stages": ["build", "gate"]},
+  {"name": "Review", "worker": "reviewers", "stages": ["review"]},
+  {"name": "Approve", "worker": "approver, then the merge", "stages": ["approve", "merging"]},
+  {"name": "Needs human", "worker": "you", "stages": ["needs-human"]},
+  {"name": "Done", "worker": "nobody: finished", "stages": ["merged", "rejected"]}
+]
+</script>
+
+<script>
+"use strict";
+
+const POLL_MS = 2000;
+const COLUMNS = JSON.parse(document.getElementById("board-columns").textContent);
+const STAGES = COLUMNS.flatMap((column) => column.stages);
+const TERMINAL = ["merged", "rejected"];
+const WAITING = ["needs-info", "needs-human"];
+const FLAGS = {
+  "needs-human": ["your call", "call"],
+  "needs-info": ["asked author", "info"],
+  "rejected": ["rejected", "done"],
+};
+const FACTORY_GROUP = "Factory";
+const VERDICTS = {"VERDICT: PASS": "PASS", "VERDICT: CHANGES": "CHANGES"};
+const REVIEW_STATES = ["PASS", "CHANGES", "pending", "invalid"];
+const STATE_CLASS = {
+  PASS: "st-pass", FAIL: "st-fail", CHANGES: "st-changes",
+  pending: "st-pending", waiting: "st-waiting", invalid: "st-invalid",
+};
+const HEADER_LINE = /^([A-Za-z][A-Za-z0-9_-]*):\s*(.*?)\s*$/;
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const NONE = "-";
+
+// Finished rounds never change, so their verdicts are read once (FR-007).
+const finishedRounds = new Map();
+let shown = null;
+let clocks = [];
+
+// FR-002: every string from a job file goes through here before reaching the DOM.
+function esc(value) {
+  return String(value).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[c]);
+}
+
+function isObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function has(object, key) {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
+
+function webUrl(value) {
+  return typeof value === "string" && /^https?:\/\//i.test(value) ? value : null;
+}
+
+function isNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isRunning(stage) {
+  return STAGES.includes(stage) && !TERMINAL.includes(stage) && !WAITING.includes(stage);
+}
+
+async function fetchText(path) {
+  const response = await fetch(path, {cache: "no-store"});
+  if (response.status === 404) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error(`${path}: HTTP ${response.status}`);
+  }
+  return response.text();
+}
+
+// The static server's directory listing: one <a href="name/"> per folder.
+function folders(html) {
+  const names = [];
+  for (const match of html.matchAll(/<a href="([^"?#]+)\/">/g)) {
+    let name;
+    try {
+      name = decodeURIComponent(match[1]);
+    } catch (e) {
+      continue;
+    }
+    if (name && !name.includes("/") && name !== "." && name !== "..") {
+      names.push(name);
+    }
+  }
+  return names;
+}
+
+function jobPath(id) {
+  return `jobs/${encodeURIComponent(id)}/`;
+}
+
+async function readRecord(id) {
+  try {
+    const text = await fetchText(jobPath(id) + "job.json");
+    const record = text === null ? null : JSON.parse(text);
+    return isObject(record) ? record : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function lines(text) {
+  return text.replace(/^﻿/, "").split(/\r\n|\r|\n/);
+}
+
+function gateHeader(text) {
+  for (const line of lines(text)) {
+    if (!line.trim()) {
+      break;
+    }
+    const match = HEADER_LINE.exec(line);
+    if (match && match[1].toUpperCase() === "GATE") {
+      return match[2];
+    }
+  }
+  return "";
+}
+
+function verdict(text) {
+  return VERDICTS[lines(text)[0]] || "invalid";
+}
+
+function gateState(value) {
+  if (value === null || value === undefined || (typeof value === "string" && !value.trim())) {
+    return "waiting";
+  }
+  if (typeof value !== "string") {
+    return "invalid";
+  }
+  const word = value.trim().split(/\s+/)[0];
+  return word === "PASS" || word === "FAIL" ? word : "invalid";
+}
+
+async function finishedRound(id, n, reviewers) {
+  const key = `${id}\n${n}`;
+  if (finishedRounds.has(key)) {
+    return finishedRounds.get(key);
+  }
+  const folder = `${jobPath(id)}round-${n}/`;
+  const checks = await fetchText(folder + "checks.md");
+  const gate = gateState(checks === null ? "" : gateHeader(checks));
+  const reviews = [];
+  if (gate === "PASS") {
+    for (const name of reviewers) {
+      const text = await fetchText(`${folder}review-${encodeURIComponent(name)}.md`);
+      reviews.push({name, state: text === null ? "pending" : verdict(text)});
+    }
+  }
+  const round = {n, gate, reviews};
+  finishedRounds.set(key, round);
+  return round;
+}
+
+function currentRound(record, n, reviewers) {
+  const gate = gateState(record.gate);
+  const saved = isObject(record.reviews) ? record.reviews : {};
+  const reviews = gate !== "PASS" ? [] : reviewers.map((name) => ({
+    name,
+    state: !has(saved, name) ? "waiting"
+      : REVIEW_STATES.includes(saved[name]) ? saved[name] : "invalid",
+  }));
+  return {n, gate, reviews};
+}
+
+async function rounds(id, record) {
+  const last = Number.isInteger(record.round) && record.round > 0 ? record.round : 0;
+  const reviewers = isObject(record.routed) ? Object.keys(record.routed) : [];
+  const terminal = TERMINAL.includes(record.stage);
+  const rows = [];
+  for (let n = 1; n <= last; n++) {
+    if (!terminal && n === last) {
+      rows.push(currentRound(record, n, reviewers));
+      continue;
+    }
+    try {
+      rows.push(await finishedRound(id, n, reviewers));
+    } catch (e) {
+      // Not cached: read again on the next poll.
+      rows.push({n, gate: "waiting", reviews: []});
+    }
+  }
+  return rows;
+}
+
+function metricChips(metrics) {
+  const groups = isObject(metrics) && Array.isArray(metrics.groups) ? metrics.groups : [];
+  const usable = groups.filter((g) => isObject(g) && typeof g.name === "string"
+    && isObject(g.metrics) && Array.isArray(g.card));
+  const ordered = usable.filter((g) => g.name !== FACTORY_GROUP)
+    .concat(usable.filter((g) => g.name === FACTORY_GROUP));
+  const chips = [];
+  for (const group of ordered) {
+    for (const key of group.card) {
+      if (typeof key !== "string" || !has(group.metrics, key)) {
+        continue;
+      }
+      const value = group.metrics[key];
+      if (isNumber(value)) {
+        chips.push({group: group.name, key, value: String(value)});
+      } else if (Array.isArray(value) && value.length === 2 && value.every(isNumber)) {
+        chips.push({group: group.name, key, value: `${value[0]}/${value[1]}`});
+      }
+    }
+  }
+  return chips;
+}
+
+function money(value) {
+  return `$${value.toFixed(2)}`;
+}
+
+function parseTime(value) {
+  if (typeof value !== "string" || !TIME.test(value)) {
+    return null;
+  }
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? null : time;
+}
+
+// As the Ledger's summary: started_at to ended_at, or to now while ended_at is null.
+function elapsed(started, ended, now) {
+  const start = parseTime(started);
+  const end = ended === null || ended === undefined ? now : parseTime(ended);
+  if (start === null || end === null || end < start) {
+    return NONE;
+  }
+  const seconds = Math.floor((end - start) / 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds % 3600 / 60))}:${pad(seconds % 60)}`;
+}
+
+function sequence(id) {
+  const match = /^(\d+)-/.exec(id);
+  return match ? Number(match[1]) : -1;
+}
+
+async function card(id, record) {
+  const match = /^(\d+)-(.*)$/.exec(id);
+  const stage = record.stage;
+  return {
+    id,
+    seq: sequence(id),
+    num: match ? match[1] : id,
+    slug: match ? match[2] : "",
+    stage,
+    running: isRunning(stage),
+    flag: FLAGS[stage] || null,
+    title: typeof record.title === "string" ? record.title : "",
+    issue: Number.isInteger(record.issue) ? record.issue : null,
+    issueUrl: webUrl(record.issue_url),
+    pr: Number.isInteger(record.pr) ? record.pr : null,
+    prUrl: webUrl(record.pr_url),
+    rounds: await rounds(id, record),
+    metrics: metricChips(record.metrics),
+    risk: isObject(record.intake) && typeof record.intake.risk === "string" && record.intake.risk
+      ? record.intake.risk : NONE,
+    cost: isNumber(record.cost_usd) ? money(record.cost_usd) : NONE,
+    started: record.started_at === undefined ? null : record.started_at,
+    ended: record.ended_at === undefined ? null : record.ended_at,
+  };
+}
+
+function repository(entries) {
+  for (const [id, record] of entries) {
+    const url = webUrl(record.issue_url);
+    const match = url && /^(.+)\/issues\/\d+\/?$/.exec(url);
+    if (match) {
+      return match[1];
+    }
+  }
+  return null;
+}
+
+async function load() {
+  let listing;
+  try {
+    listing = await fetchText("jobs/");
+  } catch (e) {
+    listing = null;
+  }
+  if (listing === null) {
+    return {problem: "Cannot read the jobs/ folder listing.", unknown: [], cards: [],
+            repo: null, running: 0, total: money(0)};
+  }
+  const ids = folders(listing);
+  const records = await Promise.all(ids.map(readRecord));
+  const entries = ids.map((id, i) => [id, records[i]]).filter(([, record]) => record !== null)
+    .sort((a, b) => sequence(b[0]) - sequence(a[0]) || (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0));
+  const known = entries.filter(([, record]) => STAGES.includes(record.stage));
+  const unknown = entries.filter(([, record]) => !STAGES.includes(record.stage))
+    .map(([id, record]) => ({id, stage: record.stage === undefined ? null : record.stage}));
+  const total = entries.reduce((sum, [, record]) => sum + (isNumber(record.cost_usd) ? record.cost_usd : 0), 0);
+  return {
+    problem: null,
+    unknown,
+    cards: await Promise.all(known.map(([id, record]) => card(id, record))),
+    repo: repository(entries),
+    running: known.filter(([, record]) => isRunning(record.stage)).length,
+    total: money(total),
+  };
+}
+
+function chip(label, state) {
+  return `<span class="chip ${STATE_CLASS[state]}">${esc(label)} ${esc(state)}</span>`;
+}
+
+function cardHtml(c) {
+  const parts = [];
+  const head = [`<span class="num">#${esc(c.num)}</span>`];
+  if (c.slug) {
+    head.push(`<span class="slug">${esc(c.slug)}</span>`);
+  }
+  if (c.running) {
+    head.push('<span class="pulse" title="running"></span><span class="sr">running</span>');
+  }
+  if (c.flag) {
+    head.push(`<span class="flag ${c.flag[1]}">${esc(c.flag[0])}</span>`);
+  }
+  parts.push(`<div class="card-head">${head.join("")}</div>`);
+  parts.push(`<p class="title">${esc(c.title)}</p>`);
+  const links = [];
+  if (c.issueUrl) {
+    links.push(`<a href="${esc(c.issueUrl)}">issue${c.issue === null ? "" : " #" + c.issue}</a>`);
+  }
+  if (c.prUrl) {
+    links.push(`<a href="${esc(c.prUrl)}">PR${c.pr === null ? "" : " #" + c.pr}</a>`);
+  }
+  if (links.length) {
+    parts.push(`<p class="links">${links.join("")}</p>`);
+  }
+  if (c.rounds.length) {
+    parts.push('<ol class="rounds">' + c.rounds.map((r) => `<li><span class="round-n">R${r.n}</span>`
+      + chip("gate", r.gate) + r.reviews.map((v) => chip(v.name, v.state)).join("") + "</li>").join("")
+      + "</ol>");
+  }
+  if (c.metrics.length) {
+    parts.push('<ul class="metrics">' + c.metrics.map((m) =>
+      `<li class="chip metric">${esc(m.group)} ${esc(m.key)}: ${esc(m.value)}</li>`).join("") + "</ul>");
+  }
+  parts.push(`<dl class="facts"><div><dt>risk</dt><dd>${esc(c.risk)}</dd></div>`
+    + `<div><dt>cost</dt><dd>${esc(c.cost)}</dd></div>`
+    + `<div><dt>time</dt><dd class="clock">${NONE}</dd></div></dl>`);
+  if (c.stage === "needs-human") {
+    const pr = c.pr === null ? "the job's PR" : `PR #${c.pr}`;
+    parts.push('<div class="ask">'
+      + `<p><strong>Approve:</strong> merge ${esc(pr)} on the forge.</p>`
+      + "<p><strong>Feedback:</strong> run <code>python3 -B factory/bin/factory_ledger.py feedback "
+      + `${esc(c.id)}</code> with the feedback text on standard input.</p></div>`);
+  }
+  const human = c.stage === "needs-human" ? " human" : "";
+  return `<article class="card${human}">${parts.join("")}</article>`;
+}
+
+function render(view) {
+  document.getElementById("repo").innerHTML = view.repo
+    ? `<a href="${esc(view.repo)}">${esc(view.repo)}</a>` : "";
+  const notes = [];
+  if (view.problem) {
+    notes.push(`<p>${esc(view.problem)}</p>`);
+  }
+  for (const job of view.unknown) {
+    notes.push(`<p>Job <strong>${esc(job.id)}</strong> has an unknown stage `
+      + `<code>${esc(JSON.stringify(job.stage))}</code>, so it has no card.</p>`);
+  }
+  document.getElementById("banner").innerHTML = notes.length
+    ? `<div class="banner" role="alert">${notes.join("")}</div>` : "";
+  const placed = [];
+  document.getElementById("board").innerHTML = COLUMNS.map((column) => {
+    const cards = view.cards.filter((c) => column.stages.includes(c.stage));
+    placed.push(...cards);
+    const body = cards.length ? cards.map(cardHtml).join("") : '<p class="empty">No jobs</p>';
+    return `<section class="column"><h2>${esc(column.name)}`
+      + `<span class="count" aria-label="${cards.length} cards">${cards.length}</span></h2>`
+      + `<p class="worker">${esc(column.worker)}</p>${body}</section>`;
+  }).join("");
+  const elements = document.querySelectorAll("#board .clock");
+  clocks = placed.map((c, i) => ({element: elements[i], started: c.started, ended: c.ended}));
+  document.getElementById("footer").innerHTML =
+    "<span><code>/factory run</code> drains the queue</span>"
+    + "<span><code>/factory run &lt;n&gt;</code> runs issue n now</span>"
+    + `<span>running: <strong>${view.running}</strong></span>`
+    + `<span>total API-equivalent cost: <strong>${esc(view.total)}</strong></span>`;
+}
+
+// Elapsed times move with the clock; only their text is updated, not the board.
+function tick() {
+  const now = Date.now();
+  for (const clock of clocks) {
+    const text = elapsed(clock.started, clock.ended, now);
+    if (clock.element.textContent !== text) {
+      clock.element.textContent = text;
+    }
+  }
+}
+
+async function poll() {
+  try {
+    const view = await load();
+    const key = JSON.stringify(view);
+    if (key !== shown) {
+      render(view);
+      shown = key;
+    }
+    tick();
+  } finally {
+    setTimeout(poll, POLL_MS);
+  }
+}
+
+poll();
+</script>
+</body>
+</html>
