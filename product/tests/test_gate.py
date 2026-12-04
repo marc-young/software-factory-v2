@@ -1,4 +1,7 @@
-"""Tests for the Gate: the project checks decide the round (spec 005 User Stories 1, 2, 4 and 5).
+"""Tests for the Gate: the project checks decide the round (spec 005 User Stories 1 to 5).
+
+User Story 3, the builder's finish nudge, is tested here too, on the same
+fixtures, through factory_nudge.
 
 Every test builds a temporary bare origin, a main checkout cloned from it with
 a fixture factory/checks.sh and factory/jobs/ inside, the job's workspace on
@@ -23,8 +26,10 @@ PRODUCT_DIR = Path(__file__).resolve().parents[1]
 BIN_DIR = PRODUCT_DIR / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
+import factory_config
 import factory_gate
 import factory_ledger
+import factory_nudge
 from tests.test_ledger_create import CONFIG, HOST, git
 
 JOB = "007-gate-me"
@@ -1117,6 +1122,181 @@ class GateTest(unittest.TestCase):
         self.assertEqual(list(temp.iterdir()), [])
         self.assert_clean(before)
 
+    # ---- US3: the builder's finish nudge ------------------------------------------
+
+    def run_nudge(self, *argv, project_root=None, env=None):
+        out, err = io.StringIO(), io.StringIO()
+        code = factory_nudge.main(
+            list(argv) or [JOB], jobs_dir=self.jobs, shipped_path=self.shipped,
+            local_path=self.local, hosts_dir=self.hosts, out=out, err=err,
+            project_root=self.main if project_root is None else project_root,
+            env=os.environ if env is None else env,
+        )
+        return code, out.getvalue(), err.getvalue()
+
+    def assert_nudge_refused(self, *phrases, argv=(), project_root=None, env=None):
+        code, out, err = self.run_nudge(*argv, project_root=project_root, env=env)
+        self.assertEqual((code, out), (2, ""), err)
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertTrue(err.startswith("factory_nudge: "), err)
+        self.assertNotIn("Traceback", err)
+        for phrase in phrases:
+            self.assertIn(phrase, err)
+        self.assertEqual([p for p in self.job_dir.rglob("checks.*")], [])
+        return err
+
+    def assert_allowed(self, *argv, env=None):
+        code, out, err = self.run_nudge(*argv, env=env)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(len(out.splitlines()), 1, out)
+        self.assertTrue(out.startswith("NUDGE: ALLOW"), out)
+        return out
+
+    def marker_checks(self, code=3):
+        """Checks that write a marker file outside the repositories, then exit code."""
+        marker = self.dir / "marker.txt"
+        self.set_checks(f'#!/bin/sh\necho ran > "{marker.as_posix()}"\necho FAILING\n'
+                        f"exit {code}\n")
+        return marker
+
+    def test_us3_1_failing_checks_block_with_the_last_40_lines(self):
+        self.set_checks('#!/bin/sh\ni=1\nwhile [ "$i" -le 60 ]; do\n'
+                        '  echo "line $i"\n  i=$((i + 1))\ndone\nexit 3\n')
+        code, out, err = self.run_nudge(JOB)
+        self.assertEqual((code, err), (1, ""), out)
+        lines = out.split("\n")
+        self.assertEqual(lines[0], "NUDGE: BLOCK: the project checks exited 3")
+        self.assertIn("BLOCKED", out)
+        self.assertEqual(factory_nudge.NUDGE_TAIL, 40)
+        start = lines.index("```")
+        self.assertEqual(lines[start + 1:start + 41], [f"line {i}" for i in range(21, 61)])
+        self.assertEqual(lines[start + 41:], ["```", ""])
+        self.assertNotIn("line 20", lines)
+        self.assertTrue(out.endswith("```\n"))
+
+    def test_us3_2_again_lets_the_builder_stop(self):
+        marker = self.marker_checks()
+        self.assert_allowed(JOB, "--again")
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.run_nudge(JOB)[0], 1)
+        self.assertTrue(marker.exists())
+
+    def test_us3_passing_checks_allow_the_stop(self):
+        self.assert_allowed()
+        self.assert_allowed("22")
+
+    def test_us3_us4_2_the_nudge_runs_fast_checks(self):
+        seen = self.dir / "mode.txt"
+        self.set_checks(f'#!/bin/sh\necho "${{FACTORY_CHECKS-unset}}" > "{seen.as_posix()}"\n'
+                        "exit 0\n")
+        env = dict(os.environ, FACTORY_CHECKS="full")
+        for mode in (None, "full", "auto"):
+            with self.subTest(mode=mode):
+                if mode is None:
+                    self.local.unlink(missing_ok=True)
+                else:
+                    self.set_mode(mode)
+                seen.unlink(missing_ok=True)
+                self.assert_allowed(env=env)
+                self.assertEqual(seen.read_bytes(), b"fast\n")
+                self.assertEqual(env["FACTORY_CHECKS"], "full")
+
+    def test_us3_us4_4_an_invalid_mode_exits_2_before_running_anything(self):
+        marker = self.marker_checks(code=0)
+        for mode in ("fast", "FULL", "", 1, None, True, ["full"]):
+            for argv in ([JOB], [JOB, "--again"]):
+                with self.subTest(mode=mode, argv=argv):
+                    self.set_mode(mode)
+                    self.assert_nudge_refused("gate_checks_mode", argv=argv)
+                    self.assertFalse(marker.exists())
+        self.local.unlink()
+        config = dict(CONFIG, protected_paths=[], gate_checks_mode="fast")
+        for argv in ([JOB], [JOB, "--again"]):
+            with self.subTest(unvalidated=True, argv=argv):
+                with mock.patch.object(factory_config, "load", return_value=config), \
+                        mock.patch.object(factory_ledger, "find_job",
+                                          side_effect=AssertionError("job read")):
+                    self.assert_nudge_refused("gate_checks_mode", argv=argv)
+                self.assertFalse(marker.exists())
+
+    def test_us3_invalid_utf8_output_is_decoded_with_replacement(self):
+        self.set_checks("#!/bin/sh\nprintf 'bad \\377\\376 bytes\\n'\nexit 1\n")
+        code, out, err = self.run_nudge()
+        self.assertEqual(code, 1, out)
+        self.assertIn("�", out)
+        self.assertIn("bad ", out)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(err, "")
+
+    def test_us3_no_shell_exits_2(self):
+        empty = self.dir / "empty"
+        empty.mkdir()
+        env = dict(os.environ, PATH=str(empty))
+        for argv in ([JOB], [JOB, "--again"]):
+            with self.subTest(argv=argv):
+                self.assert_nudge_refused("bash", argv=argv, env=env)
+
+    def test_us3_runs_the_main_checkouts_checks(self):
+        self.set_checks("#!/bin/sh\necho MAIN-COPY\nexit 1\n")
+        self.commit(write={"factory/checks.sh": "#!/bin/sh\necho BRANCH-COPY\nexit 0\n"})
+        code, out, err = self.run_nudge()
+        self.assertEqual((code, err), (1, ""), out)
+        self.assertIn("MAIN-COPY", out)
+        self.assertNotIn("BRANCH-COPY", out)
+        self.assertNotIn("ORIGIN-COPY", out)
+
+    def test_us3_writes_nothing(self):
+        temp = self.dir / "tmp"
+        temp.mkdir()
+        before = (self.job_dir / "job.json").read_bytes()
+        with mock.patch.object(tempfile, "tempdir", str(temp)):
+            self.set_checks('#!/bin/sh\necho "names=$FACTORY_FAILED_TESTS"\n'
+                            'echo tests.a >> "$FACTORY_FAILED_TESTS"\nexit 1\n')
+            self.assertEqual(self.run_nudge()[0], 1)
+            self.assertEqual(self.run_nudge(JOB, "--again")[0], 0)
+            self.set_checks(PASSING)
+            self.assertEqual(self.run_nudge()[0], 0)
+        self.assertEqual([p for p in self.job_dir.rglob("checks.*")], [])
+        self.assertEqual(sorted(p.name for p in self.job_dir.iterdir()), ["job.json", "round-1"])
+        self.assertEqual(list((self.job_dir / "round-1").iterdir()), [])
+        self.assertEqual(list(temp.iterdir()), [])
+        self.assert_clean(before)
+
+    def test_us3_needs_no_build_round(self):
+        for fields in ({}, {"round": 0}, {"round": 2}, {"round": "1"}):
+            with self.subTest(fields=fields):
+                self.write_record(**fields)
+                self.assert_allowed()
+
+    def test_us3_refusals_exit_2(self):
+        for argv in ([], ["--again"]):
+            with self.subTest(argv=argv):
+                self.assert_nudge_refused("no job", argv=["999-nope", *argv])
+                self.assert_nudge_refused("no job for issue 999", argv=["999", *argv])
+        for argv in ([JOB, "extra"], [JOB, "--again", "--again", "extra"], ["--force", JOB]):
+            with self.subTest(argv=argv):
+                self.assert_nudge_refused(argv=argv)
+        for argv in ([JOB], [JOB, "--again"]):
+            with self.subTest(argv=argv):
+                self.write_record(round=1, workspace="")
+                self.assert_nudge_refused("workspace", argv=argv)
+                self.write_record(round=1, workspace=".worktrees/missing")
+                self.assert_nudge_refused("does not exist", argv=argv)
+                self.write_record(round=1)
+                self.shipped.write_text("{not json", encoding="utf-8")
+                self.assert_nudge_refused("config.json", argv=argv)
+                self.shipped.write_text(json.dumps(CONFIG), encoding="utf-8")
+        git(self.main, "rm", "-q", "factory/checks.sh")
+        git(self.main, "commit", "-q", "-m", "No checks")
+        for argv in ([JOB], [JOB, "--again"]):
+            with self.subTest(argv=argv, checks=False):
+                self.assert_nudge_refused("factory/checks.sh", argv=argv)
+
+    def test_us3_an_unexpected_error_is_one_line(self):
+        with mock.patch.object(factory_gate, "run_checks", side_effect=RuntimeError("boom")):
+            err = self.assert_nudge_refused("internal error", "boom")
+        self.assertTrue(err.startswith("factory_nudge: internal error: "), err)
+
 
 class DocsTest(unittest.TestCase):
     def test_agents_md_docstring_and_adr(self):
@@ -1157,6 +1337,16 @@ class DocsTest(unittest.TestCase):
             self.assertIn(heading, text)
         for phrase in ("FACTORY_FAILED_TESTS", "ADR 0022", "ADR 0025", "tempfile",
                        "(not in the log)", "fails closed"):
+            self.assertIn(phrase, text)
+        self.assertIn("python3 -B product/factory/bin/factory_nudge.py <job> [--again]", agents)
+        for phrase in ("factory_nudge.py <job> [--again]", "NUDGE: ALLOW", "NUDGE: BLOCK",
+                       "--again", "FACTORY_CHECKS", "40"):
+            self.assertIn(phrase, factory_nudge.__doc__)
+        path = PRODUCT_DIR / "docs" / "decisions" / "0028-gate-finish-nudge.md"
+        text = path.read_text(encoding="utf-8")
+        for heading in ("## Context", "## Decision", "## Consequences"):
+            self.assertIn(heading, text)
+        for phrase in ("--again", "ADR 0025", "ADR 0022"):
             self.assertIn(phrase, text)
 
 
