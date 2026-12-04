@@ -11,6 +11,7 @@
 .claude/agents/reviewer-ui.md
 .claude/agents/reviewer-ux.md
 .claude/agents/spec-writer.md
+.claude/settings.json
 
 # The portable agent definitions.
 factory/agents/approver.md
@@ -39,7 +40,11 @@ factory/bin/factory_update.py
 # The shipped configuration and the host adapter.
 factory/config.json
 factory/hosts/claude-code/adapter.json
+factory/hosts/claude-code/finish_hook.py
+factory/hosts/claude-code/limits_status.py
+factory/hosts/claude-code/notes/factory.md
 factory/hosts/claude-code/run_log.py
+factory/hosts/claude-code/settings.json
 
 # This manifest.
 factory/manifest.txt
