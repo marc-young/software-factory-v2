@@ -1,11 +1,13 @@
-"""The updater: merge a newer upstream on a branch (spec 021 User Story 1).
+"""The updater: merge a newer upstream on a branch (spec 021 User Stories 1 and 2).
 
 It works on the git repository that contains the current directory, the
 project root, and refuses (exit 2, before any branch is made) a dirty working
 tree, an option value that starts with `-`, a ref that is a refspec, a missing
 or empty pin without --base, a base that isn't hex or doesn't resolve to a
-commit, an unsafe entry in the new manifest and an existing local branch
-factory-update/<short>.
+commit, an unsafe entry in the new manifest, a manifest or CHANGELOG.md at
+base or new that isn't UTF-8, a malformed applied step in a new changelog
+entry, a permission settings file at HEAD that an allow step can't safely
+append to, and an existing local branch factory-update/<short>.
 
 The upstream is --from, else upstream_url from the merged configuration, else
 DEFAULT_UPSTREAM (FR-003). It fetches --ref (default main) with no tags. The
@@ -34,10 +36,29 @@ manifest entry is skipped with a warning line.
 Every file is staged as a blob with the new upstream mode and checked out
 from the index, so version control's line-ending rules apply (FR-004). It
 never writes or deletes a gate-protected path, which is the Gate's
-factory-owned list (FR-001, FR-002), and never writes a project-owned path
-but the pin. One commit `Update factory to <short>` holds every change and
-the pin, then it prints `committed <short commit> on factory-update/<short>`.
-It pushes nothing.
+factory-owned list (FR-001, FR-002), but for appending applied `allow` steps
+to the permission settings file (constitution V), and never writes a
+project-owned path but the pin and .gitignore.
+
+Upstream's CHANGELOG.md is read from the base and new commits with the one
+parser, factory_changelog (FR-008). An entry is new when the base's changelog
+has no entry with its PR number; a base without one makes every entry new.
+The applied steps of new entries, oldest entry first, are made on the files
+as they are at HEAD: `allow <value>` appends the value to permissions.allow
+in the adapter's permission settings file, inserting text in the list's own
+style and never re-serialising, and `gitignore <line>` appends the line to
+.gitignore in the file's own line ending. Only missing values are added, and
+each step prints `applied step #<PR>: added `<value>` to <file>` or
+`applied step #<PR>: `<value>` already in <file>` after the status lines.
+Applied steps never make a file `manual`.
+
+One commit `Update factory to <short>` holds every change and the pin, then
+it prints `committed <short commit> on factory-update/<short>`, then
+`manual step #<PR>: <text>` for each manual step of the new entries in file
+order, then `local rule <id> in factory/local/<agent>.md:
+factory/agents/<agent>.md changed upstream; check it still applies` for each
+rule marker in the local additions of an agent whose portable definition
+upstream changed. It pushes nothing.
 
     python3 -B factory_update.py [--ref REF] [--from URL] [--base SHA]
 
@@ -50,12 +71,14 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse
+import json
 import os
 import re
 import subprocess
 import tempfile
 from pathlib import Path
 
+import factory_changelog
 import factory_config
 import factory_gate
 import factory_hosts
@@ -65,6 +88,12 @@ DEFAULT_UPSTREAM = "https://github.com/marc-young/software-factory-v2.git"
 DEFAULT_REF = "main"
 MANIFEST = "factory/manifest.txt"
 PIN = "factory/UPSTREAM"
+CHANGELOG = "CHANGELOG.md"
+GITIGNORE = ".gitignore"
+AGENT_FILE = re.compile(r"factory/agents/([^/]+)\.md")
+LOCAL_FOLDER = "factory/local"
+RULE_MARKER = re.compile(r"<!-- factory-rule: (.+?) -->")
+JSON_SPACE = " \t\n\r"
 FACTORY_FOLDER = "factory"
 # The gate-protected files that are shipped, so they may be in a manifest: the
 # shipped config and the adapter's permission settings (manual when changed).
@@ -307,6 +336,206 @@ def write_file(root, path, mode, data):
     git(root, "checkout-index", "-f", "--", path)
 
 
+# ---- the changelog -----------------------------------------------------------------
+
+def read_changelog(root, commit):
+    """The changelog's entries at commit, or None when it has none."""
+    code, out = git(root, "cat-file", "blob", f"{commit}:{CHANGELOG}", check=False)
+    if code != 0:
+        return None
+    try:
+        return factory_changelog.parse(out.decode("utf-8"))
+    except UnicodeDecodeError:
+        raise UpdateError(f"{CHANGELOG} at {commit[:SHORT]} is not UTF-8") from None
+
+
+def new_changelog_entries(root, base, new, short):
+    """The entries new since base; a malformed applied step in one refuses (US2.6)."""
+    entries = read_changelog(root, new)
+    base_entries = read_changelog(root, base)
+    fresh = factory_changelog.new_entries(entries or [], base_entries)
+    for entry in fresh:
+        if entry.malformed:
+            raise UpdateError(f"malformed applied step in #{entry.pr} at upstream {short}: "
+                              f"{factory_config.quote(entry.malformed[0])}")
+    return fresh
+
+
+def read_settings(root, head_tree, path):
+    """(mode, text, data) of the permission settings at HEAD, checked (US2.6)."""
+    entry = regular(head_tree, path)
+    if entry is None:
+        raise UpdateError(f"{path} at HEAD is missing or not a regular file")
+    try:
+        text = blob(root, entry[1]).decode("utf-8")
+    except UnicodeDecodeError:
+        raise UpdateError(f"{path} at HEAD is not UTF-8") from None
+
+    def unique(pairs):
+        keys = [key for key, _ in pairs]
+        for key in keys:
+            if keys.count(key) > 1:
+                raise UpdateError(f"{path} at HEAD has a duplicate key "
+                                  f"{factory_config.quote(key)}")
+        return dict(pairs)
+
+    try:
+        data = json.loads(text, object_pairs_hook=unique)
+    except ValueError as e:
+        raise UpdateError(f"{path} at HEAD is not valid JSON: {e}") from None
+    if not isinstance(data, dict):
+        raise UpdateError(f"{path} at HEAD is not a JSON object")
+    permissions = data.get("permissions", {})
+    if not isinstance(permissions, dict):
+        raise UpdateError(f"{path} at HEAD: permissions is not an object")
+    if not isinstance(permissions.get("allow", []), list):
+        raise UpdateError(f"{path} at HEAD: permissions.allow is not a list")
+    return entry[0], text, data
+
+
+def skip_space(text, i):
+    while i < len(text) and text[i] in JSON_SPACE:
+        i += 1
+    return i
+
+
+def json_items(text, i):
+    """[(key, start, value start, end)] of the object or array at text[i].
+
+    A member starts at its key; an array element has key None.
+    """
+    decoder = json.JSONDecoder()
+    close = "}" if text[i] == "{" else "]"
+    items = []
+    i = skip_space(text, i + 1)
+    while text[i] != close:
+        key, start = None, i
+        if close == "}":
+            key, i = decoder.raw_decode(text, i)
+            i = skip_space(text, skip_space(text, i) + 1)
+        value_start = i
+        i = decoder.raw_decode(text, i)[1]
+        items.append((key, start, value_start, i))
+        i = skip_space(text, i)
+        if text[i] == ",":
+            i = skip_space(text, i + 1)
+    return items
+
+
+def insert_items(text, open_at, items, new):
+    """text with the JSON texts new after the last of items, in the container's own style.
+
+    The separator is the one between the last two items, else a comma and the
+    whitespace before the only item (", " when there is none); an empty
+    container gets the new texts joined by ", ".
+    """
+    if not items:
+        return text[:open_at + 1] + ", ".join(new) + text[open_at + 1:]
+    if len(items) > 1:
+        separator = text[items[-2][3]:items[-1][1]]
+    else:
+        space = text[open_at + 1:items[0][1]]
+        separator = "," + space if space else ", "
+    end = items[-1][3]
+    return text[:end] + "".join(separator + item for item in new) + text[end:]
+
+
+def add_allow(text, values):
+    """text with values appended to permissions.allow by inserting text only (US2.4)."""
+    new = [json.dumps(value, ensure_ascii=False) for value in values]
+    top = skip_space(text, 0)
+    members = json_items(text, top)
+    permissions = [item for item in members if item[0] == "permissions"]
+    if not permissions:
+        member = '"permissions": {"allow": [' + ", ".join(new) + "]}"
+        return insert_items(text, top, members, [member])
+    open_at = permissions[0][2]
+    members = json_items(text, open_at)
+    allow = [item for item in members if item[0] == "allow"]
+    if not allow:
+        return insert_items(text, open_at, members, ['"allow": [' + ", ".join(new) + "]"])
+    return insert_items(text, allow[0][2], json_items(text, allow[0][2]), new)
+
+
+def read_gitignore(head_tree, root):
+    """(mode, bytes) of the ignore file at HEAD; a missing one is empty."""
+    entry = regular(head_tree, GITIGNORE)
+    if entry is not None:
+        return entry[0], blob(root, entry[1])
+    if any(path == GITIGNORE or path.startswith(GITIGNORE + "/") for path in head_tree):
+        raise UpdateError(f"{GITIGNORE} at HEAD is not a regular file")
+    return "100644", b""
+
+
+def add_ignore_lines(data, lines):
+    """data with lines appended, each with the file's own line ending (US2.4)."""
+    eol = b"\r\n" if b"\r\n" in data else b"\n"
+    if data and not data.endswith(b"\n"):
+        data += eol
+    return data + b"".join(line.encode("utf-8") + eol for line in lines)
+
+
+def applied_steps(root, fresh, permissions):
+    """(report lines, [(path, mode, bytes)]): the applied steps, oldest entry first.
+
+    Each value is added only when the file at HEAD, or an earlier step, lacks it.
+    """
+    steps = [(entry.pr, kind, value) for entry in reversed(fresh)
+             for kind, value in entry.applied]
+    kinds = {kind for _, kind, _ in steps}
+    head_tree = tree(root, "HEAD")
+    if "allow" in kinds:
+        settings_mode, settings, data = read_settings(root, head_tree, permissions)
+        allowed = list(data.get("permissions", {}).get("allow", []))
+    if "gitignore" in kinds:
+        ignore_mode, ignore = read_gitignore(head_tree, root)
+        ignored = {line.rstrip(b"\r") for line in ignore.split(b"\n")}
+    report, allow_new, ignore_new = [], [], []
+    for pr, kind, value in steps:
+        if kind == "allow":
+            path, present = permissions, value in allowed
+            if not present:
+                allowed.append(value)
+                allow_new.append(value)
+        else:
+            path, present = GITIGNORE, value.encode("utf-8") in ignored
+            if not present:
+                ignored.add(value.encode("utf-8"))
+                ignore_new.append(value)
+        report.append(f"applied step #{pr}: `{value}` already in {path}" if present
+                      else f"applied step #{pr}: added `{value}` to {path}")
+    writes = []
+    if allow_new:
+        writes.append((permissions, settings_mode,
+                       add_allow(settings, allow_new).encode("utf-8")))
+    if ignore_new:
+        writes.append((GITIGNORE, ignore_mode, add_ignore_lines(ignore, ignore_new)))
+    return report, writes
+
+
+def blob_of(entries, path):
+    entry = regular(entries, path)
+    return None if entry is None else entry[1]
+
+
+def local_rules(root, base, new):
+    """The reminder lines for local rules of agents whose definition changed (US2.3)."""
+    new_tree, base_tree, head_tree = tree(root, new), tree(root, base), tree(root, "HEAD")
+    lines = []
+    for path in read_manifest(root, new) or ():
+        match = AGENT_FILE.fullmatch(path)
+        if match is None or blob_of(base_tree, path) == blob_of(new_tree, path):
+            continue
+        local = f"{LOCAL_FOLDER}/{match.group(1)}.md"
+        sha = blob_of(head_tree, local)
+        if sha is None:
+            continue
+        for rule in RULE_MARKER.finditer(blob(root, sha).decode("utf-8", "replace")):
+            lines.append(f"local rule {rule.group(1)} in {local}: {path} changed upstream; "
+                         f"check it still applies")
+    return lines
+
+
 # ---- the run -----------------------------------------------------------------------
 
 def upstream_url(from_url, config):
@@ -384,7 +613,10 @@ def update(cwd, ref, from_url, base, config, hosts_dir, out):
     if resolve(root, f"refs/heads/{branch}") is not None:
         raise UpdateError(f"branch {branch} already exists")
 
+    fresh = new_changelog_entries(root, base_commit, new, short)
+    applied, applied_writes = applied_steps(root, fresh, permissions)
     steps = plan(root, base_commit, new, short, host_folder, permissions, out)
+    rules = local_rules(root, base_commit, new)
     git(root, "checkout", "-q", "-b", branch)
     conflicts = False
     for status, path, action in steps:
@@ -397,9 +629,18 @@ def update(cwd, ref, from_url, base, config, hosts_dir, out):
             write_file(root, path, *action)
         conflicts = conflicts or status == "conflict"
         print(f"{status} {path}", file=out)
+    for path, mode, data in applied_writes:
+        write_file(root, path, mode, data)
+    for line in applied:
+        print(line, file=out)
     write_file(root, PIN, "100644", f"{new}\n".encode())
     git(root, "commit", "-q", "-m", f"Update factory to {short}")
     print(f"committed {git_text(root, 'rev-parse', '--short=7', 'HEAD')} on {branch}", file=out)
+    for entry in fresh:
+        for text in entry.manual:
+            print(f"manual step #{entry.pr}: {text}", file=out)
+    for line in rules:
+        print(line, file=out)
     return 1 if conflicts else 0
 
 

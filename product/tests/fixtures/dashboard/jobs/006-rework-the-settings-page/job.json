@@ -1,0 +1,35 @@
+{
+  "id": "006-rework-the-settings-page",
+  "issue": 6,
+  "title": "Rework the settings page",
+  "issue_url": "https://forge.example/acme/widgets/issues/6",
+  "pr": 17,
+  "pr_url": "https://forge.example/acme/widgets/pull/17",
+  "stage": "review",
+  "round": 3,
+  "round_limit": 3,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "high", "surfaces": ["ui"]},
+  "routed": {"code": {"tier": "medium"}, "ux": {"tier": "medium"}, "ui": {"tier": "small"}},
+  "gate": "PASS",
+  "reviews": {"code": "PASS", "ux": "pending", "ui": "invalid"},
+  "cost_usd": 4.8,
+  "metrics": {
+    "groups": [
+      {
+        "name": "Tests",
+        "metrics": {"tests added": 12, "coverage": [812, 1000]},
+        "card": ["tests added", "coverage", "lint warnings"],
+        "breakdown": {}
+      },
+      {
+        "name": "Factory",
+        "metrics": {"no-result": [1, 9], "gate fails": [1, 3], "escapes": 0},
+        "card": ["no-result"],
+        "breakdown": {"gate: tests": 1}
+      }
+    ]
+  },
+  "started_at": "2026-12-01T08:00:00Z",
+  "ended_at": null,
+  "next": {"running": ["reviewer-ux", "reviewer-ui"], "live": [], "resumed": [], "cause": ""}
+}

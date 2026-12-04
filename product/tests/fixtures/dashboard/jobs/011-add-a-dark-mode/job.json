@@ -1,0 +1,14 @@
+{
+  "id": "011-add-a-dark-mode",
+  "issue": 11,
+  "title": "Add a dark mode",
+  "issue_url": "https://forge.example/acme/widgets/issues/11",
+  "stage": "rejected",
+  "round": 0,
+  "round_limit": 3,
+  "intake": {"decision": "REJECT", "rescoped": null, "risk": null, "surfaces": null},
+  "cost_usd": 0.05,
+  "started_at": "2026-11-30T12:00:00Z",
+  "ended_at": "2026-11-30T12:04:30Z",
+  "next": {"running": [], "live": [], "resumed": [], "cause": ""}
+}

@@ -1,4 +1,4 @@
-"""The next-action operation (spec 025 User Stories 1 and 2).
+"""The next-action operation (spec 025 User Stories 1, 2 and 3).
 
 The Ledger's next command loads this module. It answers "what does the
 orchestrator do now for this job?": it makes every move the job's files and
@@ -22,10 +22,18 @@ synced (derived fields, cost, agent runs) with that bookkeeping. The lock is
 never held while a move, the Router, the Gate or the merge runs: each takes
 it itself, and the record is read again after each.
 
+Story 3: an agent that returns without its required file, and a builder
+whose build -> gate move the Ledger refuses, is resumed once with a message
+saying what is missing or refused. The name then goes into next.resumed,
+which every Ledger move clears; a second miss in the same stage visit is
+STOP. The one resume is RESUME <name> when the host adapter declares H6 and
+the name is in live; otherwise it is a SPAWN of the same agent, its prompt
+followed by "You are resuming: <message>". Any other refused move is STOP.
+
 The forge, the host adapter, the Gate and the Router are replaceable: the
 Gate is a callable (jobs_dir, job, config) -> (exit code, line), the Router
 a callable (jobs_dir, job, config) that records the routing. ADR 0035 holds
-the wording and the choices the spec leaves open.
+the wording and the choices the spec leaves open; ADR 0039 those of story 3.
 """
 
 import sys
@@ -65,11 +73,11 @@ def one_line(text):
 
 
 def next_of(record):
-    """The record's next object (002 FR-015), with running and live as lists."""
+    """The record's next object (002 FR-015), with running, live and resumed as lists."""
     if not isinstance(record.get("next"), dict):
         record["next"] = {"running": [], "live": [], "resumed": [], "cause": ""}
     state = record["next"]
-    for key in ("running", "live"):
+    for key in ("running", "live", "resumed"):
         if not isinstance(state.get(key), list):
             state[key] = []
     return state
@@ -119,6 +127,7 @@ class NextAction:
         self.actions = []
         self.spawned = []
         self.resumed = []
+        self.retried = []
 
     def refuse(self, message):
         raise ledger.Refusal(one_line(f"{self.id}: {message}"))
@@ -165,7 +174,7 @@ class NextAction:
 
     def stop(self, reason):
         self.actions = [one_line(f"STOP {reason}")]
-        self.spawned, self.resumed = [], []
+        self.spawned, self.resumed, self.retried = [], [], []
 
     def save(self):
         """FR-007: save the record synced, with the next bookkeeping, before printing."""
@@ -182,6 +191,9 @@ class NextAction:
                 for name in self.spawned:
                     if name not in state["live"]:
                         state["live"].append(name)
+                for name in self.retried:
+                    if name not in state["resumed"]:
+                        state["resumed"].append(name)
                 ledger.save_record(self.job_dir, record)
         except (ledger.Refusal, factory_hosts.HostError) as e:
             self.stop(f"the sync failed: {e}")
@@ -351,6 +363,31 @@ class NextAction:
         else:
             self.spawn("builder")
 
+    def retry(self, agent, reviewer, message, again):
+        """US3: resume the returned agent once with <header> <message>; STOP <again> after that."""
+        name = self.name_of(agent, reviewer)
+        state = next_of(self.record)
+        if name in state["resumed"]:
+            self.refuse(again)
+        if RESUME in self.adapter.capabilities and name in state["live"]:
+            self.actions += [f"RESUME {name}", one_line(f"{self.header()} {message}")]
+            self.resumed.append(name)
+        else:
+            self.spawn(agent, reviewer)
+            self.actions[-1] = one_line(f"{self.actions[-1]} You are resuming: {message}")
+        self.retried.append(name)
+
+    def missing_file(self, agent, path):
+        """US3.1: intake.md, spec.md or decision.md is missing."""
+        self.retry(agent, None,
+                   f"Your file {path} is missing. It is required: write it, then reply.",
+                   f"{self.name_of(agent)} returned again without {path} after its one resume")
+
+    def ledger_command(self, *args):
+        """The installed Ledger command the agent definitions give, with the main checkout."""
+        root = self.project_root.resolve().as_posix()
+        return " ".join([f"python3 -B {root}/factory/bin/factory_ledger.py", *args])
+
     def spawn_reviewers(self, reviewers):
         for reviewer in reviewers:
             self.spawn(None, reviewer)
@@ -419,7 +456,8 @@ class NextAction:
     def intake_returned(self):
         text = ledger.read_text(self.job_dir / "intake.md")
         if text is None:
-            self.refuse(f"{self.name_of('intake')} returned without intake.md")
+            self.missing_file("intake", "intake.md")
+            return
         decision = ledger.header(text).get("DECISION")
         if decision == "ACCEPT":
             try:
@@ -443,7 +481,8 @@ class NextAction:
 
     def spec_returned(self):
         if not (self.job_dir / "spec.md").is_file():
-            self.refuse(f"{self.name_of('spec-writer')} returned without spec.md")
+            self.missing_file("spec-writer", "spec.md")
+            return
         self.move("build")
         self.spawn("builder")
 
@@ -451,21 +490,40 @@ class NextAction:
         current = self.round()
         text = ledger.read_text(self.job_dir / "build.md")
         line = ledger.first_line(text) if text is not None else None
+        name = self.name_of("builder")
         if line == f"STATUS: READY (round {current})":
-            self.move("gate")
+            try:
+                self.move("gate")
+            except ledger.Refusal as e:
+                reason = one_line(str(e))
+                command = self.ledger_command("move", self.id, "gate")
+                self.retry("builder", None, f"{command} refused: {reason}. Fix it, then reply.",
+                           f"{name} was resumed once already, and the move to gate was "
+                           f"refused again: {reason}")
+                return
             self.run_gate()
         elif line == f"STATUS: BLOCKED (round {current})":
             self.move("needs-human")
             self.done()
         else:
             found = "no build.md" if line is None else f"build.md's first line '{line}'"
-            self.refuse(f"{self.name_of('builder')} returned with {found}; build.md needs "
-                        f"STATUS: READY (round {current}) or STATUS: BLOCKED (round {current})")
+            self.retry("builder", None,
+                       f"Build round {current}. Port: {self.port('builder')}. build.md has no "
+                       f"STATUS line for round {current}. Finish round {current} and write "
+                       f"build.md, then reply.",
+                       f"{name} returned again with {found} after its one resume; build.md "
+                       f"needs STATUS: READY (round {current}) or STATUS: BLOCKED "
+                       f"(round {current})")
 
     def reviewer_returned(self, name, reviewer):
         path = f"round-{self.round()}/review-{reviewer}.md"
         if not (self.job_dir / path).is_file():
-            self.refuse(f"{name} returned without {path}")
+            command = self.ledger_command("review", self.id, reviewer)
+            self.retry(None, reviewer,
+                       f"Your review {path} is missing. It is required: save it with {command}, "
+                       f"then reply.",
+                       f"{name} returned again without {path} after its one resume")
+            return
         running = next_of(self.record)["running"]
         if any(other != name and other in running for other in self.step_agents()):
             self.actions.append("WAIT")
@@ -475,7 +533,8 @@ class NextAction:
     def approver_returned(self):
         text = ledger.read_text(self.job_dir / ledger.DECISION)
         if text is None:
-            self.refuse(f"{self.name_of('approver')} returned without {ledger.DECISION}")
+            self.missing_file("approver", ledger.DECISION)
+            return
         line = ledger.first_line(text)
         if line == ledger.APPROVE:
             self.run_merge()

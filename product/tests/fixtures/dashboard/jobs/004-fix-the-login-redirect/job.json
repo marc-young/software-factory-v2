@@ -1,0 +1,27 @@
+{
+  "id": "004-fix-the-login-redirect",
+  "issue": 4,
+  "title": "Fix the login redirect",
+  "issue_url": "https://forge.example/acme/widgets/issues/4",
+  "stage": "build",
+  "round": 1,
+  "round_limit": 3,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "medium", "surfaces": []},
+  "routed": {"code": {"tier": "medium"}},
+  "gate": "",
+  "reviews": {},
+  "cost_usd": 1.1,
+  "metrics": {
+    "groups": [
+      {
+        "name": "Factory",
+        "metrics": {"no-result": [0, 3], "gate fails": [0, 0], "escapes": 0},
+        "card": ["no-result"],
+        "breakdown": {}
+      }
+    ]
+  },
+  "started_at": "2026-12-01T09:20:00Z",
+  "ended_at": null,
+  "next": {"running": ["builder"], "live": [], "resumed": [], "cause": ""}
+}

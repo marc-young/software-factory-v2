@@ -1,0 +1,19 @@
+{
+  "id": "007-add-the-audit-log",
+  "issue": 7,
+  "title": "Add the audit log",
+  "issue_url": "https://forge.example/acme/widgets/issues/7",
+  "pr": 18,
+  "pr_url": "https://forge.example/acme/widgets/pull/18",
+  "stage": "approve",
+  "round": 1,
+  "round_limit": 3,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "medium", "surfaces": []},
+  "routed": {"code": {"tier": "medium"}},
+  "gate": "PASS",
+  "reviews": {"code": "PASS"},
+  "cost_usd": 2.25,
+  "started_at": "2026-12-01T07:30:00Z",
+  "ended_at": null,
+  "next": {"running": ["approver"], "live": [], "resumed": [], "cause": ""}
+}

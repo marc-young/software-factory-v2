@@ -1,0 +1,14 @@
+{
+  "id": "002-clarify-the-export-format",
+  "issue": 2,
+  "title": "Clarify the export format",
+  "issue_url": "https://forge.example/acme/widgets/issues/2",
+  "stage": "needs-info",
+  "round": 0,
+  "round_limit": 3,
+  "intake": {"decision": "NEEDS-INFO", "rescoped": null, "risk": null, "surfaces": null},
+  "cost_usd": 0.2,
+  "started_at": "2026-12-01T09:05:00Z",
+  "ended_at": null,
+  "next": {"running": [], "live": [], "resumed": [], "cause": ""}
+}
