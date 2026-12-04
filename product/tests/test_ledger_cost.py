@@ -56,7 +56,7 @@ class FakeAdapter:
         self.calls.append(project_root)
         if self.fail:
             raise AssertionError("the run log was read")
-        return self.records, ["bad-run: cannot parse run record"]
+        return self.records, []
 
 
 def prompt(text, n=1):

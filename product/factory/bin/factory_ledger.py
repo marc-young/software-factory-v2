@@ -10,7 +10,14 @@ files, and its cost_usd from the active host adapter's run log (spec 008), so
 it loads the configuration and the adapter. The runs whose first prompt holds
 "Job folder: <job folder>/" are priced per usage category from
 prices_usd_per_mtok, rounded to cents; a model with tokens and no price fails
-the sync. Without run records cost_usd is n/a and metrics_error says so. A
+the sync. Without run records cost_usd is n/a and metrics_error says so. The
+same sync merges one measured row per tied run, by run id, into the job's
+agent-run log agent-runs.json (required file saved on the first try or
+recovered, end kind, tool calls, resumes, tool errors, denials, reply verdict,
+LOOKED AT), and appends the reserved Factory group, counted from those rows
+and the job's files, after the project's groups in metrics. Run-record
+trouble (adapter warnings, an unreadable log) only adds an "agent runs:" note
+to metrics_error; it never fails the sync or blocks a move. A
 summary prints a table of jobs with their total cost; it refreshes
 each record in memory for display and saves nothing. A review saves a routed
 reviewer's review, read from standard input, as the current round's
@@ -1650,11 +1657,10 @@ def message_cost(job_id, message, categories, prices):
     return cost
 
 
-def job_cost(job_dir, config, adapter, project_root):
-    """The job's cost_usd and metrics_error from the adapter's run log (008 FR-002)."""
-    log = factory_hosts.run_log(adapter, project_root)
+def job_cost(job_dir, config, adapter, log):
+    """The job's cost_usd from the adapter's run log (008 FR-002); n/a without run records."""
     if not log.available:
-        return "n/a", NO_RUN_RECORDS
+        return "n/a"
     job_dir = Path(job_dir)
     tie = f"Job folder: {job_dir.resolve().as_posix()}/"
     categories = adapter.declarations["usage_categories"]
@@ -1666,7 +1672,398 @@ def job_cost(job_dir, config, adapter, project_root):
         for message in run.get("messages") or ():
             if message.get("role") == "agent" and message.get("model") is not None:
                 total += message_cost(job_dir.name, message, categories, prices)
-    return round(total, 2), ""
+    return round(total, 2)
+
+
+# ---- agent runs (spec 008 User Story 2) ---------------------------------------
+
+AGENT_RUNS = "agent-runs.json"
+FACTORY_GROUP = "Factory"
+REQUIRED_FILES = {"intake": "intake.md", "spec-writer": "spec.md", "builder": "build.md",
+                  "approver": DECISION}
+REVIEWER_PREFIX = "reviewer-"
+LOOKS = ("reviewer-ux", "reviewer-ui")
+END_KINDS = ("limit", "api-error")
+ROUND_TEXT = re.compile(r"(?:Build round|Review round|Final round:) (\d+)")
+REPLY_VERDICT = re.compile(r"VERDICT: (PASS|CHANGES)\b")
+LOOKED_AT_LINE = re.compile(r"^LOOKED AT:\s*(.*?)\s*$", re.IGNORECASE)
+ROUND_FOLDER = re.compile(r"^round-\d+$")
+REVIEW_FILE = re.compile(r"^review-(.+)\.md$")
+ERROR_PREFIX = "Error: "
+METRICS_ERROR_LIMIT = 200
+BREAKDOWN_KEYS = 20
+BREAKDOWN_KEY_LIMIT = 40
+
+
+def file_text(path):
+    """The file's UTF-8 text, or None when it is missing or can't be read: metrics never fail."""
+    try:
+        return Path(path).read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def looked_at(text):
+    """The LOOKED AT header value of a review, or None (header() keys have no spaces)."""
+    for line in text.lstrip("﻿").splitlines():
+        if not line.strip():
+            break
+        match = LOOKED_AT_LINE.match(line)
+        if match:
+            return match.group(1)
+    return None
+
+
+def saved_verdict(path):
+    """PASS or CHANGES from a saved review's first line, else None."""
+    text = file_text(path)
+    return VERDICTS.get(first_line(text)) if text is not None else None
+
+
+def record_time(value):
+    """A run record's ISO 8601 UTC time as an aware datetime, or None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def file_mtime(path):
+    """The file's modification time in UTC, cut to milliseconds, or None when it is missing."""
+    try:
+        moment = datetime.fromtimestamp(os.stat(path).st_mtime, timezone.utc)
+    except (OSError, ValueError, OverflowError):
+        return None
+    return moment.replace(microsecond=moment.microsecond // 1000 * 1000)
+
+
+def at_or_before(mtime, value):
+    moment = record_time(value)
+    return mtime is not None and moment is not None and mtime <= moment
+
+
+def names_file(path, target):
+    """Whether a tool call's path is the target, in forward slashes and the OS's case rule."""
+    if not isinstance(path, str):
+        return False
+    return os.path.normcase(path.replace("\\", "/")) == os.path.normcase(target)
+
+
+def review_command(job_id, reviewer):
+    return re.compile(rf"(?<![\w.-])factory_ledger\.py\s+review\s+{re.escape(job_id)}\s+"
+                      rf"{re.escape(reviewer)}(?=\s|$)")
+
+
+def handbacks(run, messages):
+    """The indexes of the run's hand-back messages (ADR 0030 point 3), in order."""
+    found = set()
+    last_agent = None
+    for i, message in enumerate(messages):
+        role = message.get("role")
+        if role == "agent":
+            last_agent = i
+        elif role == "prompt":
+            if last_agent is not None and not messages[last_agent].get("error"):
+                found.add(last_agent)
+            last_agent = None
+    agents = [i for i, message in enumerate(messages) if message.get("role") == "agent"]
+    if run.get("finished") is True and agents and not messages[agents[-1]].get("error"):
+        found.add(agents[-1])
+    return sorted(found)
+
+
+def save_evidence(messages, target, command):
+    """The indexes of the agent messages holding a successful save of the required file."""
+    succeeded = {message.get("call_id") for message in messages
+                 if message.get("role") == "tool" and message.get("ok") is True}
+    found = []
+    for i, message in enumerate(messages):
+        if message.get("role") != "agent":
+            continue
+        for call in message.get("tool_calls") or ():
+            if call.get("id") not in succeeded:
+                continue
+            kind = call.get("class")
+            if kind in ("write", "edit") and names_file(call.get("path"), target):
+                found.append(i)
+            elif (kind == "shell" and command is not None
+                  and isinstance(call.get("command"), str) and command.search(call["command"])):
+                found.append(i)
+    return found
+
+
+def run_model(agents):
+    """The model most of the agent messages used; a tie goes to the first seen."""
+    counts = {}
+    for message in agents:
+        model = message.get("model")
+        if model is not None:
+            counts[model] = counts.get(model, 0) + 1
+    return max(counts, key=counts.get) if counts else None
+
+
+def is_denial(message, phrases):
+    line = message.get("first_line") or ""
+    if line.startswith(ERROR_PREFIX):
+        line = line[len(ERROR_PREFIX):]
+    return any(phrase in line for phrase in phrases)
+
+
+def run_row(run, job_dir, phrases):
+    """One agent-run row (008 FR-003) for a run tied to the job."""
+    job_dir = Path(job_dir)
+    job_id = job_dir.name
+    folder = job_dir.resolve().as_posix()
+    job_header = f"Job: {job_id}. Job folder: {folder}/"
+    messages = [m for m in run.get("messages") or () if isinstance(m, dict)]
+    prompts = [i for i, m in enumerate(messages) if m.get("role") == "prompt"]
+    agents = [m for m in messages if m.get("role") == "agent"]
+    tools = [m for m in messages if m.get("role") == "tool"]
+    first_prompt = (messages[prompts[0]].get("text") or "") if prompts else ""
+    resumes = [i for i in prompts[1:] if (messages[i].get("text") or "").startswith(job_header)]
+    match = ROUND_TEXT.search(first_prompt)
+    number = int(match.group(1)) if match else None
+    agent_type = run.get("agent")
+    reviewer = None
+    if isinstance(agent_type, str) and agent_type.startswith(REVIEWER_PREFIX):
+        reviewer = agent_type[len(REVIEWER_PREFIX):] or None
+    if reviewer is not None:
+        required = f"round-{number}/review-{reviewer}.md" if number is not None else None
+    else:
+        required = REQUIRED_FILES.get(agent_type)
+    backs = handbacks(run, messages)
+    first_try = recovered = None
+    if required is not None:
+        command = review_command(job_id, reviewer) if reviewer is not None else None
+        evidence = save_evidence(messages, f"{folder}/{required}", command)
+        mtime = file_mtime(job_dir / required)
+        first_try = bool(backs) and (
+            any(i <= backs[0] for i in evidence)
+            or at_or_before(mtime, messages[backs[0]].get("time")))
+        recovered = not first_try and (
+            (bool(backs) and any(i > backs[0] for i in evidence))
+            or at_or_before(mtime, run.get("end")))
+    last_error = agents[-1].get("error") if agents else None
+    if last_error in END_KINDS:
+        end_kind = last_error
+    elif run.get("finished") is not True or any(i > (backs[-1] if backs else -1)
+                                                for i in resumes):
+        end_kind = "interrupted"
+    else:
+        end_kind = "handback"
+    reply = None
+    if reviewer is not None and backs:
+        verdicts = REPLY_VERDICT.findall(messages[backs[-1]].get("text") or "")
+        reply = verdicts[-1] if verdicts else None
+    seen = None
+    if agent_type in LOOKS and required is not None:
+        text = file_text(job_dir / required)
+        seen = looked_at(text) if text is not None else None
+    failed = [m for m in tools if m.get("ok") is False]
+    return {
+        "id": run.get("id"),
+        "agent": agent_type,
+        "model": run_model(agents),
+        "round": number,
+        "start": run.get("start"),
+        "end": run.get("end"),
+        "tool_calls": len({call.get("id") for m in agents for call in m.get("tool_calls") or ()
+                           if isinstance(call, dict)}),
+        "resumes": len(resumes),
+        "required_file": required,
+        "file_first_try": first_try,
+        "recovered": recovered,
+        "end_kind": end_kind,
+        "reply_verdict": reply,
+        "tool_errors": len(failed),
+        "denials": sum(1 for m in failed if is_denial(m, phrases)),
+        "looked_at": seen,
+    }
+
+
+def read_runs(job_dir):
+    """The agent-run log's rows, and a note when it exists but can't be read."""
+    path = Path(job_dir) / AGENT_RUNS
+    try:
+        data = json.loads(path.read_bytes().decode("utf-8"))
+    except FileNotFoundError:
+        return [], ""
+    except OSError as e:
+        return [], f"agent runs: {AGENT_RUNS}: {e.strerror or e}"
+    except (UnicodeDecodeError, ValueError) as e:
+        return [], f"agent runs: {AGENT_RUNS}: {e}"
+    runs = data.get("runs") if isinstance(data, dict) else None
+    if not isinstance(runs, list) or not all(isinstance(row, dict) for row in runs):
+        return [], f'agent runs: {AGENT_RUNS}: not {{"runs": [objects]}}'
+    return runs, ""
+
+
+def merge_runs(old, new):
+    """The old rows with the new ones merged in by run id; successes stay (sticky)."""
+    by_id = {row["id"]: row for row in new}
+    merged = []
+    for row in old:
+        fresh = by_id.get(row.get("id"))
+        if fresh is None:
+            merged.append(row)
+        elif row.get("file_first_try") is True:
+            fresh["file_first_try"], fresh["recovered"] = True, False
+        elif row.get("recovered") is True and fresh.get("file_first_try") is not True:
+            fresh["recovered"] = True
+    merged += list(by_id.values())
+    return sorted(merged, key=lambda row: (str(row.get("start") or ""), str(row.get("id") or "")))
+
+
+def count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def breakdown(counts):
+    """Keys cut to 40 characters (equal ones summed), the top 20 by count, ties by key."""
+    cut = {}
+    for key, n in counts.items():
+        if n:
+            cut[key[:BREAKDOWN_KEY_LIMIT]] = cut.get(key[:BREAKDOWN_KEY_LIMIT], 0) + n
+    top = sorted(cut.items(), key=lambda item: (-item[1], item[0]))[:BREAKDOWN_KEYS]
+    return dict(top)
+
+
+def factory_group(job_dir, rows, adapter):
+    """The Factory metrics group (008 FR-006) from the rows and the job's files."""
+    job_dir = Path(job_dir)
+    counts = {}
+
+    def add(key, n=1):
+        counts[key] = counts.get(key, 0) + n
+
+    tried = missed = recovered = abnormal = mismatches = denials = errors = 0
+    for row in rows:
+        model = row.get("model")
+        short = factory_hosts.short_name(adapter, model) if model is not None else "-"
+        who = f"{row.get('agent')}/{short}"
+        if row.get("required_file") is not None:
+            tried += 1
+            if row.get("file_first_try") is not True:
+                missed += 1
+                add(f"no-result {who}")
+        if row.get("recovered") is True:
+            recovered += 1
+            add(f"recovered {who}")
+        end_kind = row.get("end_kind")
+        if end_kind != "handback":
+            abnormal += 1
+            add(f"end {end_kind}")
+        reply = row.get("reply_verdict")
+        required = row.get("required_file")
+        if reply in ("PASS", "CHANGES") and isinstance(required, str):
+            saved = saved_verdict(job_dir / required)
+            if saved is not None and saved != reply:
+                mismatches += 1
+                add(f"mismatch {who}")
+        denials += count(row.get("denials"))
+        add(f"denial {who}", count(row.get("denials")))
+        errors += count(row.get("tool_errors"))
+        add(f"tool error {who}", count(row.get("tool_errors")))
+    changes = verdicts = nothing = failed = gated = flaky = 0
+    rounds = sorted(p for p in job_dir.glob("round-*") if ROUND_FOLDER.match(p.name) and p.is_dir())
+    for folder in rounds:
+        for path in sorted(folder.glob("review-*.md")):
+            match = REVIEW_FILE.match(path.name)
+            if not match:
+                continue
+            verdict = saved_verdict(path)
+            if verdict is not None:
+                verdicts += 1
+                if verdict == "CHANGES":
+                    changes += 1
+                    add(f"changes {match.group(1)}")
+            if match.group(1) in ("ux", "ui"):
+                text = file_text(path)
+                seen = looked_at(text) if text is not None else None
+                if seen is not None and seen.startswith("nothing"):
+                    nothing += 1
+        for name in ("checks.md", "merge-checks.md"):
+            text = file_text(folder / name)
+            if text is None:
+                continue
+            fields = header(text)
+            if name == "checks.md" and fields.get("GATE") in ("PASS", "FAIL"):
+                gated += 1
+                if fields["GATE"] == "FAIL":
+                    failed += 1
+            try:
+                tests = json.loads(fields.get("FLAKY", ""))
+            except ValueError:
+                continue
+            if isinstance(tests, list) and tests and all(isinstance(t, str) for t in tests):
+                flaky += 1
+                for test in dict.fromkeys(tests):
+                    add(f"flaky {test}")
+    try:
+        escapes = sum(1 for p in job_dir.iterdir() if FEEDBACK_FILE.match(p.name))
+    except OSError:
+        escapes = 0
+    return {
+        "name": FACTORY_GROUP,
+        "metrics": {
+            "no-result": [missed, tried],
+            "recovered": [recovered, missed],
+            "abnormal ends": abnormal,
+            "changes asked": [changes, verdicts],
+            "verdict mismatch": mismatches,
+            "denials": denials,
+            "tool errors": errors,
+            "looked at nothing": nothing,
+            "gate fails": [failed, gated],
+            "flaky passes": flaky,
+            "escapes": escapes,
+        },
+        "card": ["no-result"],
+        "breakdown": breakdown(counts),
+    }
+
+
+def with_factory_group(metrics, group):
+    """The project's groups in their order, without any old Factory group, then the new one."""
+    groups = metrics.get("groups") if isinstance(metrics, dict) else None
+    groups = groups if isinstance(groups, list) else []
+    kept = [g for g in groups if not (isinstance(g, dict) and g.get("name") == FACTORY_GROUP)]
+    return {"groups": kept + [group]}
+
+
+def agent_runs(job_dir, record, adapter, log):
+    """Write the agent-run log and set metrics and metrics_error (008 FR-003 to FR-009).
+
+    Run-record trouble only adds an "agent runs:" note; it never fails the sync.
+    """
+    job_dir = Path(job_dir)
+    old, unreadable = read_runs(job_dir)
+    notes = []
+    rows = old
+    if log.available:
+        if log.warnings:
+            notes.append(f"agent runs: {len(log.warnings)} run record(s) could not be read: "
+                         f"{log.warnings[0]}")
+        if unreadable:
+            notes.append(unreadable)
+        tie = f"Job folder: {job_dir.resolve().as_posix()}/"
+        phrases = adapter.declarations.get("denial_phrases") or []
+        new = [run_row(run, job_dir, phrases) for run in log.records if tied(run, tie)]
+        rows = merge_runs(old, new)
+        if new and not unreadable:
+            text = json.dumps({"runs": rows}, indent=2, ensure_ascii=False) + "\n"
+            try:
+                write_text(job_dir / AGENT_RUNS, text)
+            except Refusal as e:
+                notes.append(f"agent runs: {e}")
+    record["metrics"] = with_factory_group(record.get("metrics"),
+                                           factory_group(job_dir, rows, adapter))
+    error = "; ".join(notes) if log.available else NO_RUN_RECORDS
+    record["metrics_error"] = one_line(error)[:METRICS_ERROR_LIMIT]
+    return record
 
 
 def sync_fields(jobs_dir, job):
@@ -1679,12 +2076,16 @@ def sync_fields(jobs_dir, job):
 
 
 def sync(jobs_dir, job, config, adapter, project_root):
-    """Sync a job and its cost under its lock. Return the saved record, or raise Refusal."""
+    """Sync a job, its cost and its agent runs under its lock.
+
+    Return the saved record, or raise Refusal.
+    """
     job_dir = find_job(jobs_dir, job)
     with job_lock(job_dir):
         record = refresh(job_dir, read_record(job_dir))
-        record["cost_usd"], record["metrics_error"] = job_cost(
-            job_dir, config, adapter, project_root)
+        log = factory_hosts.run_log(adapter, project_root)
+        record["cost_usd"] = job_cost(job_dir, config, adapter, log)
+        agent_runs(job_dir, record, adapter, log)
         save_record(job_dir, record)
     return job_dir.name, record
 
@@ -1985,9 +2386,10 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
     move_parser.add_argument("job", help="a job id or an issue number")
     move_parser.add_argument("stage", help="the stage to move to")
     sync_parser = commands.add_parser(
-        "sync", help="refresh a job's derived fields and cost",
-        description="Refresh a job's derived fields from its files and its cost from the "
-                    "host's run records.", out=out, err=err,
+        "sync", help="refresh a job's derived fields, cost, agent runs and metrics",
+        description="Refresh a job's derived fields from its files, its cost and its agent-run "
+                    "log from the host's run records, and its Factory metrics group.",
+        out=out, err=err,
     )
     sync_parser.add_argument("job", help="a job id or an issue number")
     review_parser = commands.add_parser(

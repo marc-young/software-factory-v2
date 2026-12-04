@@ -17,6 +17,12 @@
     "SendMessage": "message",
     "SubagentHandback": "message"
   },
+  "denial_phrases": [
+    "The user doesn't want to proceed with this tool use",
+    "Permission to use",
+    "but you haven't granted it yet",
+    "This command requires approval"
+  ],
   "host_home": {"env": "CLAUDE_CONFIG_DIR", "default": "~/.claude"},
   "run_records": {
     "folder": "projects/{project_key}",

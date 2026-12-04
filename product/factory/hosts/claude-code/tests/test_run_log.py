@@ -168,6 +168,14 @@ class DeclarationsTest(unittest.TestCase):
         self.assertEqual(d["run_records"]["transcripts"], "*/subagents/agent-*.jsonl")
         self.assertEqual(d["run_records"]["meta"], "agent-{id}.meta.json")
 
+    def test_denial_phrases_are_a_non_empty_list_of_non_empty_strings(self):
+        phrases = ADAPTER.declarations["denial_phrases"]
+        self.assertIsInstance(phrases, list)
+        self.assertTrue(phrases)
+        for phrase in phrases:
+            self.assertIsInstance(phrase, str)
+            self.assertTrue(phrase.strip(), phrases)
+
 
 if __name__ == "__main__":
     unittest.main()
