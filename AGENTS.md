@@ -78,6 +78,7 @@ The Router records a job's reviewers: `python3 -B product/factory/bin/factory_ro
 The Gate decides a round with `python3 -B product/factory/bin/factory_gate.py <job>`.
 The Gate reruns failing tests the checks name through the main checkout's `factory/rerun.sh` (spec 005 US5).
 The finish nudge runs the checks fast for a builder about to finish with `python3 -B product/factory/bin/factory_nudge.py <job> [--again]`.
+The limits recorder merges neutral usage-limit windows (JSON on standard input) into `product/factory/limits.json` and prints the status line: `python3 -B product/factory/bin/factory_limits.py < windows.json`.
 
 ## Conventions
 
