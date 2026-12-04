@@ -105,8 +105,12 @@ class GateTest(unittest.TestCase):
         record.update(fields)
         (self.job_dir / "job.json").write_text(json.dumps(record), encoding="utf-8")
 
-    def commit(self, message="Change", write=(), remove=(), rename=()):
-        """Commit on the job branch: write {path: text}, remove paths, rename pairs."""
+    def commit(self, message="Change", write=(), remove=(), rename=(), stage=()):
+        """Commit on the job branch: write {path: text}, remove paths, rename pairs.
+
+        stage {path: text} records the path in the index exactly as given, so
+        mixed-case paths never depend on the filesystem's case handling.
+        """
         for name, text in dict(write).items():
             path = self.workspace / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -117,8 +121,28 @@ class GateTest(unittest.TestCase):
         for old, new in rename:
             (self.workspace / new).parent.mkdir(parents=True, exist_ok=True)
             git(self.workspace, "mv", old, new)
+        for name, text in dict(stage).items():
+            self.stage(self.workspace, name, text)
         git(self.workspace, "commit", "-q", "-m", message)
         return git(self.workspace, "rev-parse", "HEAD")
+
+    def stage(self, repo, name, text):
+        blob = self.dir / "blob.txt"
+        blob.write_bytes(text.encode())
+        sha = git(repo, "hash-object", "-w", str(blob))
+        git(repo, "update-index", "--add", "--cacheinfo", f"100644,{sha},{name}")
+
+    def base_commit(self, stage):
+        """Add {path: text} to origin/main and start the job branch from it."""
+        for name, text in stage.items():
+            self.stage(self.seed, name, text)
+        git(self.seed, "commit", "-q", "-m", "More base")
+        git(self.seed, "push", "-q", "origin", "main")
+        git(self.workspace, "fetch", "-q", "origin")
+        git(self.workspace, "reset", "-q", "--hard", "origin/main")
+
+    def protect(self, *patterns):
+        self.local.write_text(json.dumps({"protected_paths": list(patterns)}), encoding="utf-8")
 
     def run_gate(self, *argv, project_root=None):
         out, err = io.StringIO(), io.StringIO()
@@ -204,7 +228,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual(len(summary), 3)
         self.assertTrue(all(line.startswith("- ") for line in summary))
         self.assertIn("passed", summary[0])
-        self.assertIn("none", summary[1])
+        self.assertEqual(summary[1], "- Protected paths changed: none.")
         self.assertIn(head[:7], summary[2])
         self.assertNotIn("\r", text)
         self.assertEqual(factory_ledger.gate_verdict(self.job_dir, 1), "PASS")
@@ -251,7 +275,9 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.section(text, "## Protected paths"),
                          "- M factory/checks.sh: factory-owned")
         self.assertIn("passed", self.section(text, "## Summary").split("\n")[0])
-        self.assertIn("factory/checks.sh", self.section(text, "## Summary").split("\n")[1])
+        self.assertEqual(self.section(text, "## Summary").split("\n")[1],
+                         "- Protected paths changed: factory/checks.sh (factory-owned).")
+        self.assertIn("protected paths changed: factory/checks.sh", out)
 
     # ---- US1.4: no build round started ------------------------------------
 
@@ -313,6 +339,144 @@ class GateTest(unittest.TestCase):
                              rename=[("factory/config.json", "other.json")])
         git(self.workspace, "reset", "-q", "--hard", "HEAD~1")
         self.assert_fails_on("factory/local/x.md", rename=[("notes.txt", "factory/local/x.md")])
+
+    # ---- US2: protected files can't be touched -------------------------------
+
+    def assert_passes(self):
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertTrue(out.startswith("GATE: PASS"), out)
+        text = self.record_text()
+        self.assertTrue(text.startswith("GATE: PASS\n"))
+        self.assertEqual(self.section(text, "## Protected paths"), "None.")
+        return text
+
+    def assert_pattern_hit(self, line, entry):
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (1, ""), out)
+        self.assertTrue(out.startswith("GATE: FAIL"), out)
+        text = self.record_text()
+        self.assertTrue(text.startswith("GATE: FAIL\n"))
+        self.assertEqual(self.section(text, "## Protected paths"), line)
+        self.assertEqual(self.section(text, "## Summary").split("\n")[1],
+                         f"- Protected paths changed: {entry}.")
+        return out
+
+    def test_us2_1_adding_a_factory_owned_file_fails(self):
+        cases = [
+            ("factory/config.local.json", {"write": {"factory/config.local.json": "{}\n"}}),
+            ("factory/local/x.md", {"write": {"factory/local/x.md": "x\n"}}),
+            ("factory/local", {"write": {"factory/local": "a link\n"}}),
+            ("factory/metrics.sh", {"write": {"factory/metrics.sh": "#!/bin/sh\n"}}),
+        ]
+        start = git(self.workspace, "rev-parse", "HEAD")
+        for path, changes in cases:
+            with self.subTest(path=path):
+                git(self.workspace, "reset", "-q", "--hard", start)
+                hits = self.assert_fails_on(path, **changes)
+                self.assertEqual(hits, f"- A {path}: factory-owned")
+
+    def test_us2_2_an_empty_local_list_removes_no_factory_owned_file(self):
+        self.protect()
+        hits = self.assert_fails_on("factory/local/x.md", write={"factory/local/x.md": "x\n"})
+        self.assertEqual(hits, "- A factory/local/x.md: factory-owned")
+
+    def test_us2_3_modifying_or_deleting_a_configured_path_fails(self):
+        self.protect("other/*", "docs/*.md")
+        self.base_commit({"docs/guide.md": "guide\n"})
+        start = git(self.workspace, "rev-parse", "HEAD")
+        for letter, changes in (("M", {"write": {"docs/guide.md": "changed\n"}}),
+                                ("D", {"remove": ["docs/guide.md"]})):
+            with self.subTest(letter=letter):
+                git(self.workspace, "reset", "-q", "--hard", start)
+                self.commit(**changes)
+                self.assert_pattern_hit(
+                    f"- {letter} docs/guide.md: matches protected pattern docs/*.md",
+                    "docs/guide.md (pattern docs/*.md)")
+
+    def test_us2_3_adding_a_configured_path_alone_passes(self):
+        self.protect("docs/*.md")
+        self.commit(write={"docs/new.md": "new\n"})
+        self.assert_passes()
+
+    def test_fr_005_star_matches_a_slash(self):
+        self.protect("docs/*")
+        self.base_commit({"docs/a/b/c.md": "deep\n"})
+        self.commit(write={"docs/a/b/c.md": "changed\n"})
+        self.assert_pattern_hit("- M docs/a/b/c.md: matches protected pattern docs/*",
+                                "docs/a/b/c.md (pattern docs/*)")
+
+    def test_us2_4_factory_owned_matching_ignores_case(self):
+        hits = self.assert_fails_on("FACTORY/LOCAL/x.md", stage={"FACTORY/LOCAL/x.md": "x\n"})
+        self.assertEqual(hits, "- A FACTORY/LOCAL/x.md: factory-owned")
+        git(self.workspace, "reset", "-q", "--hard", "HEAD~1")
+        hits = self.assert_fails_on("Factory/Config.Local.JSON",
+                                    stage={"Factory/Config.Local.JSON": "{}\n"})
+        self.assertEqual(hits, "- A Factory/Config.Local.JSON: factory-owned")
+
+    def test_us2_4_configured_matching_ignores_case(self):
+        self.protect("docs/*.md")
+        self.base_commit({"Docs/Guide.MD": "guide\n"})
+        self.commit(stage={"Docs/Guide.MD": "changed\n"})
+        self.assert_pattern_hit("- M Docs/Guide.MD: matches protected pattern docs/*.md",
+                                "Docs/Guide.MD (pattern docs/*.md)")
+
+    def test_us2_5_a_rename_counts_the_old_path_for_configured_patterns(self):
+        self.protect("docs/*.md")
+        self.base_commit({"docs/guide.md": "guide\n"})
+        self.commit(rename=[("docs/guide.md", "guide.md")])
+        self.assert_pattern_hit("- D docs/guide.md: matches protected pattern docs/*.md",
+                                "docs/guide.md (pattern docs/*.md)")
+
+    def test_us2_5_a_rename_onto_a_configured_path_passes(self):
+        self.protect("docs/*.md")
+        self.commit(rename=[("notes.txt", "docs/notes.md")])
+        self.assert_passes()
+
+    def test_us2_factory_owned_wins_over_a_configured_pattern(self):
+        self.protect("factory/*")
+        self.commit(write={"factory/config.json": '{"x": 1}\n'})
+        code, out, err = self.run_gate()
+        self.assertEqual(code, 1, err)
+        text = self.record_text()
+        self.assertEqual(self.section(text, "## Protected paths"),
+                         "- M factory/config.json: factory-owned")
+        self.assertEqual(self.section(text, "## Summary").split("\n")[1],
+                         "- Protected paths changed: factory/config.json (factory-owned).")
+
+    def test_us2_first_matching_pattern_is_named_in_diff_order(self):
+        self.protect("nomatch/*", "*.txt", "notes*")
+        self.base_commit({"a.txt": "a\n"})
+        self.commit(write={"a.txt": "changed\n", "notes.txt": "changed\n"})
+        self.assert_pattern_hit("- M a.txt: matches protected pattern *.txt\n"
+                                "- M notes.txt: matches protected pattern *.txt",
+                                "a.txt (pattern *.txt), notes.txt (pattern *.txt)")
+
+    def test_us2_record_keeps_the_us1_layout_without_hits(self):
+        self.protect("docs/*.md")
+        head = self.commit(write={"src/app.txt": "feature\n"})
+        text = self.assert_passes()
+        lines = text.split("\n")
+        self.assertEqual(lines[:4], ["GATE: PASS", f"COMMIT: {head}", "", "## Summary"])
+        summary = self.section(text, "## Summary").split("\n")
+        self.assertEqual(len(summary), 3)
+        self.assertEqual(summary[1], "- Protected paths changed: none.")
+        positions = [lines.index(h) for h in ("## Summary", "## Protected paths",
+                                               "## checks.sh")]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(lines[lines.index("## Summary") + 4], "")
+        self.assertEqual(lines[lines.index("## Summary") + 5], "## Protected paths")
+
+    def test_us2_configured_hit_prints_one_fail_line(self):
+        self.protect("docs/*.md")
+        self.base_commit({"docs/guide.md": "guide\n"})
+        self.commit(write={"docs/guide.md": "changed\n"})
+        out = self.assert_pattern_hit(
+            "- M docs/guide.md: matches protected pattern docs/*.md",
+            "docs/guide.md (pattern docs/*.md)")
+        self.assertEqual(len(out.splitlines()), 1, out)
+        self.assertIn("protected paths changed: docs/guide.md", out)
+        self.assertNotIn("checks exited", out)
 
     # ---- FR-002: the merge base --------------------------------------------
 
@@ -463,6 +627,14 @@ class DocsTest(unittest.TestCase):
         for heading in ("## Context", "## Decision", "## Consequences"):
             self.assertIn(heading, text)
         for phrase in ("permissions_path", "--no-renames", "checks.log", "System32"):
+            self.assertIn(phrase, text)
+        for phrase in ("protected_paths", "matches protected pattern", "Protected paths changed"):
+            self.assertIn(phrase, factory_gate.__doc__)
+        path = PRODUCT_DIR / "docs" / "decisions" / "0024-gate-protected-paths.md"
+        text = path.read_text(encoding="utf-8")
+        for heading in ("## Context", "## Decision", "## Consequences"):
+            self.assertIn(heading, text)
+        for phrase in ("fnmatchcase", "casefold", "factory-owned"):
             self.assertIn(phrase, text)
 
 
