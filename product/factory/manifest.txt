@@ -1,0 +1,45 @@
+# The shipping manifest (spec 021 FR-006): every file the factory ships to an
+# installed project, one path per line, relative to the project root. Blank
+# lines and # comments are skipped. Add every new shipped file here.
+
+# Host-loaded files, rendered from the portable definitions.
+.claude/agents/approver.md
+.claude/agents/builder.md
+.claude/agents/intake.md
+.claude/agents/reviewer-code.md
+.claude/agents/reviewer-security.md
+.claude/agents/reviewer-ui.md
+.claude/agents/reviewer-ux.md
+.claude/agents/spec-writer.md
+
+# The portable agent definitions.
+factory/agents/approver.md
+factory/agents/builder.md
+factory/agents/intake.md
+factory/agents/reviewer-code.md
+factory/agents/reviewer-security.md
+factory/agents/reviewer-ui.md
+factory/agents/reviewer-ux.md
+factory/agents/spec-writer.md
+
+# The tools.
+factory/bin/factory_config.py
+factory/bin/factory_contract.py
+factory/bin/factory_forge.py
+factory/bin/factory_gate.py
+factory/bin/factory_hosts.py
+factory/bin/factory_ledger.py
+factory/bin/factory_limits.py
+factory/bin/factory_next.py
+factory/bin/factory_nudge.py
+factory/bin/factory_render.py
+factory/bin/factory_route.py
+factory/bin/factory_update.py
+
+# The shipped configuration and the host adapter.
+factory/config.json
+factory/hosts/claude-code/adapter.json
+factory/hosts/claude-code/run_log.py
+
+# This manifest.
+factory/manifest.txt
