@@ -1,0 +1,8 @@
+{
+  "hook_event_name": "Status",
+  "session_id": "sess-8",
+  "cwd": "/repo",
+  "rate_limits": {
+    "five_hour": {"used_percentage": 42, "resets_at": 1764590400}
+  }
+}
