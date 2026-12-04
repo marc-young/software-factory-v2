@@ -445,10 +445,10 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.run_gate()[0], 1)
         fields = factory_ledger.header(self.record_text())
         self.assertEqual((fields["GATE"], fields["COMMIT"]), ("FAIL", head))
-        job, record, warning = factory_ledger.move(self.jobs, JOB, "build", CONFIG, None,
-                                                   project_root=self.main)
-        self.assertEqual((job, record["stage"], record["round"], warning),
-                         (JOB, "build", 2, None))
+        job, record, failed, warning = factory_ledger.move(self.jobs, JOB, "build", CONFIG,
+                                                           None, project_root=self.main)
+        self.assertEqual((job, record["stage"], record["round"], failed, warning),
+                         (JOB, "build", 2, None, None))
 
 
 class DocsTest(unittest.TestCase):

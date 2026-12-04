@@ -67,6 +67,8 @@ The Job Ledger moves jobs: `python3 -B product/factory/bin/factory_ledger.py mov
 After a move is saved, moves post factory comments and set labels on the forge's issue and PR.
 It refreshes a job's derived fields with `python3 -B product/factory/bin/factory_ledger.py sync <job>`.
 It saves a review with `python3 -B product/factory/bin/factory_ledger.py review <job> <reviewer>`, the review text on standard input.
+It saves feedback on a needs-human job and moves it back to build with `python3 -B product/factory/bin/factory_ledger.py feedback <job>`, the feedback text on standard input.
+It rejects a needs-info or needs-human job with `python3 -B product/factory/bin/factory_ledger.py reject <job>`, the reason on standard input.
 It prints a table of jobs with `python3 -B product/factory/bin/factory_ledger.py summary [job ...]`.
 It creates a job from an issue with `python3 -B product/factory/bin/factory_ledger.py create <issue>`.
 It removes the worktree and local branch of every terminal job with `python3 -B product/factory/bin/factory_ledger.py cleanup`.
