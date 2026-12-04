@@ -104,6 +104,12 @@ class RenderTest(TestCase):
             text,
         )
 
+    def test_permission_settings_are_declared(self):
+        # 024 FR-004: the Gate protects <host_folder>/<permissions_path> (005 FR-003).
+        adapter = json.loads((ADAPTER_DIR / "adapter.json").read_text(encoding="utf-8"))
+        self.assertEqual(adapter["render"]["host_folder"], ".claude")
+        self.assertEqual(adapter["render"]["permissions_path"], "settings.json")
+
     def test_us1_5_entry_point_is_a_skill(self):
         _, _, target = self.render()
         text = (target / "skills" / "factory" / "SKILL.md").read_text(encoding="utf-8")

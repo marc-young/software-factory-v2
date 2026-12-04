@@ -27,6 +27,7 @@
   "prompt_wrappers": ["The coordinator sent a message while you were working:\n"],
   "render": {
     "host_folder": ".claude",
+    "permissions_path": "settings.json",
     "agent_path": "agents/{name}.md",
     "entry_point_path": "skills/{name}/SKILL.md",
     "agent_metadata": {"name": "name", "description": "description", "tools": "tools", "model": "model", "hooks": "hooks"},

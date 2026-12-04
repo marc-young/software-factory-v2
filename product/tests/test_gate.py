@@ -1,0 +1,470 @@
+"""Tests for the Gate: the project checks decide the round (spec 005 User Story 1).
+
+Every test builds a temporary bare origin, a main checkout cloned from it with
+a fixture factory/checks.sh and factory/jobs/ inside, the job's workspace on
+factory/<id>, a hosts folder with a fake adapter and temporary configs. The
+fixture scripts are POSIX sh. Nothing touches the product's jobs folder, the
+real forge or the network.
+"""
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import io
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+PRODUCT_DIR = Path(__file__).resolve().parents[1]
+BIN_DIR = PRODUCT_DIR / "factory" / "bin"
+sys.path.insert(0, str(BIN_DIR))
+
+import factory_gate
+import factory_ledger
+from tests.test_ledger_create import CONFIG, HOST, git
+
+JOB = "007-gate-me"
+BRANCH = f"factory/{JOB}"
+HOST_FOLDER = ".fake-host"
+PERMISSIONS = "perms.json"
+PASSING = "#!/bin/sh\necho checks ran\nexit 0\n"
+
+
+class GateTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name).resolve()
+        self.hosts = self.dir / "hosts"
+        self.write_adapter({"host_folder": HOST_FOLDER, "permissions_path": PERMISSIONS})
+        self.shipped = self.dir / "config.json"
+        self.shipped.write_text(json.dumps(CONFIG), encoding="utf-8")
+        self.local = self.dir / "config.local.json"
+        self.make_repos()
+        self.jobs = self.main / "factory" / "jobs"
+        self.job_dir = self.jobs / JOB
+        self.job_dir.mkdir(parents=True)
+        self.write_record(round=1)
+        (self.job_dir / "round-1").mkdir()
+
+    # ---- fixtures --------------------------------------------------------
+
+    def write_adapter(self, render):
+        (self.hosts / HOST).mkdir(parents=True, exist_ok=True)
+        (self.hosts / HOST / "adapter.json").write_text(
+            json.dumps({"name": HOST, "usage_categories": ["input"], "render": render}),
+            encoding="utf-8",
+        )
+
+    def configure(self, repo):
+        for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
+                           ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
+            git(repo, "config", key, value)
+
+    def make_repos(self):
+        """A bare origin, the main checkout cloned from it, and the job's workspace."""
+        self.origin = self.dir / "origin.git"
+        seed = self.dir / "seed"
+        git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        git(self.dir, "init", "-q", "-b", "main", str(seed))
+        self.configure(seed)
+        for name, text in (("README.md", "base\n"), ("notes.txt", "notes\n"),
+                           ("factory/checks.sh", "#!/bin/sh\necho ORIGIN-COPY\nexit 0\n"),
+                           ("factory/config.json", "{}\n"),
+                           (f"{HOST_FOLDER}/{PERMISSIONS}", "{}\n")):
+            (seed / name).parent.mkdir(parents=True, exist_ok=True)
+            (seed / name).write_bytes(text.encode())
+        git(seed, "add", ".")
+        git(seed, "commit", "-q", "-m", "Base")
+        git(seed, "remote", "add", "origin", str(self.origin))
+        git(seed, "push", "-q", "origin", "main")
+        self.seed = seed
+        self.main = self.dir / "main"
+        git(self.dir, "clone", "-q", "-c", "core.autocrlf=false", str(self.origin),
+            str(self.main))
+        self.configure(self.main)
+        (self.main / ".git" / "info" / "exclude").write_bytes(b"/.worktrees/\n/factory/jobs/\n")
+        self.set_checks(PASSING)
+        self.workspace = self.main / ".worktrees" / JOB
+        git(self.main, "worktree", "add", "-q", "-b", BRANCH, str(self.workspace),
+            "origin/main")
+
+    def set_checks(self, script):
+        """Commit the main checkout's own factory/checks.sh (never pushed)."""
+        (self.main / "factory" / "checks.sh").write_bytes(script.encode())
+        git(self.main, "add", "factory/checks.sh")
+        git(self.main, "commit", "-q", "-m", "Set the checks")
+
+    def write_record(self, **fields):
+        record = {"id": JOB, "issue": 22, "stage": "gate", "round_limit": 3,
+                  "workspace": f".worktrees/{JOB}"}
+        record.update(fields)
+        (self.job_dir / "job.json").write_text(json.dumps(record), encoding="utf-8")
+
+    def commit(self, message="Change", write=(), remove=(), rename=()):
+        """Commit on the job branch: write {path: text}, remove paths, rename pairs."""
+        for name, text in dict(write).items():
+            path = self.workspace / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text.encode())
+            git(self.workspace, "add", name)
+        for name in remove:
+            git(self.workspace, "rm", "-q", name)
+        for old, new in rename:
+            (self.workspace / new).parent.mkdir(parents=True, exist_ok=True)
+            git(self.workspace, "mv", old, new)
+        git(self.workspace, "commit", "-q", "-m", message)
+        return git(self.workspace, "rev-parse", "HEAD")
+
+    def run_gate(self, *argv, project_root=None):
+        out, err = io.StringIO(), io.StringIO()
+        code = factory_gate.main(
+            list(argv) or [JOB], jobs_dir=self.jobs, shipped_path=self.shipped,
+            local_path=self.local, hosts_dir=self.hosts, out=out, err=err,
+            project_root=self.main if project_root is None else project_root,
+        )
+        return code, out.getvalue(), err.getvalue()
+
+    def record_text(self):
+        return (self.job_dir / "round-1" / "checks.md").read_bytes().decode("utf-8")
+
+    def log_text(self):
+        return (self.job_dir / "round-1" / "checks.log").read_bytes().decode("utf-8")
+
+    def section(self, text, heading):
+        lines = text.split("\n")
+        start = lines.index(heading) + 1
+        body = []
+        for line in lines[start:]:
+            if line.startswith("## "):
+                break
+            body.append(line)
+        return "\n".join(body).strip()
+
+    def block(self, text):
+        """The lines inside the ## checks.sh fenced block."""
+        lines = self.section(text, "## checks.sh").split("\n")
+        self.assertTrue(lines[0].startswith("```"))
+        self.assertEqual(lines[-1], lines[0])
+        return lines[1:-1]
+
+    def assert_clean(self, before):
+        for repo in (self.workspace, self.main):
+            self.assertEqual(git(repo, "status", "--porcelain", "--untracked-files=all"), "")
+        self.assertEqual((self.job_dir / "job.json").read_bytes(), before)
+
+    def assert_fails_on(self, path, **changes):
+        self.commit(**changes)
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (1, ""), out)
+        self.assertTrue(out.startswith("GATE: FAIL"), out)
+        text = self.record_text()
+        self.assertTrue(text.startswith("GATE: FAIL\n"))
+        hits = self.section(text, "## Protected paths")
+        self.assertIn(f" {path}: factory-owned", hits)
+        return hits
+
+    def assert_refused(self, *phrases, project_root=None, argv=()):
+        code, out, err = self.run_gate(*argv, project_root=project_root)
+        self.assertEqual((code, out), (2, ""), err)
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertTrue(err.startswith("factory_gate: "), err)
+        self.assertNotIn("Traceback", err)
+        for phrase in phrases:
+            self.assertIn(phrase, err)
+        written = [p.name for p in self.job_dir.rglob("*") if p.name.startswith("checks.")]
+        self.assertEqual(written, [])
+        return err
+
+    # ---- US1.1: a passing branch -------------------------------------------
+
+    def test_us1_1_passing_checks_and_no_protected_file_pass(self):
+        self.set_checks("#!/bin/sh\necho checks ran in \"$(pwd)\"\nexit 0\n")
+        head = self.commit(write={"src/app.txt": "feature\n"})
+        before = (self.job_dir / "job.json").read_bytes()
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(out.splitlines()), 1, out)
+        self.assertTrue(out.startswith("GATE: PASS"), out)
+        self.assertIn("round-1/checks.md", out)
+        text = self.record_text()
+        lines = text.split("\n")
+        self.assertEqual(lines[0], "GATE: PASS")
+        self.assertEqual(lines[1], f"COMMIT: {head}")
+        self.assertEqual(lines[2], "")
+        positions = [lines.index(h) for h in ("## Summary", "## Protected paths",
+                                               "## checks.sh")]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(self.section(text, "## Protected paths"), "None.")
+        summary = self.section(text, "## Summary").split("\n")
+        self.assertEqual(len(summary), 3)
+        self.assertTrue(all(line.startswith("- ") for line in summary))
+        self.assertIn("passed", summary[0])
+        self.assertIn("none", summary[1])
+        self.assertIn(head[:7], summary[2])
+        self.assertNotIn("\r", text)
+        self.assertEqual(factory_ledger.gate_verdict(self.job_dir, 1), "PASS")
+        self.assertIn(JOB, self.log_text())
+        self.assert_clean(before)
+
+    # ---- US1.2: failing checks --------------------------------------------
+
+    def test_us1_2_failing_checks_fail_with_the_last_80_lines_and_a_full_log(self):
+        self.set_checks('#!/bin/sh\ni=1\nwhile [ "$i" -le 100 ]; do\n'
+                        '  echo "line $i"\n  i=$((i + 1))\ndone\nexit 3\n')
+        self.commit(write={"src/app.txt": "feature\n"})
+        before = (self.job_dir / "job.json").read_bytes()
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (1, ""))
+        self.assertEqual(len(out.splitlines()), 1, out)
+        self.assertTrue(out.startswith("GATE: FAIL"), out)
+        text = self.record_text()
+        self.assertTrue(text.startswith("GATE: FAIL\n"))
+        first = self.section(text, "## Summary").split("\n")[0]
+        self.assertIn("exit 3", first)
+        self.assertRegex(first, r"\d+(\.\d+)? seconds")
+        self.assertEqual(self.block(text), [f"line {i}" for i in range(21, 101)])
+        self.assertNotIn("line 20\n", text)
+        self.assertEqual(self.log_text().split("\n")[:-1],
+                         [f"line {i}" for i in range(1, 101)])
+        self.assertEqual(factory_ledger.gate_verdict(self.job_dir, 1), "FAIL")
+        self.assert_clean(before)
+
+    # ---- US1.3: the branch's own checks script is never run -----------------
+
+    def test_us1_3_runs_the_main_copy_and_fails_a_branch_that_edits_the_checks(self):
+        self.set_checks("#!/bin/sh\necho MAIN-COPY\nexit 0\n")
+        self.commit(write={"factory/checks.sh": "#!/bin/sh\necho BRANCH-COPY\nexit 0\n"})
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (1, ""))
+        self.assertTrue(out.startswith("GATE: FAIL"), out)
+        text = self.record_text()
+        self.assertTrue(text.startswith("GATE: FAIL\n"))
+        log = self.log_text()
+        self.assertIn("MAIN-COPY", log)
+        self.assertNotIn("BRANCH-COPY", log)
+        self.assertNotIn("ORIGIN-COPY", log)
+        self.assertEqual(self.section(text, "## Protected paths"),
+                         "- M factory/checks.sh: factory-owned")
+        self.assertIn("passed", self.section(text, "## Summary").split("\n")[0])
+        self.assertIn("factory/checks.sh", self.section(text, "## Summary").split("\n")[1])
+
+    # ---- US1.4: no build round started ------------------------------------
+
+    def test_us1_4_refuses_a_job_without_a_build_round(self):
+        for fields in ({"round": 0}, {}, {"round": True}, {"round": "1"}):
+            with self.subTest(fields=fields):
+                record = {"id": JOB, "stage": "build", "workspace": f".worktrees/{JOB}"}
+                record.update(fields)
+                (self.job_dir / "job.json").write_text(json.dumps(record), encoding="utf-8")
+                self.assert_refused("round")
+
+    def test_us1_4_refuses_a_round_without_its_folder(self):
+        self.write_record(round=2)
+        self.assert_refused("round-2")
+
+    # ---- FR-003: every factory-owned path ----------------------------------
+
+    def test_fr_003_every_factory_owned_path_fails_the_branch(self):
+        cases = [
+            ("factory/config.local.json", {"write": {"factory/config.local.json": "{}\n"}}),
+            ("factory/local/builder.md", {"write": {"factory/local/builder.md": "x\n"}}),
+            ("factory/metrics.sh", {"write": {"factory/metrics.sh": "#!/bin/sh\n"}}),
+            ("factory/rerun.sh", {"write": {"factory/rerun.sh": "#!/bin/sh\n"}}),
+            ("factory/config.json", {"write": {"factory/config.json": '{"x": 1}\n'}}),
+            ("factory/checks.sh", {"remove": ["factory/checks.sh"]}),
+            (f"{HOST_FOLDER}/{PERMISSIONS}",
+             {"write": {f"{HOST_FOLDER}/{PERMISSIONS}": '{"allow": ["*"]}\n'}}),
+        ]
+        start = git(self.workspace, "rev-parse", "HEAD")
+        for path, changes in cases:
+            with self.subTest(path=path):
+                git(self.workspace, "reset", "-q", "--hard", start)
+                hits = self.assert_fails_on(path, **changes)
+                self.assertEqual(len(hits.split("\n")), 1, hits)
+
+    def test_fr_003_status_letters(self):
+        self.commit(write={"factory/metrics.sh": "#!/bin/sh\n",
+                           "factory/config.json": '{"x": 1}\n'},
+                    remove=["factory/checks.sh"])
+        code, out, err = self.run_gate()
+        self.assertEqual(code, 1, err)
+        hits = self.section(self.record_text(), "## Protected paths").split("\n")
+        self.assertEqual(sorted(hits), ["- A factory/metrics.sh: factory-owned",
+                                        "- D factory/checks.sh: factory-owned",
+                                        "- M factory/config.json: factory-owned"])
+
+    def test_fr_003_the_local_folder_itself_and_lookalikes(self):
+        self.assert_fails_on("factory/local", write={"factory/local": "a link\n"})
+        git(self.workspace, "reset", "-q", "--hard", "HEAD~1")
+        self.commit(write={"factory/localx.md": "x\n", "factory/checks.sh.bak": "x\n",
+                           "other/factory/config.json": "{}\n"})
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (0, ""), out)
+
+    # ---- renames ------------------------------------------------------------
+
+    def test_renames_count_both_paths(self):
+        self.assert_fails_on("factory/config.json",
+                             rename=[("factory/config.json", "other.json")])
+        git(self.workspace, "reset", "-q", "--hard", "HEAD~1")
+        self.assert_fails_on("factory/local/x.md", rename=[("notes.txt", "factory/local/x.md")])
+
+    # ---- FR-002: the merge base --------------------------------------------
+
+    def test_fr_002_later_base_commits_are_not_branch_changes(self):
+        self.commit(write={"src/app.txt": "feature\n"})
+        (self.seed / "factory" / "config.json").write_bytes(b'{"changed": true}\n')
+        (self.seed / "later.txt").write_bytes(b"later\n")
+        git(self.seed, "add", ".")
+        git(self.seed, "commit", "-q", "-m", "Later base work")
+        git(self.seed, "push", "-q", "origin", "main")
+        git(self.workspace, "fetch", "-q", "origin")
+        self.assertEqual(git(self.workspace, "rev-parse", "origin/main"),
+                         git(self.seed, "rev-parse", "HEAD"))
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.section(self.record_text(), "## Protected paths"), "None.")
+
+    # ---- edge cases -----------------------------------------------------------
+
+    def test_invalid_utf8_output_is_decoded_with_replacement(self):
+        self.set_checks("#!/bin/sh\nprintf 'bad \\377\\376 bytes\\n'\nexit 0\n")
+        self.commit(write={"src/app.txt": "feature\n"})
+        code, out, err = self.run_gate()
+        self.assertEqual((code, err), (0, ""), out)
+        self.record_text()
+        log = self.log_text()
+        self.assertIn("�", log)
+        self.assertIn("bad ", log)
+
+    def test_fence_is_longer_than_any_backtick_run(self):
+        self.set_checks("#!/bin/sh\necho 'a ````` b'\nexit 0\n")
+        self.commit(write={"src/app.txt": "feature\n"})
+        self.assertEqual(self.run_gate()[0], 0)
+        lines = self.section(self.record_text(), "## checks.sh").split("\n")
+        self.assertEqual(lines[0], "``````")
+        self.assertEqual(lines[1:], ["a ````` b", "``````"])
+
+    def test_a_second_run_overwrites_the_record_and_log(self):
+        self.set_checks("#!/bin/sh\necho FIRST\nexit 1\n")
+        self.commit(write={"src/app.txt": "feature\n"})
+        self.assertEqual(self.run_gate()[0], 1)
+        self.set_checks("#!/bin/sh\necho SECOND\nexit 0\n")
+        self.assertEqual(self.run_gate()[0], 0)
+        self.assertTrue(self.record_text().startswith("GATE: PASS\n"))
+        self.assertNotIn("FIRST", self.log_text())
+        self.assertIn("SECOND", self.log_text())
+
+    def test_the_caller_environment_reaches_the_checks(self):
+        self.set_checks('#!/bin/sh\necho "mode=${FACTORY_CHECKS-unset} x=$GATE_TEST_VALUE"\n')
+        self.commit(write={"src/app.txt": "feature\n"})
+        with mock.patch.dict(os.environ, {"GATE_TEST_VALUE": "kept"}):
+            os.environ.pop("FACTORY_CHECKS", None)
+            self.assertEqual(self.run_gate()[0], 0)
+        self.assertIn("mode=unset x=kept", self.log_text())
+
+    def test_the_checks_get_no_stdin(self):
+        self.set_checks("#!/bin/sh\nif read line; then echo GOT-INPUT; else echo NO-INPUT; fi\n")
+        self.commit(write={"src/app.txt": "feature\n"})
+        self.assertEqual(self.run_gate()[0], 0)
+        self.assertIn("NO-INPUT", self.log_text())
+
+    # ---- the Windows shell ------------------------------------------------------
+
+    def test_shell_resolution_skips_the_windows_system_folder(self):
+        root = self.dir / "Windows"
+        system = root / "System32"
+        other = self.dir / "git" / "bin"
+        for folder in (system, other):
+            folder.mkdir(parents=True)
+            for name in ("bash.exe", "bash"):
+                (folder / name).write_bytes(b"")
+        path = os.pathsep.join([str(system), str(other)])
+        self.assertEqual(factory_gate.find_shell(path, True, str(root)),
+                         str(other / "bash.exe"))
+        self.assertEqual(factory_gate.find_shell(path, False, str(root)), str(system / "bash"))
+        self.assertEqual(factory_gate.find_shell(path, True, str(root).upper()),
+                         str(other / "bash.exe"))
+        self.assertIsNone(factory_gate.find_shell(str(system), True, str(root)))
+        self.assertIsNone(factory_gate.find_shell("", False, None))
+
+    def test_no_shell_exits_2(self):
+        empty = self.dir / "empty"
+        empty.mkdir()
+        self.commit(write={"src/app.txt": "feature\n"})
+        with mock.patch.dict(os.environ, {"PATH": str(empty)}):
+            self.assert_refused("bash")
+
+    # ---- FR-008: environment errors -------------------------------------------
+
+    def test_fr_008_unknown_job(self):
+        self.assert_refused("no job", argv=["999-nope"])
+        self.assert_refused("no job for issue 999", argv=["999"])
+
+    def test_fr_008_usage(self):
+        code, out, err = self.run_gate(JOB, "extra")
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(len(err.splitlines()), 1, err)
+
+    def test_fr_008_main_checkout_without_checks(self):
+        git(self.main, "rm", "-q", "factory/checks.sh")
+        git(self.main, "commit", "-q", "-m", "No checks")
+        self.assert_refused("factory/checks.sh")
+
+    def test_fr_008_workspace_without_the_remote_base(self):
+        git(self.main, "update-ref", "-d", "refs/remotes/origin/main")
+        self.assert_refused("origin/main")
+
+    def test_fr_008_adapter_without_permissions_path(self):
+        for render in ({"host_folder": HOST_FOLDER}, {"host_folder": HOST_FOLDER,
+                                                      "permissions_path": ""},
+                       {"permissions_path": PERMISSIONS}, None):
+            with self.subTest(render=render):
+                self.write_adapter(render)
+                self.assert_refused(f"host adapter {HOST}", "render")
+
+    def test_fr_008_other_environment_errors(self):
+        self.write_record(round=1, workspace="")
+        self.assert_refused("workspace")
+        self.write_record(round=1, workspace=".worktrees/missing")
+        self.assert_refused("does not exist")
+        self.write_record(round=1)
+        self.shipped.write_text("{not json", encoding="utf-8")
+        self.assert_refused("config.json")
+
+    # ---- Ledger compatibility -------------------------------------------------
+
+    def test_a_fail_record_moves_the_job_back_to_build(self):
+        self.set_checks("#!/bin/sh\nexit 1\n")
+        head = self.commit(write={"src/app.txt": "feature\n"})
+        self.assertEqual(self.run_gate()[0], 1)
+        fields = factory_ledger.header(self.record_text())
+        self.assertEqual((fields["GATE"], fields["COMMIT"]), ("FAIL", head))
+        job, record, warning = factory_ledger.move(self.jobs, JOB, "build", CONFIG, None,
+                                                   project_root=self.main)
+        self.assertEqual((job, record["stage"], record["round"], warning),
+                         (JOB, "build", 2, None))
+
+
+class DocsTest(unittest.TestCase):
+    def test_agents_md_docstring_and_adr(self):
+        agents = (PRODUCT_DIR.parent / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("python3 -B product/factory/bin/factory_gate.py <job>", agents)
+        for phrase in ("factory_gate.py <job>", "GATE: PASS", "COMMIT:", "## Protected paths",
+                       "## checks.sh", "checks.log"):
+            self.assertIn(phrase, factory_gate.__doc__)
+        path = PRODUCT_DIR / "docs" / "decisions" / "0022-gate-project-checks.md"
+        text = path.read_text(encoding="utf-8")
+        for heading in ("## Context", "## Decision", "## Consequences"):
+            self.assertIn(heading, text)
+        for phrase in ("permissions_path", "--no-renames", "checks.log", "System32"):
+            self.assertIn(phrase, text)
+
+
+if __name__ == "__main__":
+    unittest.main()

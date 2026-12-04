@@ -72,6 +72,7 @@ It creates a job from an issue with `python3 -B product/factory/bin/factory_ledg
 It removes the worktree and local branch of every terminal job with `python3 -B product/factory/bin/factory_ledger.py cleanup`.
 It prints the queue with `python3 -B product/factory/bin/factory_ledger.py queue`.
 The Router records a job's reviewers: `python3 -B product/factory/bin/factory_route.py <job>`.
+The Gate decides a round with `python3 -B product/factory/bin/factory_gate.py <job>`.
 
 ## Conventions
 
