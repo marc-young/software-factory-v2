@@ -255,16 +255,106 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(set(factory_ledger.RUNNING), {
             "intake", "spec", "build", "gate", "review", "approve", "merging"})
 
-    def test_moves_of_other_stories_are_not_supported_yet(self):
+    def test_every_legal_move_has_an_evidence_check(self):
+        for current, targets in factory_ledger.LEGAL_MOVES.items():
+            for to in targets + ("merged",) * (current not in factory_ledger.TERMINAL):
+                with self.subTest(current=current, to=to):
+                    job = f"001-{current}-{to}"
+                    self.make_job(current, job=job, workspace=str(self.dir / "none"))
+                    _, _, err = self.run_main("move", job, to)
+                    self.assertNotIn("not supported yet", err)
+
+    # ---- 002 FR-004: build -> needs-human, gate -> review, review -> approve,
+    # ---- approve -> needs-human (spec 025 needs them) ------------------------
+
+    BLOCKED = "## Blocked\nThe spec asks for a protected file.\nIt is factory/checks.sh.\n"
+
+    def test_blocked_build_escalates_with_the_blocked_section(self):
+        report = build_report("STATUS: BLOCKED (round 2)") + "\n" + self.BLOCKED + "\n## Log\nx\n"
+        folder = self.make_job("build", round=2, round_limit=3, files={"build.md": report})
+        code, out, err = self.run_main("move", JOB, "needs-human")
+        self.assertEqual((code, out, err), (0, f"{JOB}: needs-human (round 2)\n", ""))
+        self.assertEqual((folder / "decision.md").read_bytes().decode("utf-8"),
+                         "ESCALATE\n\n## Why\nThe spec asks for a protected file.\n"
+                         "It is factory/checks.sh.\n")
+        record = self.record()
+        self.assertEqual(record["stage"], "needs-human")
+        self.assertTrue(record["ended_at"])
+        self.assertIn(("add_label", ISSUE, "factory:needs-human"), self.forge.writes)
+
+    def test_blocked_build_refusals(self):
+        cases = (
+            ("020-other-round", build_report("STATUS: BLOCKED (round 1)") + self.BLOCKED,
+             "STATUS: BLOCKED (round 2)"),
+            ("021-ready", build_report("STATUS: READY (round 2)") + self.BLOCKED,
+             "STATUS: BLOCKED (round 2)"),
+            ("022-no-report", None, "no build report"),
+            ("023-no-section", build_report("STATUS: BLOCKED (round 2)"), "## Blocked"),
+        )
+        for job, report, phrase in cases:
+            with self.subTest(job=job):
+                files = {} if report is None else {"build.md": report}
+                folder = self.make_job("build", job=job, round=2, files=files)
+                self.assert_refused(["move", job, "needs-human"], phrase, job=job)
+                self.assertFalse((folder / "decision.md").exists())
+
+    def test_gate_pass_moves_to_review_with_pending_reviews(self):
         self.make_repos()
         head = git(self.work, "rev-parse", "HEAD")
-        self.make_job("gate", workspace=str(self.work),
+        self.make_job("gate", workspace=str(self.work), gate="PASS",
+                      routed={"code": {"tier": "medium"}, "ux": {"tier": "small"}},
+                      reviews={"code": "PASS"},
                       files={"round-1/checks.md": f"GATE: PASS\nCOMMIT: {head}\n"})
-        self.assert_refused(["move", JOB, "review"], "not supported yet")
-        self.make_job("build", job="006-blocked",
-                      files={"build.md": build_report("STATUS: BLOCKED (round 1)")})
-        self.assert_refused(["move", "006-blocked", "needs-human"], "not supported yet",
-                            job="006-blocked")
+        code, out, err = self.run_main("move", JOB, "review")
+        self.assertEqual((code, out, err), (0, f"{JOB}: review (round 1)\n", ""))
+        record = self.record()
+        self.assertEqual(record["stage"], "review")
+        self.assertEqual(record["reviews"], {"code": "pending", "ux": "pending"})
+        self.assertEqual(self.forge.writes, [])
+
+    def test_gate_fail_refuses_review(self):
+        self.failed_gate_job(1, round_limit=3)
+        err = self.assert_refused(["move", JOB, "review"], "GATE: PASS")
+        self.assertIn("GATE: FAIL", err)
+
+    def test_all_pass_reviews_move_to_approve(self):
+        self.review_job(2, 3, {"code": "PASS", "security": "PASS", "ux": "PASS"})
+        code, out, err = self.run_main("move", JOB, "approve")
+        self.assertEqual((code, out, err), (0, f"{JOB}: approve (round 2)\n", ""))
+        self.assertEqual(self.record()["stage"], "approve")
+
+    def test_approve_is_refused_naming_the_reviewer(self):
+        cases = (
+            ("030-missing", {"code": "PASS", "security": "PASS"}, "ux", "no review"),
+            ("031-invalid", {"code": "PASS", "security": "LGTM", "ux": "PASS"}, "security",
+             "no valid verdict"),
+            ("032-changes", {"code": "CHANGES", "security": "PASS", "ux": "PASS"}, "code",
+             "VERDICT: CHANGES"),
+        )
+        for job, verdicts, reviewer, phrase in cases:
+            with self.subTest(job=job):
+                self.review_job(2, 3, verdicts, job=job)
+                err = self.assert_refused(["move", job, "approve"], phrase, job=job)
+                self.assertIn(f"round-2/review-{reviewer}.md", err)
+                self.assertIn(f"reviewer {reviewer}", err)
+
+    def test_approver_escalation_moves_to_needs_human(self):
+        folder = self.make_job("approve", pr=7, round_limit=3,
+                               files={"decision.md": "ESCALATE\n\n## Why\nThe tests are thin.\n"})
+        code, out, err = self.run_main("move", JOB, "needs-human")
+        self.assertEqual((code, out, err), (0, f"{JOB}: needs-human (round 1)\n", ""))
+        self.assertEqual((folder / "decision.md").read_text(encoding="utf-8"),
+                         "ESCALATE\n\n## Why\nThe tests are thin.\n")
+        self.assertEqual(self.forge.writes[0], ("mark_ready", 7, None))
+        self.assertIn("The tests are thin.", self.forge.writes[1][2])
+
+    def test_approver_escalation_refusals(self):
+        for job, text in (("040-approve", "APPROVE\n\n## Why\nok\n"), ("041-none", None),
+                          ("042-later", "## Why\nESCALATE\n")):
+            with self.subTest(job=job):
+                files = {} if text is None else {"decision.md": text}
+                self.make_job("approve", job=job, pr=7, files=files)
+                self.assert_refused(["move", job, "needs-human"], "ESCALATE", job=job)
 
     # ---- scenario 2: the intake decision -----------------------------------
 
@@ -371,8 +461,8 @@ class LedgerTest(unittest.TestCase):
         path.parent.mkdir()
         path.write_text(f"GATE: PASS\nCOMMIT: {git(self.work, 'rev-parse', 'HEAD')}\n",
                         encoding="utf-8")
-        err = self.assert_refused(["move", JOB, "review"], "not supported yet")
-        self.assertNotIn("run the gate again", err)
+        code, out, err = self.run_main("move", JOB, "review")
+        self.assertEqual((code, out, err), (0, f"{JOB}: review (round 1)\n", ""))
 
     def test_illegal_move_from_gate_names_the_table_first(self):
         self.gate_job("GATE: PASS\nCOMMIT: " + "0" * 40 + "\n")

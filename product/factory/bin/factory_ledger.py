@@ -99,6 +99,23 @@ where it goes to needs-human and the Ledger escalates: it writes decision.md,
 ESCALATE then a ## Why section. Feedback newer than decision.md moves the job
 back to build and raises round_limit to the current round plus max_rounds.
 
+The other moves need their own evidence (002 FR-004). build -> needs-human
+needs build.md's first line STATUS: BLOCKED (round <current>) and a ## Blocked
+section, which the Ledger writes into decision.md as ESCALATE, ## Why and that
+text. gate -> review needs the round's gate record to say GATE: PASS for the
+workspace HEAD, and sets every routed reviewer's review to pending. review ->
+approve needs every routed reviewer's round-<N>/review-<r>.md to say VERDICT:
+PASS; a missing, invalid or CHANGES review is refused, naming the reviewer.
+approve -> needs-human needs decision.md's first line to be exactly ESCALATE.
+
+The next command (spec 025 User Stories 1 and 2, in factory_next.py) makes
+every move a job's files and exit codes decide (routing, the intake
+decisions, spec -> build, build -> gate, the Gate, the review decision, the
+merge), then prints zero or more "MOVED <id> #<issue>: <what>" lines and the
+next action: SPAWN <agent> <model> <name> and the prompt line, RESUME <name>
+and the message line, WAIT, DONE <stage> or STOP <reason>. It saves the
+record, synced, with its next bookkeeping before it prints, and writes UTF-8.
+
 A human answers a waiting job (spec 003 User Story 4), the text read from
 standard input as data, never from the command line. Under the job's lock, the
 Ledger checks the stage, the text (UTF-8, not empty or only whitespace; CRLF
@@ -149,12 +166,15 @@ refuses -> merging and merging -> needs-human: they need merge's evidence.
     python3 -B factory_ledger.py cleanup
     python3 -B factory_ledger.py queue
     python3 -B factory_ledger.py merge <job>
+    python3 -B factory_ledger.py next <job> [<name> [--limit]]
 
 <job> is a job id or an issue number; <issue> is an issue number. Exit codes:
 0 moved, synced, saved, summarized, created, cleaned up or queue printed
 (feedback and reject included; merge reaching merged or needs-human), 1 refused, 2 usage
 error (an unknown job or a non-numeric issue included). cleanup exits 0 even
-with warnings.
+with warnings. next exits 0 whenever it printed an action, STOP included, 1
+when the configuration or the host adapter can't be loaded, and 2 for a usage
+error or an unknown job.
 """
 
 import sys
@@ -213,6 +233,7 @@ RESET_MOVES = (("intake", "spec"), ("needs-info", "intake"))
 INTAKE_DECISIONS = {"spec": "ACCEPT", "needs-info": "NEEDS-INFO", "rejected": "REJECT"}
 DECISION = "decision.md"
 APPROVE = "APPROVE"
+ESCALATE = "ESCALATE"
 REJECTION = "rejection.md"
 REJECTED = "REJECTED"
 CHANGES = "VERDICT: CHANGES"
@@ -445,9 +466,14 @@ def spec_title(text):
 
 def build_summary(text):
     """The text of build.md's ## Summary section, up to the next ## heading."""
+    return report_section(text, "## Summary")
+
+
+def report_section(text, heading):
+    """The text of a report's section under heading, up to the next ## heading."""
     lines = text.splitlines()
     for i, line in enumerate(lines):
-        if line.rstrip() == "## Summary":
+        if line.rstrip() == heading:
             body = []
             for rest in lines[i + 1:]:
                 if rest.startswith("## "):
@@ -626,8 +652,14 @@ class Move:
             self.check_approval()
         elif (self.stage, self.to) == ("merging", "needs-human"):
             escalation = self.check_merge_failure()
-        else:
-            self.refuse(f"{self.stage} -> {self.to} is not supported yet")
+        elif (self.stage, self.to) == ("build", "needs-human"):
+            escalation = self.check_blocked()
+        elif (self.stage, self.to) == ("gate", "review"):
+            self.check_gate_pass()
+        elif (self.stage, self.to) == ("review", "approve"):
+            self.check_reviews_pass()
+        elif (self.stage, self.to) == ("approve", "needs-human"):
+            self.check_escalation()
         if (self.stage, self.to) in RESET_MOVES:
             self.reset_workspace()
         # Every check has passed: from here on the move only writes.
@@ -951,6 +983,62 @@ class Move:
             self.refuse(f"merging -> needs-human is made only by the merge command, with its "
                         f"reason: factory_ledger.py merge {self.id}")
         return self.why
+
+    def check_blocked(self):
+        """build -> needs-human: build.md is BLOCKED for this round; its ## Blocked is the why."""
+        current = self.round
+        needed = f"STATUS: BLOCKED (round {current})"
+        text = read_text(self.job_dir / "build.md")
+        if text is None:
+            self.refuse(f"no build report build.md; needs-human needs {needed}")
+        line = first_line(text)
+        if line != needed:
+            found = f"'{line}'" if line else "empty"
+            self.refuse(f"build.md's first line is {found}; needs-human needs {needed}")
+        blocked = report_section(text, "## Blocked")
+        if not blocked:
+            self.refuse("build.md has no ## Blocked section to give as the reason")
+        return blocked
+
+    def check_gate_pass(self):
+        """gate -> review: the round's gate record says PASS; every routed review is pending."""
+        name = f"round-{self.round}/checks.md"
+        found = header(read_text(self.job_dir / name)).get("GATE")
+        if found is None:
+            self.refuse(f"gate record {name} has no GATE header; review needs GATE: PASS")
+        words = found.split()
+        if not words or words[0] != "PASS":
+            self.refuse(f"gate record {name} says GATE: {found}; review needs GATE: PASS")
+        self.record["reviews"] = {reviewer: "pending" for reviewer in routed_names(self.record)}
+
+    def check_reviews_pass(self):
+        """review -> approve: every routed reviewer's review says VERDICT: PASS."""
+        current = self.round
+        routed = routed_names(self.record)
+        if not routed:
+            self.refuse("no routed reviewers recorded; approve needs their reviews")
+        for name in routed:
+            path = f"round-{current}/review-{name}.md"
+            state = review_state(self.job_dir / path)
+            if state == "pending":
+                self.refuse(f"reviewer {name} has no review {path}; approve needs every "
+                            f"routed review to say VERDICT: PASS")
+            if state == "invalid":
+                self.refuse(f"reviewer {name}'s review {path} has no valid verdict; approve "
+                            f"needs every routed review to say VERDICT: PASS")
+            if state == "CHANGES":
+                self.refuse(f"reviewer {name}'s review {path} says {CHANGES}; approve needs "
+                            f"every routed review to say VERDICT: PASS")
+
+    def check_escalation(self):
+        """approve -> needs-human: decision.md's first line is exactly ESCALATE."""
+        text = read_text(self.job_dir / DECISION)
+        if text is None:
+            self.refuse(f"no decision file {DECISION}; needs-human needs it to say {ESCALATE}")
+        line = first_line(text)
+        if line != ESCALATE:
+            found = f"'{line}'" if line else "empty"
+            self.refuse(f"{DECISION}'s first line is {found}; needs-human needs {ESCALATE}")
 
     def check_merged(self):
         """-> merged: the job's recorded PR is merged on the forge (002 FR-004)."""
@@ -1941,7 +2029,9 @@ def refresh(job_dir, record):
     """Refresh the record's derived fields from the job's files (FR-011)."""
     job_dir = Path(job_dir)
     current = round_number(record)
-    reviews = record.get("stage") in REVIEW_STAGES
+    # A terminal job without a round (rejected at intake) never had reviews to read.
+    stage = record.get("stage")
+    reviews = stage in REVIEW_STAGES and not (stage in TERMINAL and current is None)
     if reviews and current is None:
         raise Refusal(one_line(
             f"{job_dir.name}: the record has no round number "
@@ -2920,7 +3010,7 @@ class Parser(argparse.ArgumentParser):
 
 
 def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir=None,
-         forge=None, adapter=None, out=None, err=None, inp=None):
+         forge=None, adapter=None, out=None, err=None, inp=None, gate=None, router=None):
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
     parser = Parser(prog=TOOL, description="The Job Ledger: move jobs between stages.",
@@ -2991,6 +3081,19 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         out=out, err=err,
     )
     merge_parser.add_argument("job", help="a job id or an issue number")
+    next_parser = commands.add_parser(
+        "next", help="make a job's moves and print its next action",
+        description="Make every move the job's files and exit codes decide, then print MOVED "
+                    "lines and the next action: SPAWN, RESUME, WAIT, DONE or STOP. Without "
+                    "<name>, start or resume the job's current step; with <name>, the agent "
+                    "<name> returned; with --limit, it ended with a usage-limit error.",
+        out=out, err=err,
+    )
+    next_parser.add_argument("job", help="a job id or an issue number")
+    next_parser.add_argument("name", nargs="?", metavar="<name>",
+                             help="the agent that returned, for example builder-<id>")
+    next_parser.add_argument("--limit", action="store_true",
+                             help="the agent <name> ended with a usage-limit error")
     commands.add_parser(
         "queue", help="print what to do with each issue",
         description="Move jobs whose PR is merged to merged, clean up terminal jobs, then "
@@ -3018,6 +3121,15 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
     if args.command == "merge":
         return run_merge(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, shipped_path,
                          local_path, hosts_dir, forge, out, err)
+    if args.command == "next":
+        if args.limit and args.name is None:
+            print(f"{TOOL}: --limit needs the agent <name>", file=err)
+            return 2
+        # Imported here, not at the top: it imports this module, the Gate and the Router.
+        import factory_next
+        return factory_next.run_next(JOBS_DIR if jobs_dir is None else jobs_dir, args.job,
+                                     args.name, args.limit, shipped_path, local_path,
+                                     hosts_dir, forge, adapter, gate, router, out, err)
     failed = warning = None
     try:
         config = factory_config.load(
