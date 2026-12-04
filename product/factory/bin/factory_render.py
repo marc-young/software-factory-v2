@@ -4,7 +4,9 @@ A portable definition is factory/agents/<name>.md: a `---` metadata block of
 `key: value` lines, then the instructions. The definition named `factory` is
 the orchestrator (the entry-point command); every other one is an agent. The
 active adapter's `render` declarations say where each rendered file goes and
-how its metadata is written, so this module names no host.
+how its metadata is written, so this module names no host. An adapter with
+H11 that declares `permissions_source` (a file in its folder) also gets that
+file copied byte for byte to `permissions_path`.
 
     python3 -B factory_render.py [--target DIR] [--check]
 """
@@ -31,6 +33,7 @@ ORCHESTRATOR = "factory"
 TOOL_CLASSES = ("read", "search", "shell", "edit", "write", "agent", "message")
 HOOKS = ("finish",)
 FINISH_HOOK_CAPABILITY = "H7"
+PERMISSIONS_CAPABILITY = "H11"
 AGENT_KEYS = ("name", "description", "tools", "tier", "hooks")
 AGENT_REQUIRED = ("name", "description", "tools", "tier")
 ORCHESTRATOR_KEYS = ("name", "description")
@@ -176,6 +179,22 @@ class Declarations:
                 if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
                     raise problem(source, f"render.hooks.{hook} must be a list of lines")
                 self.hooks[hook] = lines
+        self.permissions = None
+        if PERMISSIONS_CAPABILITY in adapter.capabilities and "permissions_source" in render:
+            self.permissions = (get("permissions_path", str), get("permissions_source", str))
+
+    def permission_settings(self):
+        """The (relative path, bytes) of the permission settings file, or None."""
+        if self.permissions is None:
+            return None
+        relative, source = self.permissions
+        path = self.folder / source
+        if not path.is_file():
+            raise problem(path, "the declared render.permissions_source is missing or not a file")
+        try:
+            return relative, path.read_bytes()
+        except OSError as e:
+            raise problem(path, f"cannot read: {e.strerror or e}") from None
 
     def host_notes(self, role):
         if self.notes is None:
@@ -247,33 +266,41 @@ def render(definitions_dir=DEFINITIONS_DIR, target=None, check=False, shipped_pa
             fields["instructions"] = instructions
             definitions.append(fields)
         root = Path(target) if target is not None else Path(project_root) / decl.host_folder
-        files = [render_file(fields, decl, warn) for fields in definitions]
+        files = []
+        for fields in definitions:
+            relative, text = render_file(fields, decl, warn)
+            files.append((relative, text.encode("utf-8")))
+        # The permission settings are the adapter's file, copied byte for byte.
+        settings = decl.permission_settings()
+        if settings is not None:
+            files.append(settings)
     except (factory_config.ConfigError, factory_hosts.HostError, RenderError) as e:
         print(e, file=err)
         return 1
 
     if check:
         stale = 0
-        for relative, text in files:
+        for relative, data in files:
             path = root / relative
             if not path.is_file():
                 print(f"{path}: missing; render again", file=err)
                 stale += 1
-            elif path.read_bytes() != text.encode("utf-8"):
+            elif path.read_bytes() != data:
                 print(f"{path}: out of date; render again", file=err)
                 stale += 1
         return 1 if stale else 0
 
-    for relative, text in files:
+    for relative, data in files:
         path = root / relative
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(text)
+            with open(path, "wb") as f:
+                f.write(data)
         except OSError as e:
             print(one_line(f"{TOOL}: {path}: cannot write: {e.strerror or e}"), file=err)
             return 1
-    print(f"{TOOL}: rendered {len(files)} definitions into {root}", file=out)
+    settings_note = f" and the permission settings {settings[0]}" if settings else ""
+    print(f"{TOOL}: rendered {len(definitions)} definitions{settings_note} into {root}", file=out)
     return 0
 
 
