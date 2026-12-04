@@ -24,6 +24,11 @@ A rejection (spec 003 User Story 4) uses two more. A PR is closed with the
 command-line client's PR close, which leaves its branch alone. A branch is
 deleted on the forge through the REST git refs endpoint, so no local branch is
 touched; the branch name comes only from the job id.
+
+The Ledger's merge (spec 007) merges a PR with the command-line client's PR
+merge, with the configured method's flag (--merge, --squash or --rebase) and
+a match-head-commit guard set to the gated commit, so the forge refuses to
+merge any other head. It never asks the client to delete the branch.
 """
 
 import json
@@ -37,6 +42,8 @@ PR_URL = re.compile(r"/pull/(\d+)\s*$")
 MARKER = "<!-- factory -->"
 REPO = "repos/{owner}/{repo}"
 DETAIL_LIMIT = 200
+MERGE_FLAGS = {"merge": "--merge", "squash": "--squash", "rebase": "--rebase"}
+COMMIT_SHA = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 
 
 class ForgeError(Exception):
@@ -258,6 +265,15 @@ class Forge:
     def close_pr(self, cwd, number):
         """Close a PR; its branch is left alone."""
         self._run(["pr", "close", str(int(number))], cwd)
+
+    def merge_pr(self, cwd, number, method, head):
+        """Merge a PR with method, only while its head is the commit head; no branch deleted."""
+        if method not in MERGE_FLAGS:
+            raise ForgeError(one_line(f"unknown merge method {json.dumps(method)}"))
+        if not isinstance(head, str) or not COMMIT_SHA.match(head):
+            raise ForgeError(one_line(f"not a full commit sha: {json.dumps(head)}"))
+        self._run(["pr", "merge", str(int(number)), MERGE_FLAGS[method],
+                   "--match-head-commit", head], cwd)
 
     def delete_branch(self, cwd, branch):
         """Delete a branch on the forge's repository; no local branch is touched."""

@@ -90,6 +90,15 @@ with the reasons for a FAIL (checks exited <code>; protected paths changed:
 GATE: PASS (flaky: <t1>, <t2>; <n> rerun attempt(s)) <record>.
 It never writes job.json and never moves the job. Exit codes: 0 pass, 1 fail,
 2 usage or environment error (one line on stderr, nothing written).
+
+A merge-time run (005 FR-007) is what the Ledger's merge (spec 007) calls
+through merge_run() after it synced the branch with origin/<base>. It goes
+through the same code path as a round's run, with FACTORY_CHECKS from
+checks_mode("merge", ...), and writes round-<N>/merge-checks.log and
+round-<N>/merge-checks.md instead, overwriting earlier ones. merge-checks.md
+has the format above plus one ## Summary line after the commit:
+"- Synced with origin/<base> before the merge." A merge-time run never writes
+checks.md or checks.log.
 """
 
 import sys
@@ -114,6 +123,9 @@ TOOL = "factory_gate"
 CHECKS = "factory/checks.sh"
 RECORD = "checks.md"
 LOG = "checks.log"
+# 005 FR-007: the merge-time run's record and log, in the same round folder.
+MERGE_RECORD = "merge-checks.md"
+MERGE_LOG = "merge-checks.log"
 TAIL = 80
 # 005 FR-003: factory-owned files, relative to the repository root. The host
 # permission settings come from the adapter (factory_owned_paths).
@@ -482,8 +494,12 @@ def hit_entry(path, pattern):
     return f"{path} (factory-owned)" if pattern is None else f"{path} (pattern {pattern})"
 
 
-def record_text(verdict, head, code, seconds, hits, output, flaky=None, reruns=None):
-    """The record. flaky is (tests, attempts) on a flaky pass; reruns the ## Reruns lines."""
+def record_text(verdict, head, code, seconds, hits, output, flaky=None, reruns=None,
+                synced=None):
+    """The record. flaky is (tests, attempts) on a flaky pass; reruns the ## Reruns lines.
+
+    synced is the merge-time run's ## Summary line about the sync, else None.
+    """
     passed = "passed" if code == 0 else "failed"
     changed = ", ".join(hit_entry(path, pattern) for _, path, pattern in hits) or "none"
     tail = output_lines(output)[-TAIL:]
@@ -498,6 +514,8 @@ def record_text(verdict, head, code, seconds, hits, output, flaky=None, reruns=N
         f"- Protected paths changed: {changed}.",
         f"- Commit {head[:7]}.",
     ]
+    if synced is not None:
+        lines.append(f"- {synced}")
     if flaky is not None:
         lines.append(f"- Flaky tests: {', '.join(flaky[0])} "
                      f"(passed after {attempts_word(flaky[1])}).")
@@ -514,8 +532,30 @@ def gate(jobs_dir, job, config, hosts_dir, project_root, env):
 
     flaky is (tests, rerun attempts) on a flaky pass, else None.
     """
-    checks_environment = checks_env(env, checks_mode("gate", config.get("gate_checks_mode")))
+    verdict, _, job_id, path, reasons, flaky = decide(
+        "gate", jobs_dir, job, config, hosts_dir, project_root, env)
+    return verdict, job_id, path, reasons, flaky
+
+
+def merge_run(jobs_dir, job, config, hosts_dir, project_root, env):
+    """The merge-time run (005 FR-007, spec 007), after the Ledger synced the branch.
+
+    Return (verdict, gated commit, record path, reasons). It writes
+    merge-checks.md and merge-checks.log, never checks.md or checks.log.
+    """
+    verdict, head, _, path, reasons, _ = decide(
+        "merge", jobs_dir, job, config, hosts_dir, project_root, env)
+    return verdict, head, path, reasons
+
+
+def decide(caller, jobs_dir, job, config, hosts_dir, project_root, env):
+    """The one code path of a round's run (gate) and a merge-time run (merge).
+
+    Return (verdict, head, job id, record path, reasons, flaky).
+    """
+    checks_environment = checks_env(env, checks_mode(caller, config.get("gate_checks_mode")))
     rerun_environment = checks_env(env, checks_mode("rerun", config.get("gate_checks_mode")))
+    record_name, log_name = (RECORD, LOG) if caller == "gate" else (MERGE_RECORD, MERGE_LOG)
     job_dir = factory_ledger.find_job(jobs_dir, job)
     record = factory_ledger.read_record(job_dir)
     current, folder = job_round(job_dir, record)
@@ -523,6 +563,9 @@ def gate(jobs_dir, job, config, hosts_dir, project_root, env):
     if not isinstance(base, str) or not base:
         raise GateError(f"base_branch must be a non-empty string, found "
                         f"{factory_config.quote(base)}")
+    synced = None
+    if caller == "merge":
+        synced = f"Synced with {factory_ledger.REMOTE}/{base} before the merge."
     adapter = factory_hosts.load_adapter(config["host"], hosts_dir)
     permissions = permission_settings(adapter)
     workspace = workspace_path(job_dir, record, project_root)
@@ -548,15 +591,16 @@ def gate(jobs_dir, job, config, hosts_dir, project_root, env):
         reruns = reruns_lines(named, passed, attempts, output)
 
     verdict = "PASS" if (code == 0 or flaky is not None) and not hits else "FAIL"
-    factory_ledger.write_text(folder / LOG, log_text(output, attempts))
-    factory_ledger.write_text(folder / RECORD, record_text(verdict, head, code, seconds, hits,
-                                                           output, flaky, reruns))
+    factory_ledger.write_text(folder / log_name, log_text(output, attempts))
+    factory_ledger.write_text(folder / record_name, record_text(
+        verdict, head, code, seconds, hits, output, flaky, reruns, synced))
     reasons = []
     if code != 0 and flaky is None:
         reasons.append(f"checks exited {code}")
     if hits:
         reasons.append("protected paths changed: " + ", ".join(p for _, p, _ in hits))
-    return verdict, job_dir.name, f"{job_dir.name}/round-{current}/{RECORD}", reasons, flaky
+    path = f"{job_dir.name}/round-{current}/{record_name}"
+    return verdict, head, job_dir.name, path, reasons, flaky
 
 
 def verdict_line(verdict, record, reasons, flaky=None):
