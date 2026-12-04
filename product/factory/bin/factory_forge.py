@@ -19,6 +19,11 @@ with it, so every factory comment carries it (FR-008). A label is added to an
 issue, or removed from it; removing a label the issue doesn't carry does
 nothing. A draft PR is marked ready for review; a PR that is not a draft is
 left as it is. Label names come only from configuration.
+
+A rejection (spec 003 User Story 4) uses two more. A PR is closed with the
+command-line client's PR close, which leaves its branch alone. A branch is
+deleted on the forge through the REST git refs endpoint, so no local branch is
+touched; the branch name comes only from the job id.
 """
 
 import json
@@ -249,6 +254,15 @@ class Forge:
             raise self._unexpected(endpoint, stdout)
         if draft:
             self._run(["pr", "ready", str(int(number))], cwd)
+
+    def close_pr(self, cwd, number):
+        """Close a PR; its branch is left alone."""
+        self._run(["pr", "close", str(int(number))], cwd)
+
+    def delete_branch(self, cwd, branch):
+        """Delete a branch on the forge's repository; no local branch is touched."""
+        endpoint = f"{REPO}/git/refs/heads/{quote(branch, safe='/')}"
+        self._run(["api", endpoint, "--method", "DELETE"], cwd)
 
     def operator(self, cwd):
         """The login of the forge's authenticated user (spec 003 FR-010)."""

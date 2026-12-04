@@ -70,17 +70,35 @@ where it goes to needs-human and the Ledger escalates: it writes decision.md,
 ESCALATE then a ## Why section. Feedback newer than decision.md moves the job
 back to build and raises round_limit to the current round plus max_rounds.
 
+A human answers a waiting job (spec 003 User Story 4), the text read from
+standard input as data, never from the command line. Under the job's lock, the
+Ledger checks the stage, the text (UTF-8, not empty or only whitespace; CRLF
+and CR become LF) and the operator, writes the file, then makes the move. The
+feedback command needs a needs-human job: it writes feedback-<k>.md (BY:
+<operator>, a blank line, the text), k one more than the highest, and moves
+the job to build; it prints "<id>: feedback-<k>.md, round <n>". The reject
+command needs a needs-info or needs-human job: it writes rejection.md
+(REJECTED, BY: <operator>, FROM: <stage>, a blank line, the reason) and moves
+the job to rejected. A refused feedback or reject leaves no new or changed
+file. The move from a waiting stage to rejected needs rejection.md starting
+REJECTED; after the save it posts "### Factory: rejected" and the reason on
+the issue, removes the queue label and the waiting stage's label and, when the
+record has a PR, closes it and deletes the remote branch factory/<id>. The
+issue stays open.
+
     python3 -B factory_ledger.py move <job> <stage>
     python3 -B factory_ledger.py sync <job>
     python3 -B factory_ledger.py review <job> <reviewer>  < review text
+    python3 -B factory_ledger.py feedback <job>  < feedback text
+    python3 -B factory_ledger.py reject <job>  < reason
     python3 -B factory_ledger.py summary [job ...]
     python3 -B factory_ledger.py create <issue>
     python3 -B factory_ledger.py cleanup
     python3 -B factory_ledger.py queue
 
 <job> is a job id or an issue number; <issue> is an issue number. Exit codes:
-0 moved, synced, saved, summarized, created, cleaned up or queue printed, 1
-refused, 2 usage
+0 moved, synced, saved, summarized, created, cleaned up or queue printed
+(feedback and reject included), 1 refused, 2 usage
 error (an unknown job or a non-numeric issue included). cleanup exits 0 even
 with warnings.
 """
@@ -138,6 +156,8 @@ RESET_MOVES = (("intake", "spec"), ("needs-info", "intake"))
 
 INTAKE_DECISIONS = {"spec": "ACCEPT", "needs-info": "NEEDS-INFO", "rejected": "REJECT"}
 DECISION = "decision.md"
+REJECTION = "rejection.md"
+REJECTED = "REJECTED"
 CHANGES = "VERDICT: CHANGES"
 FEEDBACK_FILE = re.compile(r"^feedback-(\d+)\.md$")
 INTAKE_FILE = re.compile(r"^intake-(\d+)\.md$")
@@ -474,6 +494,7 @@ class Move:
         self.forge = forge
         self.project_root = Path(project_root)
         self.intake = ""
+        self.rejection = ""
         self.effects = []
 
     def refuse(self, message):
@@ -539,6 +560,8 @@ class Move:
             cause = self.check_feedback()
         elif (self.stage, self.to) == ("needs-info", "intake"):
             fetched = self.check_return()
+        elif self.stage in WAITING and self.to == "rejected":
+            self.check_rejection()
         else:
             self.refuse(f"{self.stage} -> {self.to} is not supported yet")
         if (self.stage, self.to) in RESET_MOVES:
@@ -569,10 +592,13 @@ class Move:
         keys = []
         if move in (("intake", "needs-info"), ("needs-info", "intake")):
             keys.append("needs_info")
-        if move == ("intake", "rejected"):
+        if self.to == "rejected" and self.stage in ("intake",) + WAITING:
             keys.append("queue")
+        if move == ("needs-info", "rejected"):
+            keys.append("needs_info")
         if self.to == "needs-human" or move in (("needs-human", "build"),
-                                                ("needs-human", "merged")):
+                                                ("needs-human", "merged"),
+                                                ("needs-human", "rejected")):
             keys.append("needs_human")
         labels = {}
         for key in keys:
@@ -612,6 +638,19 @@ class Move:
             effects.append(label_effect(forge, True, root, issue, labels["needs_human"]))
         if self.stage == "needs-human" and self.to in ("build", "merged"):
             effects.append(label_effect(forge, False, root, issue, labels["needs_human"]))
+        if self.stage in WAITING and self.to == "rejected":
+            body = f"{factory_forge.MARKER}\n### Factory: rejected\n\n"
+            body += below_header(self.rejection)
+            waiting = labels["needs_info" if self.stage == "needs-info" else "needs_human"]
+            effects += [(f"post the rejection comment on {on_issue}",
+                         lambda: forge.comment(root, issue, body)),
+                        label_effect(forge, False, root, issue, labels["queue"]),
+                        label_effect(forge, False, root, issue, waiting)]
+            pr = self.record.get("pr")
+            if is_int(pr):
+                effects += [(f"close PR #{pr}", lambda: forge.close_pr(root, pr)),
+                            (f"delete the remote branch {self.branch}",
+                             lambda: forge.delete_branch(root, self.branch))]
         return effects
 
     def needs_human_comment(self):
@@ -786,6 +825,49 @@ class Move:
         self.record["round_limit"] = self.round + self.config["max_rounds"]
         return f"feedback-{newest[0]}"
 
+    def check_rejection(self):
+        """needs-info / needs-human -> rejected: rejection.md starts REJECTED (002 FR-004)."""
+        text = read_text(self.job_dir / REJECTION)
+        if text is None:
+            self.refuse(f"no rejection file {REJECTION}; rejected needs it, starting {REJECTED}")
+        line = first_line(text)
+        if line != REJECTED:
+            found = f"'{line}'" if line else "empty"
+            self.refuse(f"{REJECTION}'s first line is {found}; rejected needs {REJECTED}")
+        self.rejection = text
+
+    def operator_file(self, data):
+        """The feedback or rejection file the operator's text makes: (name, content).
+
+        Checked before anything is written: the stage, the text (UTF-8, not
+        empty or only whitespace, CRLF and CR made LF) and the operator.
+        """
+        if self.to == "build" and self.stage != "needs-human":
+            self.refuse(f"the job is in {self.stage}; feedback needs the job in needs-human")
+        if self.to == "rejected" and self.stage not in WAITING:
+            self.refuse(f"the job is in {self.stage}; reject needs the job in needs-info or "
+                        f"needs-human")
+        what = "feedback" if self.to == "build" else "reason"
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            self.refuse(f"the {what} is not UTF-8")
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        if not text.strip():
+            self.refuse(f"the {what} is empty")
+        try:
+            operator = self.forge.operator(self.project_root)
+        except factory_forge.ForgeError as e:
+            self.refuse(str(e))
+        if self.to == "rejected":
+            return REJECTION, f"{REJECTED}\nBY: {operator}\nFROM: {self.stage}\n\n{text}"
+        try:
+            names = [p.name for p in self.job_dir.iterdir()]
+        except OSError as e:
+            self.refuse(f"{self.job_dir}: cannot list: {e.strerror or e}")
+        numbers = [int(m.group(1)) for m in map(FEEDBACK_FILE.match, names) if m]
+        return f"feedback-{max(numbers, default=0) + 1}.md", f"BY: {operator}\n\n{text}"
+
     def check_merged(self):
         """-> merged: the job's recorded PR is merged on the forge (002 FR-004)."""
         pr = self.record.get("pr")
@@ -939,6 +1021,44 @@ def move(jobs_dir, job, to, config, forge, project_root=None):
         failed = step.make_effects()
     warning = cleanup(project_root, job_dir.name) if record["stage"] in TERMINAL else None
     return job_dir.name, record, failed, warning
+
+
+def operator_move(jobs_dir, job, to, data, config, forge, project_root=None):
+    """The feedback (to build) and reject (to rejected) commands, or raise Refusal.
+
+    Under the job's lock: check the stage, the operator's text and the
+    operator, write the feedback or rejection file, then make the move as
+    move() does. A refused move puts the file back as it was. Return the job
+    id, the file's name, the saved record, the forge writes' warning and the
+    cleanup's warning.
+    """
+    jobs_dir = Path(jobs_dir)
+    project_root = jobs_dir.parent.parent if project_root is None else project_root
+    job_dir = find_job(jobs_dir, job)
+    with job_lock(job_dir):
+        step = Move(job_dir, read_record(job_dir), to, config, forge, project_root)
+        name, text = step.operator_file(data)
+        path = job_dir / name
+        try:
+            previous = path.read_bytes()
+        except FileNotFoundError:
+            previous = None
+        except OSError as e:
+            step.refuse(f"{path}: cannot read: {e.strerror or e}")
+        try:
+            write_text(path, text)
+            record = step.run()
+            save_record(job_dir, record)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                if previous is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(previous)
+            raise
+        failed = step.make_effects()
+    warning = cleanup(project_root, job_dir.name) if record["stage"] in TERMINAL else None
+    return job_dir.name, name, record, failed, warning
 
 
 # ---- cleanup ---------------------------------------------------------------
@@ -1803,6 +1923,20 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
     )
     review_parser.add_argument("job", help="a job id or an issue number")
     review_parser.add_argument("reviewer", help="the routed reviewer's name")
+    feedback_parser = commands.add_parser(
+        "feedback", help="give feedback on a needs-human job, read from standard input",
+        description="Save the operator's feedback, read from standard input, as "
+                    "feedback-<k>.md and move the needs-human job back to build.",
+        out=out, err=err,
+    )
+    feedback_parser.add_argument("job", help="a job id or an issue number")
+    reject_parser = commands.add_parser(
+        "reject", help="reject a waiting job, the reason read from standard input",
+        description="Save the operator's reason, read from standard input, as rejection.md "
+                    "and move the needs-info or needs-human job to rejected.",
+        out=out, err=err,
+    )
+    reject_parser.add_argument("job", help="a job id or an issue number")
     summary_parser = commands.add_parser(
         "summary", help="print a table of jobs",
         description="Print a table of jobs and their total cost; saves nothing.",
@@ -1859,6 +1993,11 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
                                     int(args.issue), config, forge)
         elif args.command == "queue":
             rows = queue(JOBS_DIR if jobs_dir is None else jobs_dir, config, forge, err)
+        elif args.command in ("feedback", "reject"):
+            data = (sys.stdin.buffer if inp is None else inp).read()
+            to = "build" if args.command == "feedback" else "rejected"
+            job_id, name, record, failed, warning = operator_move(
+                JOBS_DIR if jobs_dir is None else jobs_dir, args.job, to, data, config, forge)
         else:
             job_id, record, failed, warning = move(JOBS_DIR if jobs_dir is None else jobs_dir,
                                                    args.job, args.stage, config, forge)
@@ -1878,7 +2017,10 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         for row in rows:
             print("\t".join(row), file=out)
         return 0
-    print(f"{job_id}: {record['stage']} (round {record.get('round', 0)})", file=out)
+    if args.command == "feedback":
+        print(f"{job_id}: {name}, round {record['round']}", file=out)
+    else:
+        print(f"{job_id}: {record['stage']} (round {record.get('round', 0)})", file=out)
     if failed:
         print(one_line(f"{TOOL}: {failed}"), file=err)
     if warning:
