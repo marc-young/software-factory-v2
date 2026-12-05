@@ -38,6 +38,14 @@ its body on stdin.
 The orchestrator's answer to a needs-info question (spec 016 User Story 3) is
 a reply: a comment posted to the same endpoint, its body on stdin, with no
 marker added, so it counts as the operator's reply, not the factory's.
+
+Proposals (spec 019 User Story 3) use four more. The open issues with a label
+are listed with their bodies, to the last page and without pull requests. A
+label is made to exist: the repository's labels are listed, to the last page,
+and the label is created only when it is missing. An issue is created with one
+label, or in a named <owner>/<repo> with no label. Both pass the one-line
+title as a single --title=<title> argument, so the client can't read it as an
+option, and the body on stdin.
 """
 
 import json
@@ -144,6 +152,36 @@ class Forge:
         stdout = self._run(["issue", "create", "--title", title, "--body-file", "-"], cwd,
                            stdin=body)
         return self._created(stdout, ISSUE_URL, "issue create", "issue")
+
+    def create_labeled_issue(self, cwd, title, body, label):
+        """Open an issue with exactly one label; return {number, url}."""
+        stdout = self._run(["issue", "create", f"--title={title}", f"--label={label}",
+                            "--body-file", "-"], cwd, stdin=body)
+        return self._created(stdout, ISSUE_URL, "issue create", "issue")
+
+    def create_repo_issue(self, cwd, repo, title, body):
+        """Open an issue, with no label, in the repository <owner>/<repo>; return {number, url}."""
+        stdout = self._run(["issue", "create", f"--repo={repo}", f"--title={title}",
+                            "--body-file", "-"], cwd, stdin=body)
+        return self._created(stdout, ISSUE_URL, "issue create", "issue")
+
+    def ensure_label(self, cwd, label):
+        """Create the label on the repository unless it exists; return whether it was created."""
+        endpoint = f"{REPO}/labels?per_page=100"
+        stdout = self._run(["api", endpoint, "--paginate"], cwd)
+        names = []
+        try:
+            for page in json_pages(stdout):
+                if not isinstance(page, list):
+                    raise TypeError("not a list")
+                for data in page:
+                    names.append(data["name"])
+        except (ValueError, TypeError, KeyError):
+            raise self._unexpected(endpoint, stdout) from None
+        if label in names:
+            return False
+        self._run(["api", f"{REPO}/labels", "--method", "POST", "-f", f"name={label}"], cwd)
+        return True
 
     def _created(self, stdout, pattern, command, what):
         """{number, url} from the URL the client prints last."""
@@ -252,7 +290,17 @@ class Forge:
         """
         if state not in ISSUE_STATES:
             raise ForgeError(one_line(f"unknown issue state {json.dumps(state)}"))
-        endpoint = f"{REPO}/issues?state={state}&per_page=100"
+        return self._issue_listing(cwd, f"{REPO}/issues?state={state}&per_page=100")
+
+    def labeled_issues(self, cwd, label):
+        """Every open issue with the label, with its body, from every page, without pull requests.
+
+        A list of {number, title, state, body}.
+        """
+        return self._issue_listing(
+            cwd, f"{REPO}/issues?state=open&labels={quote(label, safe='')}&per_page=100")
+
+    def _issue_listing(self, cwd, endpoint):
         stdout = self._run(["api", endpoint, "--paginate"], cwd)
         issues = []
         try:
