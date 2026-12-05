@@ -3,7 +3,7 @@
 name: builder
 description: Builds one job on its branch. A fixture definition.
 tools: Read, Grep, Glob, Bash, Edit, Write
-model: opus
+model: model-large
 hooks:
   Stop:
     - hooks:
