@@ -31,6 +31,7 @@ factory/agents/spec-writer.md
 factory/bin/factory_changelog.py
 factory/bin/factory_config.py
 factory/bin/factory_contract.py
+factory/bin/factory_diagnosis.py
 factory/bin/factory_forge.py
 factory/bin/factory_gate.py
 factory/bin/factory_health.py
