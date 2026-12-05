@@ -1,0 +1,265 @@
+"""Core tests for the orchestrator definition (spec 016 US1 and US2).
+
+They read the real portable definition and assert that its instructions state
+each rule of spec 016 that the orchestrator carries out. Phrases are compared
+with whitespace normalized, so rewrapping the text does not break them. The
+orchestrator is exempt from the agent contract (tests.test_contract).
+"""
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+PRODUCT_DIR = Path(__file__).resolve().parents[1]
+BIN_DIR = PRODUCT_DIR / "factory" / "bin"
+sys.path.insert(0, str(BIN_DIR))
+
+import factory_config
+import factory_contract
+import factory_hosts
+import factory_render
+
+DEFINITION = factory_render.DEFINITIONS_DIR / "factory.md"
+LEDGER = "python3 -B factory/bin/factory_ledger.py"
+UNAVAILABLE = "print one line saying the {} is unavailable, and go on"
+
+
+class OrchestratorTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.metadata, instructions = factory_render.parse_definition(DEFINITION)
+        cls.text = factory_contract.normalize(instructions)
+
+    def assert_states(self, *phrases):
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                self.assertIn(factory_contract.normalize(phrase), self.text)
+
+    def assert_in_order(self, *phrases):
+        position = -1
+        for phrase in phrases:
+            found = self.text.find(factory_contract.normalize(phrase), position + 1)
+            self.assertGreater(found, position, f"{phrase!r} missing or out of order")
+            position = found
+
+    def test_us1_1_update_check_once_at_run_start(self):
+        self.assert_states(
+            "Run the update check (021) once, unless the update off-switch file "
+            "`factory/update.off` exists",
+            "Relay its result in one line.",
+            "When the check fails, report the failure in one line, and the run goes on.",
+            "Neither `/factory run <n>` nor a later queue refresh runs the update check.",
+            "A refresh never runs the update check.",
+        )
+        self.assertEqual(self.text.count("python3 -B factory/bin/factory_update.py --check"), 1)
+
+    def test_us1_2_starts_resume_and_new_rows_only(self):
+        self.assert_states(
+            f"`{LEDGER} queue`",
+            "Start every `resume` and `new` row, and nothing else: never start a `hold`, "
+            "`wait` or `skip` row.",
+            "You never judge an issue yourself: every new issue goes to Intake.",
+            f"For a `new` row, first create the job: `{LEDGER} create <issue>`.",
+            "Start each job, new or resumed, with the next-action start call: "
+            f"`{LEDGER} next <job>`, with no name.",
+        )
+
+    def test_us1_3_refresh_after_a_job_finishes(self):
+        self.assert_states(
+            "When a job finishes for this run (`DONE` or `STOP`), read the queue again.",
+            "Start the `resume` and `new` rows you aren't already running",
+        )
+
+    def test_us1_4_end_of_run_report(self):
+        self.assert_in_order(
+            "When nothing is queued or running, print, in this order:",
+            f"The summary for the jobs this run touched: `{LEDGER} summary <job> ...`.",
+            "The health report (019).",
+            "The rules report (020), only when a local rule marker",
+            "What waits on a human, taken from the queue's `wait` rows: PRs to review "
+            "(merge to approve, or give feedback), and questions waiting on authors.",
+        )
+        self.assert_states(
+            "only when a local rule marker (`<!-- factory-rule: <id> -->`) exists",
+            "When health printed a `PATTERN` line, offer `/factory diagnose` in one line.",
+            "Never run it unasked.",
+        )
+
+    def test_us1_5_headless_run(self):
+        self.assert_states(
+            "A headless run started by the unattended runner (026) behaves the same, "
+            "and ends when nothing is queued or running."
+        )
+
+    def test_run_n_starts_one_issue_without_update_check(self):
+        self.assert_states(
+            "`/factory run <n>`: start only issue `<n>`, now.",
+            f"When the issue has no job yet, create it with `{LEDGER} create <n>`.",
+            f"Then make the next-action start call, `{LEDGER} next <job>`",
+            "There is no update check.",
+        )
+
+    def test_other_arguments_get_one_line(self):
+        self.assert_states(
+            "Any other argument: say in one line that only `/factory run` and "
+            "`/factory run <n>` are available, and do nothing more."
+        )
+
+    def test_us2_1_carries_out_every_action(self):
+        self.assert_in_order(
+            "Relay each `MOVED` line as one short status line,",
+            "then carry out every action, all in one message:",
+        )
+        self.assert_states(
+            "`SPAWN <agent> <model> <name>`, then a prompt line: spawn the agent of type "
+            "`<agent>` in the background, with model `<model>` unless it is `-`, and the "
+            "prompt line verbatim.",
+            "Name it `<name>` when the host supports names; otherwise note `<name>` with "
+            "the agent id the host returned.",
+            "`RESUME <name>`, then a message line: send the message line verbatim to that agent.",
+            "`WAIT`: end the turn.",
+            "`DONE <stage>`: finish the job for this run.",
+            "`STOP <reason>`: finish the job for this run, and tell the user the reason.",
+        )
+
+    def test_us2_2_agent_reply_calls_next_with_its_name(self):
+        self.assert_states(
+            f"**It replied.** Call `{LEDGER} next <job> <name>` with that agent's name, "
+            "and carry out the result."
+        )
+
+    def test_us2_3_usage_limit_is_not_a_failure(self):
+        self.assert_in_order(
+            "It ended with a usage-limit error instead of its reply.",
+            "That is not a failure.",
+            "Refresh the resume booking (018),",
+            f"then call `{LEDGER} next <job> <name> --limit`",
+        )
+
+    def test_us2_4_hand_merged_pr(self):
+        self.assert_states(
+            "When the queue moves a job you are running to merged",
+            "or a later next-action call for it prints `DONE merged`",
+            "stop any agents still running for that job",
+            "relay any workspace-cleanup warning the Ledger printed",
+        )
+
+    def test_us2_5_missing_file(self):
+        self.assert_states(
+            "**It returned without its file.** Never write the file for it, and never "
+            "save a review for a reviewer.",
+            "Call the next-action operation as usual: it decides the one resume or the stop.",
+        )
+
+    def test_fr001_spawns_in_the_background(self):
+        self.assert_states(
+            "Every agent is spawned in the background, exactly as the `SPAWN` line says."
+        )
+
+    def test_fr002_verbatim_and_never_builds_prompts(self):
+        self.assert_states(
+            "Prompts and messages are passed verbatim.",
+            "You never build a job prompt yourself",
+        )
+
+    def test_fr004_addresses_agents_by_name_or_id(self):
+        self.assert_states(
+            "Address agents by the name the `SPAWN` line gave, or by the agent id you "
+            "noted for that name when the host has no names."
+        )
+
+    def test_fr005_never_polls_or_sleeps(self):
+        self.assert_states(
+            "Never poll or sleep while agents run. End your turn with a one-line status;"
+        )
+
+    def test_fr006_first_line_only(self):
+        self.assert_states("Read agents' files only by their first line.")
+
+    def test_fr007_no_issue_text_in_prompts(self):
+        self.assert_states("Never paste issue text into a prompt.")
+
+    def test_fr008_no_queue_label_and_no_human_only_commands(self):
+        self.assert_states(
+            "Never add the queue label to a proposal, and never run the human-only "
+            "commands `apply` or `propose upstream`."
+        )
+
+    def test_fr009_main_checkout(self):
+        self.assert_states(
+            "You work from the main checkout, so agents load their definitions from it.",
+            "as `python3 -B factory/bin/<tool> ...`",
+        )
+
+    def test_fr010_refreshes_the_resume_booking(self):
+        self.assert_in_order(
+            "## `/factory run`",
+            "**Resume booking.** Refresh the resume booking (018).",
+            "**Update check.**",
+        )
+        self.assert_states(
+            "After every next-action call that printed a `MOVED` line, refresh the "
+            "resume booking (018)."
+        )
+
+    def test_overview_rules(self):
+        self.assert_states(
+            "You never write code, specs, reviews or decisions, never edit a job record, "
+            "never decide a job's next step yourself, and never work around a tool's "
+            "refusal: you fix the cause, or stop and tell the user."
+        )
+
+    def test_unbuilt_steps_print_one_line_and_go_on(self):
+        self.assert_states(
+            "When the factory has no tool for a step yet, print one line saying the step "
+            "is unavailable, and go on.",
+            "When the factory has no update-check tool yet (the updater has no `--check`), "
+            + UNAVAILABLE.format("update check"),
+            "When the factory has no resume-booking tool yet, "
+            + UNAVAILABLE.format("resume-booking refresh"),
+            "When the factory has no health tool yet, " + UNAVAILABLE.format("health report"),
+            "When the factory has no rules-report tool yet, "
+            + UNAVAILABLE.format("rules report"),
+        )
+
+    def test_sc002_no_decision_logic(self):
+        for term in ("round_limit", "last round", "is missing. It is required", "GATE: PASS",
+                     "VERDICT:", "DECISION:", "→ spec", "-> build", "-> review"):
+            with self.subTest(term=term):
+                self.assertNotIn(term, self.text)
+
+    def test_metadata(self):
+        self.assertEqual(sorted(self.metadata), ["description", "name"])
+        self.assertEqual(self.metadata["name"], "factory")
+        description = self.metadata["description"]
+        self.assertTrue(description.strip())
+        self.assertNotIn("\n", description)
+
+    def test_no_host_terms(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = factory_config.load(
+                "test_orchestrator", None, Path(tmp) / "config.local.json",
+                factory_config.HostRegistry(factory_hosts.HOSTS_DIR),
+            )
+        adapter = factory_hosts.load_adapter(config["host"])
+        text = DEFINITION.read_text(encoding="utf-8")
+        self.assertNotIn(adapter.name, text)
+        for model in config["models"].values():
+            with self.subTest(model=model):
+                self.assertIsNone(re.search(rf"\b{re.escape(model)}\b", text, re.IGNORECASE))
+        for tool in adapter.declarations["tool_classes"]:
+            with self.subTest(tool=tool):
+                self.assertNotIn(f"`{tool}`", text)
+                self.assertNotIn(f"{tool} tool", text)
+
+    def test_sc001_starts_only_queued_rows(self):
+        self.assert_states("Start every `resume` and `new` row, and nothing else")
+
+
+if __name__ == "__main__":
+    unittest.main()

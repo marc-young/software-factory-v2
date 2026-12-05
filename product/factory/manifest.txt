@@ -12,10 +12,12 @@
 .claude/agents/reviewer-ux.md
 .claude/agents/spec-writer.md
 .claude/settings.json
+.claude/skills/factory/SKILL.md
 
 # The portable agent definitions.
 factory/agents/approver.md
 factory/agents/builder.md
+factory/agents/factory.md
 factory/agents/intake.md
 factory/agents/reviewer-code.md
 factory/agents/reviewer-security.md
