@@ -1,0 +1,29 @@
+{
+  "id": "018-count-the-hazard-metrics",
+  "issue": 18,
+  "title": "Count the hazard metrics",
+  "issue_url": "https://forge.example/acme/widgets/issues/18",
+  "pr": 24,
+  "pr_url": "https://forge.example/acme/widgets/pull/24",
+  "stage": "merged",
+  "round": 1,
+  "round_limit": 3,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "low", "surfaces": []},
+  "routed": {"code": {"tier": "small"}},
+  "gate": "PASS",
+  "reviews": {"code": "PASS"},
+  "cost_usd": 0.75,
+  "metrics": {
+    "groups": [
+      {
+        "name": "<img src=x onerror=alert(4)>",
+        "metrics": {"<b onmouseover=alert(5)>bold</b>": 2, "checked": [1, 4]},
+        "card": [],
+        "breakdown": {"<script>alert(6)</script>": 3}
+      }
+    ]
+  },
+  "started_at": "2026-11-25T09:00:00Z",
+  "ended_at": "2026-11-25T10:15:00Z",
+  "next": {"running": [], "live": [], "resumed": [], "cause": ""}
+}
