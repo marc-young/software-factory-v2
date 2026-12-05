@@ -84,6 +84,11 @@
     overflow-wrap: anywhere;
   }
   .card.human { border: 2px solid var(--fail); }
+  .card[role="button"] { cursor: pointer; }
+  .card:focus-visible, .file:focus-visible, .doc:focus-visible, .close:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
   .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; }
   .num { font-weight: 700; }
   .slug { color: var(--muted); }
@@ -134,23 +139,123 @@
   .ask p:last-child { margin: 0; }
   .empty { color: var(--muted); font-size: 12px; margin: 0; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  body.drawer-open { overflow: hidden; }
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    justify-content: flex-end;
+    background: rgba(29, 35, 48, 0.45);
+  }
+  .backdrop[hidden] { display: none; }
+  .drawer {
+    display: flex;
+    flex-direction: column;
+    width: min(1000px, 92vw);
+    height: 100%;
+    background: var(--card);
+    box-shadow: -4px 0 16px rgba(0, 0, 0, 0.2);
+  }
+  .drawer:focus { outline: none; }
+  .drawer-top {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .drawer-head { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .drawer-head h2 { margin: 0; font-size: 16px; }
+  .close {
+    padding: 4px 10px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+  .drawer-body { display: flex; flex: 1; min-height: 0; }
+  .files {
+    flex: none;
+    width: 260px;
+    overflow-y: auto;
+    padding: 8px;
+    border-right: 1px solid var(--line);
+    background: var(--bg);
+  }
+  .files h3 { margin: 8px 4px 4px; font-size: 13px; color: var(--muted); }
+  .files ul { list-style: none; margin: 0; padding: 0; }
+  .file {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 6px;
+    width: 100%;
+    margin-bottom: 2px;
+    padding: 4px 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .file:hover { background: var(--panel); }
+  .file[aria-current="true"] { background: var(--card); border-color: var(--accent); font-weight: 600; }
+  .file .name { color: var(--muted); font-size: 12px; font-weight: 400; }
+  .doc { flex: 1; min-width: 0; overflow: auto; padding: 12px 16px; overflow-wrap: anywhere; }
+  .doc h3, .doc h4, .doc h5, .doc h6 { margin: 16px 0 6px; }
+  .doc h3 { font-size: 17px; }
+  .doc h4 { font-size: 15px; }
+  .doc h5, .doc h6 { font-size: 14px; }
+  .doc p, .doc ul, .doc ol, .doc pre, .doc blockquote { margin: 0 0 8px; }
+  .doc blockquote { padding: 2px 10px; border-left: 3px solid var(--line); color: var(--muted); }
+  .doc pre { overflow-x: auto; padding: 8px; border-radius: 4px; background: var(--panel); }
+  .doc pre code { white-space: pre; overflow-wrap: normal; }
+  .doc .summary { margin-bottom: 12px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+  .doc .summary h3:first-child { margin-top: 6px; }
+  .doc .note { color: var(--muted); }
+  .doc .metric-group h3 { margin-top: 0; }
+  .doc .metric-group { margin-bottom: 12px; }
+  .doc .metric-error { display: inline-block; white-space: normal; border-radius: 4px; padding: 4px 8px; }
   @media (max-width: 1400px) { .board { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
   @media (max-width: 900px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 600px) {
     .board { grid-template-columns: minmax(0, 1fr); padding: 8px; }
     .top, .bottom { padding: 10px 8px; }
     .banner { margin: 8px 8px 0; }
+    .drawer { width: 100%; }
+    .drawer-top { padding: 10px 8px; }
+    .drawer-body { flex-direction: column; }
+    .files { width: auto; max-height: 40%; border-right: 0; border-bottom: 1px solid var(--line); }
+    .doc { padding: 10px 8px; }
   }
 </style>
 </head>
 <body>
-<header class="top">
+<header class="top" id="top">
   <h1>Factory board</h1>
   <span class="repo" id="repo"></span>
 </header>
 <div id="banner"></div>
-<main class="board" id="board" aria-live="polite"></main>
+<main class="board" id="board" aria-live="polite" tabindex="-1"></main>
 <footer class="bottom" id="footer"></footer>
+<div class="backdrop" id="backdrop" hidden>
+  <section class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" tabindex="-1">
+    <div class="drawer-top">
+      <div class="drawer-head" id="drawer-head"></div>
+      <button type="button" class="close" id="drawer-close">Close</button>
+    </div>
+    <div class="drawer-body">
+      <nav class="files" id="drawer-list" aria-label="Job files"></nav>
+      <div class="doc" id="drawer-doc" tabindex="0" aria-label="Document"></div>
+    </div>
+  </section>
+</div>
 
 <script type="application/json" id="board-columns">
 [
@@ -162,6 +267,26 @@
   {"name": "Needs human", "worker": "you", "stages": ["needs-human"]},
   {"name": "Done", "worker": "nobody: finished", "stages": ["merged", "rejected"]}
 ]
+</script>
+
+<script type="application/json" id="drawer-files">
+{
+  "job": ["issue.md", "intake.md", "spec.md", "build.md", "decision.md", "rejection.md"],
+  "earlier": ["intake", "feedback"],
+  "round": [
+    {"file": "checks.md", "label": "gate"},
+    {"file": "review-code.md", "label": "code"},
+    {"file": "review-security.md", "label": "security"},
+    {"file": "review-ux.md", "label": "ux"},
+    {"file": "review-ui.md", "label": "ui"},
+    {"file": "merge-checks.md", "label": "merge gate"}
+  ],
+  "tones": {
+    "good": ["PASS", "APPROVE", "READY", "ACCEPT"],
+    "warning": ["CHANGES", "NEEDS-INFO"],
+    "stop": ["ESCALATE", "REJECTED", "BLOCKED", "FAIL", "REJECT"]
+  }
+}
 </script>
 
 <script>
@@ -187,11 +312,19 @@ const STATE_CLASS = {
 const HEADER_LINE = /^([A-Za-z][A-Za-z0-9_-]*):\s*(.*?)\s*$/;
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const NONE = "-";
+const DRAWER = JSON.parse(document.getElementById("drawer-files").textContent);
+const TONE_CLASS = {good: "st-pass", warning: "st-changes", stop: "st-fail"};
+const METRICS = "metrics";
 
 // Finished rounds never change, so their verdicts are read once (FR-007).
 const finishedRounds = new Map();
+// The same for the drawer: a finished round's file entries, with their text.
+const drawerRounds = new Map();
 let shown = null;
 let clocks = [];
+// The open drawer: {id, selected, view, keys, seq}, or null when it is closed.
+let drawer = null;
+let drawerClock = null;
 
 // FR-002: every string from a job file goes through here before reaching the DOM.
 function esc(value) {
@@ -235,6 +368,23 @@ async function fetchText(path) {
 function folders(html) {
   const names = [];
   for (const match of html.matchAll(/<a href="([^"?#]+)\/">/g)) {
+    let name;
+    try {
+      name = decodeURIComponent(match[1]);
+    } catch (e) {
+      continue;
+    }
+    if (name && !name.includes("/") && name !== "." && name !== "..") {
+      names.push(name);
+    }
+  }
+  return names;
+}
+
+// The same listing's file entries: one <a href="name"> per file, with no trailing /.
+function files(html) {
+  const names = [];
+  for (const match of html.matchAll(/<a href="([^"?#]+)">/g)) {
     let name;
     try {
       name = decodeURIComponent(match[1]);
@@ -345,23 +495,35 @@ async function rounds(id, record) {
   return rows;
 }
 
-function metricChips(metrics) {
+// The record's metric groups that have a name and metrics, project groups first, Factory last.
+function metricGroups(metrics) {
   const groups = isObject(metrics) && Array.isArray(metrics.groups) ? metrics.groups : [];
-  const usable = groups.filter((g) => isObject(g) && typeof g.name === "string"
-    && isObject(g.metrics) && Array.isArray(g.card));
-  const ordered = usable.filter((g) => g.name !== FACTORY_GROUP)
+  const usable = groups.filter((g) => isObject(g) && typeof g.name === "string" && isObject(g.metrics));
+  return usable.filter((g) => g.name !== FACTORY_GROUP)
     .concat(usable.filter((g) => g.name === FACTORY_GROUP));
+}
+
+// A count as its number, a ratio as part/whole; null for any other shape.
+function metricValue(value) {
+  if (isNumber(value)) {
+    return String(value);
+  }
+  if (Array.isArray(value) && value.length === 2 && value.every(isNumber)) {
+    return `${value[0]}/${value[1]}`;
+  }
+  return null;
+}
+
+function metricChips(metrics) {
   const chips = [];
-  for (const group of ordered) {
+  for (const group of metricGroups(metrics).filter((g) => Array.isArray(g.card))) {
     for (const key of group.card) {
       if (typeof key !== "string" || !has(group.metrics, key)) {
         continue;
       }
-      const value = group.metrics[key];
-      if (isNumber(value)) {
-        chips.push({group: group.name, key, value: String(value)});
-      } else if (Array.isArray(value) && value.length === 2 && value.every(isNumber)) {
-        chips.push({group: group.name, key, value: `${value[0]}/${value[1]}`});
+      const value = metricValue(group.metrics[key]);
+      if (value !== null) {
+        chips.push({group: group.name, key, value});
       }
     }
   }
@@ -511,7 +673,8 @@ function cardHtml(c) {
       + `${esc(c.id)}</code> with the feedback text on standard input.</p></div>`);
   }
   const human = c.stage === "needs-human" ? " human" : "";
-  return `<article class="card${human}">${parts.join("")}</article>`;
+  return `<article class="card${human}" tabindex="0" role="button" aria-haspopup="dialog" `
+    + `aria-label="Open the files of job ${esc(c.id)}" data-id="${esc(c.id)}">${parts.join("")}</article>`;
 }
 
 function render(view) {
@@ -545,10 +708,406 @@ function render(view) {
     + `<span>total API-equivalent cost: <strong>${esc(view.total)}</strong></span>`;
 }
 
+// The drawer (US2). A first line's tone: its first whole token that one of the tone lists holds.
+function tone(text) {
+  for (const token of lines(text)[0].match(/[A-Za-z-]+/g) || []) {
+    for (const [name, words] of Object.entries(DRAWER.tones)) {
+      if (words.includes(token)) {
+        return {name, token};
+      }
+    }
+  }
+  return null;
+}
+
+// Job files in pipeline order, then each earlier-file prefix's <prefix>-<k>.md with k ascending.
+function jobFiles(names) {
+  const listed = DRAWER.job.filter((name) => names.includes(name));
+  for (const prefix of DRAWER.earlier) {
+    const pattern = new RegExp(`^${prefix}-(\\d+)\\.md$`);
+    listed.push(...names.map((name) => [name, pattern.exec(name)]).filter(([, m]) => m)
+      .sort((a, b) => Number(a[1][1]) - Number(b[1][1])).map(([name]) => name));
+  }
+  return listed;
+}
+
+// Fetches each entry's file; a file that can't be read has null text and no tone.
+function readEntries(folder, entries) {
+  return Promise.all(entries.map(async (entry) => {
+    let text = null;
+    try {
+      text = await fetchText(folder + encodeURIComponent(entry.file));
+    } catch (e) {
+      text = null;
+    }
+    const mark = text === null ? null : tone(text);
+    return {...entry, text, tone: mark && mark.name, token: mark && mark.token};
+  }));
+}
+
+async function roundEntries(id, n, finished) {
+  const key = `${id}\n${n}`;
+  if (finished && drawerRounds.has(key)) {
+    return drawerRounds.get(key);
+  }
+  const folder = `${jobPath(id)}round-${n}/`;
+  const listing = await fetchText(folder);
+  const names = listing === null ? [] : files(listing);
+  const entries = await readEntries(folder, DRAWER.round.filter((r) => names.includes(r.file))
+    .map((r) => ({key: `round-${n}/${r.file}`, file: r.file, label: r.label})));
+  if (finished && listing !== null && entries.every((entry) => entry.text !== null)) {
+    drawerRounds.set(key, entries);
+  }
+  return entries;
+}
+
+// The open job's view, read only through the job folder's listings (FR-001); null keeps the last one.
+async function drawerView(id) {
+  const listing = await fetchText(jobPath(id));
+  if (listing === null) {
+    return null;
+  }
+  const record = await readRecord(id) || {};
+  const current = Number.isInteger(record.round) ? record.round : 0;
+  const terminal = TERMINAL.includes(record.stage);
+  const sections = [{title: "Job", entries: await readEntries(jobPath(id),
+    jobFiles(files(listing)).map((file) => ({key: `job/${file}`, file, label: file})))}];
+  const groups = metricGroups(record.metrics).map((g) => ({
+    name: g.name,
+    metrics: Object.keys(g.metrics).map((key) => [key, metricValue(g.metrics[key])])
+      .filter(([, value]) => value !== null),
+    breakdown: isObject(g.breakdown) ? Object.keys(g.breakdown).filter((key) => isNumber(g.breakdown[key]))
+      .map((key) => [key, String(g.breakdown[key])]) : [],
+  }));
+  const error = typeof record.metrics_error === "string" ? record.metrics_error.trim() : "";
+  const metrics = groups.length || error ? {groups, error} : null;
+  const numbers = folders(listing).map((name) => /^round-([1-9]\d*)$/.exec(name)).filter(Boolean)
+    .map((m) => Number(m[1])).sort((a, b) => a - b);
+  for (const n of numbers) {
+    sections.push({title: `Round ${n}`, entries: await roundEntries(id, n, terminal || n < current)});
+  }
+  return {
+    head: {
+      id,
+      stage: typeof record.stage === "string" && record.stage ? record.stage : NONE,
+      round: Number.isInteger(record.round) ? String(record.round) : NONE,
+      cost: isNumber(record.cost_usd) ? money(record.cost_usd) : NONE,
+      started: record.started_at === undefined ? null : record.started_at,
+      ended: record.ended_at === undefined ? null : record.ended_at,
+    },
+    sections,
+    metrics,
+  };
+}
+
+// Inline markdown: code spans, then http(s) links, then bold and italic on escaped text.
+function emphasis(text) {
+  return esc(text)
+    .replace(/\*\*(?=\S)(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^\w])__(?=\S)(.+?)__(?!\w)/g, "$1<strong>$2</strong>")
+    .replace(/\*(?=[^\s*])([^*]+?)\*/g, "<em>$1</em>")
+    .replace(/(^|[^\w])_(?=[^\s_])([^_]+?)_(?!\w)/g, "$1<em>$2</em>");
+}
+
+function links(text) {
+  let html = "";
+  let last = 0;
+  for (const match of text.matchAll(/\[([^\]]+)\]\(([^)\s]+)\)/g)) {
+    const url = webUrl(match[2]);
+    html += emphasis(text.slice(last, match.index))
+      + (url ? `<a href="${esc(url)}" rel="noreferrer">${emphasis(match[1])}</a>` : emphasis(match[0]));
+    last = match.index + match[0].length;
+  }
+  return html + emphasis(text.slice(last));
+}
+
+function inline(text) {
+  return text.split(/(`[^`]+`)/).map((part, i) => i % 2
+    ? `<code>${esc(part.slice(1, -1))}</code>` : links(part)).join("");
+}
+
+// Block markdown: ATX headings, paragraphs, lists, blockquotes and fenced code; the rest is text.
+function markdown(rows) {
+  const out = [];
+  let i = 0;
+  while (i < rows.length) {
+    const line = rows[i];
+    const fence = /^\s*(`{3,}|~{3,})/.exec(line);
+    const heading = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
+    if (fence) {
+      const code = [];
+      for (i++; i < rows.length && !rows[i].trim().startsWith(fence[1]); i++) {
+        code.push(rows[i]);
+      }
+      i++;
+      out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+    } else if (heading) {
+      const level = Math.min(6, heading[1].length + 2);
+      out.push(`<h${level}>${inline(heading[2])}</h${level}>`);
+      i++;
+    } else if (/^\s*>/.test(line)) {
+      const quote = [];
+      for (; i < rows.length && /^\s*>/.test(rows[i]); i++) {
+        quote.push(rows[i].replace(/^\s*>\s?/, ""));
+      }
+      out.push(`<blockquote>${markdown(quote)}</blockquote>`);
+    } else if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(line)) {
+      const ordered = /^\s*\d+[.)]\s+/.test(line);
+      const marker = ordered ? /^\s*\d+[.)]\s+/ : /^\s*[-*+]\s+/;
+      const items = [];
+      while (i < rows.length && rows[i].trim()) {
+        if (marker.test(rows[i])) {
+          items.push(rows[i].replace(marker, ""));
+        } else if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(rows[i]) && !/^\s/.test(rows[i])) {
+          break;
+        } else {
+          items[items.length - 1] += " " + rows[i].trim().replace(/^(?:[-*+]|\d+[.)])\s+/, "");
+        }
+        i++;
+      }
+      const tag = ordered ? "ol" : "ul";
+      out.push(`<${tag}>${items.map((item) => `<li>${inline(item)}</li>`).join("")}</${tag}>`);
+    } else if (!line.trim()) {
+      i++;
+    } else {
+      const para = [line.trim()];
+      for (i++; i < rows.length && rows[i].trim() && !/^\s*(`{3,}|~{3,}|#{1,6}\s|>|(?:[-*+]|\d+[.)])\s)/.test(rows[i]); i++) {
+        para.push(rows[i].trim());
+      }
+      out.push(`<p>${inline(para.join(" "))}</p>`);
+    }
+  }
+  return out.join("");
+}
+
+// The ## Summary section (to the next ## heading or the end) comes first, on its own.
+function documentHtml(text) {
+  const rows = lines(text);
+  let fenced = false;
+  let start = -1;
+  let end = rows.length;
+  for (let i = 0; i < rows.length; i++) {
+    if (/^\s*(`{3,}|~{3,})/.test(rows[i])) {
+      fenced = !fenced;
+    } else if (!fenced && /^##(?!#)/.test(rows[i])) {
+      if (start >= 0) {
+        end = i;
+        break;
+      }
+      if (/^##\s+Summary\s*#*\s*$/.test(rows[i])) {
+        start = i;
+      }
+    }
+  }
+  if (start < 0) {
+    return markdown(rows);
+  }
+  return `<section class="summary" aria-label="Summary">${markdown(rows.slice(start, end))}</section>`
+    + markdown(rows.slice(0, start).concat(rows.slice(end)));
+}
+
+function toneChip(name, token) {
+  return name ? `<span class="chip ${TONE_CLASS[name]}">${esc(name)} ${esc(token)}</span>` : "";
+}
+
+function headHtml(head) {
+  return `<h2 id="drawer-title">Job ${esc(head.id)}</h2><dl class="facts">`
+    + `<div><dt>stage</dt><dd>${esc(head.stage)}</dd></div>`
+    + `<div><dt>round</dt><dd>${esc(head.round)}</dd></div>`
+    + `<div><dt>cost</dt><dd>${esc(head.cost)}</dd></div>`
+    + `<div><dt>time</dt><dd id="drawer-clock">${NONE}</dd></div></dl>`;
+}
+
+function fileButton(key, label, name, chip) {
+  const current = drawer.selected === key ? "true" : "false";
+  return `<li><button type="button" class="file" data-key="${esc(key)}" aria-current="${current}">`
+    + `<span>${esc(label)}</span>${name ? `<span class="name">${esc(name)}</span>` : ""}${chip}</button></li>`;
+}
+
+function listHtml(view) {
+  const parts = [];
+  view.sections.forEach((section, i) => {
+    const items = section.entries.map((e) => fileButton(e.key, e.label, e.label === e.file ? "" : e.file,
+      toneChip(e.tone, e.token))).join("");
+    parts.push(`<h3>${esc(section.title)}</h3>`
+      + (items ? `<ul>${items}</ul>` : '<p class="empty">No files</p>'));
+    if (i === 0 && view.metrics) {
+      parts.push(`<ul>${fileButton(METRICS, "Metrics", "", view.metrics.error ? toneChip("stop", "error") : "")}</ul>`);
+    }
+  });
+  return parts.join("");
+}
+
+function pairs(rows) {
+  return '<dl class="facts">' + rows.map(([key, value]) =>
+    `<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join("") + "</dl>";
+}
+
+function metricsHtml(metrics) {
+  const parts = [];
+  if (metrics.error) {
+    parts.push(`<p class="chip st-fail metric-error"><strong>stop: metrics error</strong> ${esc(metrics.error)}</p>`);
+  }
+  for (const group of metrics.groups) {
+    parts.push(`<section class="metric-group"><h3>${esc(group.name)}</h3>`
+      + (group.metrics.length ? pairs(group.metrics) : '<p class="note">No metrics</p>')
+      + (group.breakdown.length ? `<h4>Breakdown</h4>${pairs(group.breakdown)}` : "") + "</section>");
+  }
+  return parts.join("");
+}
+
+function selectedEntry(view) {
+  for (const section of view.sections) {
+    const entry = section.entries.find((e) => e.key === drawer.selected);
+    if (entry) {
+      return entry;
+    }
+  }
+  return null;
+}
+
+// What the document pane shows, as [cache key, html builder].
+function docContent(view) {
+  if (drawer.selected === null) {
+    return ["", () => '<p class="note">Choose a file to read it.</p>'];
+  }
+  if (drawer.selected === METRICS) {
+    const metrics = view && view.metrics;
+    return [JSON.stringify(metrics), () => metrics ? metricsHtml(metrics) : '<p class="note">This job has no metrics.</p>'];
+  }
+  const entry = view && selectedEntry(view);
+  if (!entry || entry.text === null) {
+    const name = drawer.selected.split("/").pop();
+    return ["\n" + drawer.selected, () => `<p class="note">${esc(name)} can't be read.</p>`];
+  }
+  return [entry.text, () => documentHtml(entry.text)];
+}
+
+// FR-007: each part of the drawer is re-rendered only when its content changed.
+function showDrawer() {
+  const view = drawer.view;
+  if (view) {
+    const head = JSON.stringify(view.head);
+    if (head !== drawer.keys.head) {
+      document.getElementById("drawer-head").innerHTML = headHtml(view.head);
+      drawerClock = {element: document.getElementById("drawer-clock"),
+                     started: view.head.started, ended: view.head.ended};
+      drawer.keys.head = head;
+    }
+    const list = JSON.stringify([view.metrics ? Boolean(view.metrics.error) : null,
+      view.sections.map((s) => [s.title, s.entries.map((e) => [e.key, e.label, e.tone, e.token])])]);
+    if (list !== drawer.keys.list) {
+      const element = document.getElementById("drawer-list");
+      const focused = element.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+      element.innerHTML = listHtml(view);
+      const again = [...element.querySelectorAll(".file")].find((b) => b.dataset.key === focused);
+      if (again) {
+        again.focus();
+      }
+      drawer.keys.list = list;
+    }
+  }
+  const [key, html] = docContent(view);
+  const doc = JSON.stringify([drawer.selected, key]);
+  if (doc !== drawer.keys.doc) {
+    const element = document.getElementById("drawer-doc");
+    const scroll = element.scrollTop;
+    element.innerHTML = html();
+    element.scrollTop = scroll;
+    drawer.keys.doc = doc;
+  }
+  tick();
+}
+
+async function refreshDrawer() {
+  const open = drawer;
+  const seq = ++open.seq;
+  let view;
+  try {
+    view = await drawerView(open.id);
+  } catch (e) {
+    view = null;
+  }
+  if (drawer === open && seq === open.seq && view !== null) {
+    open.view = view;
+    showDrawer();
+  }
+}
+
+function openDrawer(id) {
+  drawer = {id, selected: null, view: null, keys: {}, seq: 0};
+  document.getElementById("drawer-head").innerHTML =
+    `<h2 id="drawer-title">Job ${esc(id)}</h2><p class="note">Loading...</p>`;
+  document.getElementById("drawer-list").innerHTML = "";
+  drawerClock = null;
+  showDrawer();
+  for (const name of ["top", "banner", "board", "footer"]) {
+    document.getElementById(name).inert = true;
+  }
+  document.body.classList.add("drawer-open");
+  document.getElementById("backdrop").hidden = false;
+  document.getElementById("drawer").focus();
+  refreshDrawer();
+}
+
+function closeDrawer() {
+  const id = drawer.id;
+  drawer = null;
+  drawerClock = null;
+  document.getElementById("backdrop").hidden = true;
+  document.body.classList.remove("drawer-open");
+  for (const name of ["top", "banner", "board", "footer"]) {
+    document.getElementById(name).inert = false;
+  }
+  const opener = [...document.querySelectorAll("#board .card")].find((c) => c.dataset.id === id);
+  (opener || document.getElementById("board")).focus();
+}
+
+function selectFile(key) {
+  drawer.selected = key;
+  for (const button of document.querySelectorAll("#drawer-list .file")) {
+    button.setAttribute("aria-current", button.dataset.key === key ? "true" : "false");
+  }
+  showDrawer();
+  document.getElementById("drawer-doc").scrollTop = 0;
+}
+
+const board = document.getElementById("board");
+board.addEventListener("click", (event) => {
+  const opener = event.target.closest(".card");
+  if (opener && !event.target.closest("a")) {
+    openDrawer(opener.dataset.id);
+  }
+});
+board.addEventListener("keydown", (event) => {
+  if (event.target.classList.contains("card") && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+    openDrawer(event.target.dataset.id);
+  }
+});
+document.getElementById("backdrop").addEventListener("click", (event) => {
+  if (event.target === event.currentTarget) {
+    closeDrawer();
+  }
+});
+document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+document.getElementById("drawer-list").addEventListener("click", (event) => {
+  const button = event.target.closest(".file");
+  if (button) {
+    selectFile(button.dataset.key);
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (drawer && event.key === "Escape") {
+    event.preventDefault();
+    closeDrawer();
+  }
+});
+
 // Elapsed times move with the clock; only their text is updated, not the board.
 function tick() {
   const now = Date.now();
-  for (const clock of clocks) {
+  for (const clock of drawerClock ? clocks.concat([drawerClock]) : clocks) {
     const text = elapsed(clock.started, clock.ended, now);
     if (clock.element.textContent !== text) {
       clock.element.textContent = text;
@@ -563,6 +1122,9 @@ async function poll() {
     if (key !== shown) {
       render(view);
       shown = key;
+    }
+    if (drawer) {
+      await refreshDrawer();
     }
     tick();
   } finally {
