@@ -5,6 +5,7 @@
 # Host-loaded files, rendered from the portable definitions.
 .claude/agents/approver.md
 .claude/agents/builder.md
+.claude/agents/diagnostician.md
 .claude/agents/intake.md
 .claude/agents/reviewer-code.md
 .claude/agents/reviewer-security.md
@@ -17,6 +18,7 @@
 # The portable agent definitions.
 factory/agents/approver.md
 factory/agents/builder.md
+factory/agents/diagnostician.md
 factory/agents/factory.md
 factory/agents/intake.md
 factory/agents/reviewer-code.md
