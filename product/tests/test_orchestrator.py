@@ -147,8 +147,9 @@ class OrchestratorTest(unittest.TestCase):
             "When it doesn't, report in one line that the reviewer saved nothing.",
             "Never resume it, never spawn it again, and never write or save a review for it.",
             "When every reviewer has returned, grade the cases.",
-            "When the factory has no grading tool yet, print one line saying grading is "
-            "unavailable, and go on.",
+            "When `evals/bin/eval_grade.py` exists in the main checkout, run "
+            "`python3 -B evals/bin/eval_grade.py` and relay its output unchanged.",
+            "When it doesn't exist, print one line saying grading is unavailable, and go on.",
             f"Clean up: run `{PREPARE} --clean`, and relay its line.",
             "Never run a Job Ledger command on it, and never call the next-action operation "
             "for it.",
@@ -161,6 +162,7 @@ class OrchestratorTest(unittest.TestCase):
                 position = found
         self.assertNotIn("factory_ledger.py", evals)
         self.assertNotIn(" next <job>", evals)
+        self.assertNotIn("--save", evals)
 
     def test_023_us2_4_rendered_skill_has_the_eval_section(self):
         rendered = factory_contract.normalize(
