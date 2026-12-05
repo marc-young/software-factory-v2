@@ -36,6 +36,7 @@ factory/bin/factory_forge.py
 factory/bin/factory_gate.py
 factory/bin/factory_health.py
 factory/bin/factory_hosts.py
+factory/bin/factory_install.py
 factory/bin/factory_ledger.py
 factory/bin/factory_limits.py
 factory/bin/factory_next.py
@@ -49,12 +50,16 @@ factory/bin/factory_update.py
 # The dashboard page.
 factory/dashboard.html
 
+# The install guide.
+factory/INSTALL.md
+
 # The shipped configuration and the host adapter.
 factory/config.json
 factory/hosts/claude-code/adapter.json
 factory/hosts/claude-code/finish_hook.py
 factory/hosts/claude-code/limits_status.py
 factory/hosts/claude-code/notes/factory.md
+factory/hosts/claude-code/notes/install.md
 factory/hosts/claude-code/run_log.py
 factory/hosts/claude-code/settings.json
 
