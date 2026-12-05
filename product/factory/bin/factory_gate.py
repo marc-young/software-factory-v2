@@ -1,4 +1,4 @@
-"""The Gate: the project checks decide the round (spec 005 User Stories 1, 2, 4 and 5).
+"""The Gate: the project checks decide the round (spec 005 User Stories 1, 2, 4, 5 and 6).
 
 The Gate runs the main checkout's factory/checks.sh, never the workspace's
 copy, with the job's workspace as the working directory: started with the
@@ -44,6 +44,34 @@ Protected paths, each changed path counted once, in diff order:
   too is reported as factory-owned.
 - All matching ignores case on every OS: fnmatchcase on case-folded strings
   for patterns, exact paths and folder prefixes for factory-owned files.
+
+The applied-step allowance (User Story 6): an update branch may append to the
+permission settings exactly the `allow` applied steps of upstream's changelog.
+It is considered only when the branch changes both factory/UPSTREAM and the
+permission settings, each by its exact path; otherwise nothing is fetched and
+the file is factory-owned as above. The Gate takes nothing from the branch on
+trust. It reads the new pin (factory/UPSTREAM at HEAD, a full 40-character
+SHA) and the old pin (at the merge base, hex) from git objects, fetches main
+from upstream_url (the main checkout's merged configuration, else the
+updater's DEFAULT_UPSTREAM) with git fetch --no-tags --quiet <url> main,
+checks that the new pin is FETCH_HEAD or an ancestor of it and that the old
+pin resolves to a commit, and parses CHANGELOG.md at both pins with the
+updater's own parser, factory_changelog. The allowed values are the `allow`
+steps of the new entries. Both versions of the file must be regular files,
+UTF-8 JSON objects with no duplicate key, permissions an object and
+permissions.allow a list. HEAD's list must be the base's list plus at least
+one appended allowed value, none twice or already present, and everything
+else must be equal as strictly typed JSON (true is not 1, 1 is not 1.0; key
+order and whitespace don't count). Creating permissions or allow to hold the
+entries is allowed. Then the file is no hit, and the record says so:
+
+    ## Summary:         - <file> only adds upstream's applied steps (upstream <short>).
+    ## Protected paths: allowed: <file> adds `<a>`, `<b>` (applied steps from upstream <short>)
+
+When it was considered and doesn't apply, every failure (git, fetch, decode,
+JSON or the change itself) is a reason, never an error, and the hit reads
+- <status> <file>: factory-owned (no applied-step allowance: <reason>).
+
 The verdict is PASS only when no protected path changed and the checks exit
 0 or every test they named passed on a rerun (a flaky pass).
 
@@ -63,12 +91,14 @@ overwriting both when the Gate runs again:
     - checks passed or failed, with the exit code and the seconds taken
     - Protected paths changed: <path> (factory-owned), <path> (pattern <p>)
       ..., or none
+    - <file> only adds upstream's applied steps (upstream <short>). (US6 only)
     - the short commit
     - Flaky tests: <t1>, <t2> (passed after <n> rerun attempt(s)). (flaky only)
 
     ## Protected paths
     - <status letter> <path>: factory-owned
     - <status letter> <path>: matches protected pattern <first pattern matched>
+    allowed: <file> adds ... (US6, after any hits)
     (or None.)
 
     ## Reruns (when the Gate reran, or skipped over 20 named tests)
@@ -109,12 +139,15 @@ import argparse
 import fnmatch
 import os
 import json
+import re
 import shutil
 import subprocess
 import tempfile
 import time
+from collections import namedtuple
 from pathlib import Path
 
+import factory_changelog
 import factory_config
 import factory_hosts
 import factory_ledger
@@ -146,6 +179,11 @@ RERUN = "factory/rerun.sh"
 RERUN_ATTEMPTS = 2
 RERUN_LIMIT = 20
 FIRST_FAILURE = 200
+# 005 US6: the applied-step allowance fetches this upstream branch, and the new
+# pin must be a full SHA on it. The pin, changelog and URL names are the
+# updater's (allowance_names).
+UPSTREAM_BRANCH = "main"
+FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
 
 
 class GateError(Exception):
@@ -272,7 +310,7 @@ def workspace_path(job_dir, record, project_root):
 # ---- git ---------------------------------------------------------------------------
 
 def branch_changes(workspace, base):
-    """(HEAD, [(status letter, path)]) for the branch since its merge base with origin/<base>."""
+    """(HEAD, merge base, [(status letter, path)]) for the branch since origin/<base>."""
     ref = f"refs/remotes/{factory_ledger.REMOTE}/{base}"
     code, _ = factory_ledger.git(workspace, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}",
                                  check=False)
@@ -288,7 +326,249 @@ def branch_changes(workspace, base):
                                 merge_base, "HEAD")
     fields = out.decode("utf-8", "replace").split("\0")
     changes = [(fields[i][:1], fields[i + 1]) for i in range(0, len(fields) - 1, 2)]
-    return head, changes
+    return head, merge_base, changes
+
+
+# ---- the applied-step allowance (US6) ----------------------------------------------
+
+Allowance = namedtuple("Allowance", "path entries short reason")
+
+
+class NoAllowance(Exception):
+    """The allowance was considered and doesn't apply. Its message is the reason."""
+
+
+def allowance_names():
+    """The updater's module, imported here because factory_update imports this one."""
+    import factory_update
+    return factory_update
+
+
+def git_ok(workspace, *args):
+    """(exit code, stdout bytes) of git; a git that can't start is a NoAllowance."""
+    try:
+        return factory_ledger.git(workspace, *args, check=False)
+    except factory_ledger.Refusal as e:
+        raise NoAllowance(str(e)) from None
+
+
+def commit_of(workspace, name):
+    """The full SHA of commit name, or None."""
+    code, out = git_ok(workspace, "rev-parse", "-q", "--verify", f"{name}^{{commit}}")
+    return out.decode("utf-8", "replace").strip() if code == 0 else None
+
+
+def pin_at(workspace, commit, where, update):
+    """factory/UPSTREAM at commit from the object store, stripped."""
+    code, out = git_ok(workspace, "cat-file", "blob", f"{commit}:{update.PIN}")
+    if code != 0:
+        raise NoAllowance(f"no {update.PIN} at {where}")
+    try:
+        return out.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        raise NoAllowance(f"{update.PIN} at {where} is not UTF-8") from None
+
+
+def changelog_at(workspace, commit, update):
+    """The changelog's entries at an upstream commit, or None when it has none."""
+    code, out = git_ok(workspace, "cat-file", "blob", f"{commit}:{update.CHANGELOG}")
+    if code != 0:
+        return None
+    try:
+        return factory_changelog.parse(out.decode("utf-8"))
+    except UnicodeDecodeError:
+        raise NoAllowance(f"{update.CHANGELOG} at upstream {commit[:update.SHORT]} "
+                          f"is not UTF-8") from None
+
+
+def settings_at(workspace, commit, path, where, update):
+    """The permission settings at commit as parsed JSON, checked (US6.4)."""
+    code, out = git_ok(workspace, "ls-tree", "-z", commit, "--", path)
+    entry = None
+    for item in out.split(b"\0") if code == 0 else ():
+        meta, _, name = item.partition(b"\t")
+        if name.decode("utf-8", "replace") == path:
+            entry = meta.decode("ascii", "replace").split(" ")
+    if entry is None:
+        raise NoAllowance(f"{path} is missing at {where}")
+    if len(entry) != 3 or entry[1] != "blob" or entry[0] not in update.REGULAR_MODES:
+        raise NoAllowance(f"{path} at {where} is not a regular file")
+    code, data = git_ok(workspace, "cat-file", "blob", entry[2])
+    if code != 0:
+        raise NoAllowance(f"cannot read {path} at {where}")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise NoAllowance(f"{path} at {where} is not UTF-8") from None
+
+    def unique(pairs):
+        keys = [key for key, _ in pairs]
+        for key in keys:
+            if keys.count(key) > 1:
+                raise NoAllowance(f"{path} at {where} has a duplicate key "
+                                  f"{factory_config.quote(key)}")
+        return dict(pairs)
+
+    try:
+        settings = json.loads(text, object_pairs_hook=unique)
+    except ValueError as e:
+        raise NoAllowance(f"{path} at {where} is not valid JSON: {e}") from None
+    if not isinstance(settings, dict):
+        raise NoAllowance(f"{path} at {where} is not a JSON object")
+    permissions = settings.get("permissions", {})
+    if not isinstance(permissions, dict):
+        raise NoAllowance(f"{path} at {where}: permissions is not an object")
+    if not isinstance(permissions.get("allow", []), list):
+        raise NoAllowance(f"{path} at {where}: permissions.allow is not a list")
+    return settings
+
+
+def difference(a, b, where):
+    """The first place where a and b differ as strictly typed JSON, or None.
+
+    true differs from 1 and 1 from 1.0; object key order doesn't count.
+    """
+    if type(a) is not type(b):
+        return where
+    if isinstance(a, dict):
+        for key in list(a) + [key for key in b if key not in a]:
+            inner = f"{where}.{key}" if where else key
+            if key not in a or key not in b:
+                return inner
+            found = difference(a[key], b[key], inner)
+            if found is not None:
+                return found
+        return None
+    if isinstance(a, list):
+        if len(a) != len(b):
+            return where
+        for i, (x, y) in enumerate(zip(a, b)):
+            found = difference(x, y, f"{where}[{i}]")
+            if found is not None:
+                return found
+        return None
+    return None if a == b else where
+
+
+def same(a, b):
+    return difference(a, b, "") is None
+
+
+def contains(values, value):
+    return any(same(item, value) for item in values)
+
+
+def entry_text(value):
+    return f"`{value}`" if isinstance(value, str) else factory_config.quote(value)
+
+
+def without_allow(settings, keep_empty):
+    """settings without permissions.allow; an emptied permissions stays only with keep_empty."""
+    result = dict(settings)
+    if "permissions" in result:
+        permissions = dict(result["permissions"])
+        permissions.pop("allow", None)
+        if permissions or keep_empty:
+            result["permissions"] = permissions
+        else:
+            del result["permissions"]
+    return result
+
+
+def appended_entries(path, old, new, allowed):
+    """The entries new appends to old, each one allowed (US6.1, US6.3)."""
+    old_allow = old.get("permissions", {}).get("allow", [])
+    new_allow = new.get("permissions", {}).get("allow", [])
+    for i, value in enumerate(old_allow):
+        if i < len(new_allow) and same(new_allow[i], value):
+            continue
+        if contains(new_allow, value):
+            raise NoAllowance(f"{path} reorders the existing entry {entry_text(value)}")
+        if i < len(new_allow) and len(new_allow) >= len(old_allow) and not contains(
+                old_allow, new_allow[i]):
+            raise NoAllowance(f"{path} changes the existing entry {entry_text(value)} to "
+                              f"{entry_text(new_allow[i])}")
+        raise NoAllowance(f"{path} removes the existing entry {entry_text(value)}")
+    appended = new_allow[len(old_allow):]
+    for i, value in enumerate(appended):
+        if contains(old_allow, value):
+            raise NoAllowance(f"{path} adds {entry_text(value)}, which is already present")
+        if contains(appended[:i], value):
+            raise NoAllowance(f"{path} adds {entry_text(value)} twice")
+        if not isinstance(value, str) or value not in allowed:
+            raise NoAllowance(f"{path} adds {entry_text(value)}, which upstream's applied "
+                              f"steps don't list")
+    changed = difference(without_allow(old, True),
+                         without_allow(new, "permissions" in old), "")
+    if changed is not None:
+        raise NoAllowance(f"{path} changes {changed or 'the whole file'} besides "
+                          f"permissions.allow")
+    if not appended:
+        raise NoAllowance(f"{path} adds no entry")
+    return appended
+
+
+def allowed_change(workspace, merge_base, head, permissions, config, update):
+    """(appended entries, short new pin) of a valid allowance; raise NoAllowance otherwise."""
+    new_pin = pin_at(workspace, head, "HEAD", update)
+    old_pin = pin_at(workspace, merge_base, "the merge base", update)
+    if not FULL_SHA.fullmatch(new_pin):
+        raise NoAllowance(f"new pin {factory_config.quote(new_pin)} is not a full "
+                          f"40-character SHA")
+    if not update.HEX.fullmatch(old_pin):
+        raise NoAllowance(f"old pin {factory_config.quote(old_pin)} is not hex")
+    try:
+        url = update.upstream_url(None, config)
+    except update.UpdateError as e:
+        raise NoAllowance(str(e)) from None
+    if url.startswith("-"):
+        raise NoAllowance(f"upstream_url {url} starts with -")
+    code, _ = git_ok(workspace, "fetch", "--no-tags", "--quiet", url, UPSTREAM_BRANCH)
+    if code != 0:
+        raise NoAllowance(f"cannot fetch {UPSTREAM_BRANCH} from {url}")
+    fetched = commit_of(workspace, "FETCH_HEAD")
+    if fetched is None:
+        raise NoAllowance(f"{UPSTREAM_BRANCH} from {url} is not a commit")
+    new = commit_of(workspace, new_pin)
+    if new is None or git_ok(workspace, "merge-base", "--is-ancestor", new, fetched)[0] != 0:
+        raise NoAllowance(f"new pin {new_pin} is not on upstream {UPSTREAM_BRANCH} from {url}")
+    old = commit_of(workspace, old_pin)
+    if old is None:
+        raise NoAllowance(f"old pin {old_pin} is not a commit after fetching "
+                          f"{UPSTREAM_BRANCH} from {url}")
+    short = new[:update.SHORT]
+    entries = changelog_at(workspace, new, update)
+    fresh = factory_changelog.new_entries(entries or [], changelog_at(workspace, old, update))
+    allowed = []
+    for entry in fresh:
+        if entry.malformed:
+            raise NoAllowance(f"malformed applied step in #{entry.pr} at upstream {short}: "
+                              f"{factory_config.quote(entry.malformed[0])}")
+        allowed += [value for kind, value in entry.applied if kind == "allow"]
+    before = settings_at(workspace, merge_base, permissions, "the merge base", update)
+    after = settings_at(workspace, head, permissions, "HEAD", update)
+    return appended_entries(permissions, before, after, allowed), short
+
+
+def update_allowance(workspace, merge_base, head, changes, permissions, config):
+    """The US6 allowance for the permission settings, or None when it isn't considered.
+
+    It is considered only when the branch changes both the pin and the
+    permission settings, each by its exact path; nothing is fetched otherwise.
+    Any failure is a reason, never an exception (fail closed).
+    """
+    update = allowance_names()
+    paths = [path for _, path in changes]
+    if update.PIN not in paths or permissions not in paths:
+        return None
+    try:
+        entries, short = allowed_change(workspace, merge_base, head, permissions, config,
+                                        update)
+    except NoAllowance as e:
+        return Allowance(permissions, None, None, one_line(str(e)))
+    except RecursionError:
+        return Allowance(permissions, None, None, f"{permissions} is nested too deeply")
+    return Allowance(permissions, entries, short, None)
 
 
 # ---- the checks --------------------------------------------------------------------
@@ -484,10 +764,20 @@ def fence(lines):
     return "`" * max(3, longest + 1)
 
 
-def hit_line(status, path, pattern):
+def hit_line(status, path, pattern, allowance=None):
+    """A hit's line; a factory-owned hit refused the US6 allowance names the reason."""
     if pattern is None:
+        if allowance is not None and allowance.reason is not None and path == allowance.path:
+            return (f"- {status} {path}: factory-owned (no applied-step allowance: "
+                    f"{allowance.reason})")
         return f"- {status} {path}: factory-owned"
     return f"- {status} {path}: matches protected pattern {pattern}"
+
+
+def allowed_line(allowance):
+    entries = ", ".join(f"`{entry}`" for entry in allowance.entries)
+    return (f"allowed: {allowance.path} adds {entries} "
+            f"(applied steps from upstream {allowance.short})")
 
 
 def hit_entry(path, pattern):
@@ -495,11 +785,13 @@ def hit_entry(path, pattern):
 
 
 def record_text(verdict, head, code, seconds, hits, output, flaky=None, reruns=None,
-                synced=None):
+                synced=None, allowance=None):
     """The record. flaky is (tests, attempts) on a flaky pass; reruns the ## Reruns lines.
 
     synced is the merge-time run's ## Summary line about the sync, else None.
+    allowance is the US6 Allowance when it was considered, else None.
     """
+    allowed = allowance is not None and allowance.reason is None
     passed = "passed" if code == 0 else "failed"
     changed = ", ".join(hit_entry(path, pattern) for _, path, pattern in hits) or "none"
     tail = output_lines(output)[-TAIL:]
@@ -512,6 +804,11 @@ def record_text(verdict, head, code, seconds, hits, output, flaky=None, reruns=N
         "## Summary",
         f"- Checks {passed}: exit {code} after {seconds:.1f} seconds.",
         f"- Protected paths changed: {changed}.",
+    ]
+    if allowed:
+        lines.append(f"- {allowance.path} only adds upstream's applied steps "
+                     f"(upstream {allowance.short}).")
+    lines += [
         f"- Commit {head[:7]}.",
     ]
     if synced is not None:
@@ -520,7 +817,10 @@ def record_text(verdict, head, code, seconds, hits, output, flaky=None, reruns=N
         lines.append(f"- Flaky tests: {', '.join(flaky[0])} "
                      f"(passed after {attempts_word(flaky[1])}).")
     lines += ["", "## Protected paths"]
-    lines += [hit_line(*hit) for hit in hits] or ["None."]
+    protected = [hit_line(*hit, allowance) for hit in hits]
+    if allowed:
+        protected.append(allowed_line(allowance))
+    lines += protected or ["None."]
     if reruns is not None:
         lines += [""] + reruns
     lines += ["", "## checks.sh", marks] + tail + [marks]
@@ -575,8 +875,11 @@ def decide(caller, jobs_dir, job, config, hosts_dir, project_root, env):
     shell = find_shell(env.get("PATH", ""), os.name == "nt", env.get("SystemRoot"))
     if shell is None:
         raise GateError("no POSIX shell: no bash found on PATH")
-    head, changes = branch_changes(workspace, base)
+    head, merge_base, changes = branch_changes(workspace, base)
     hits = protected_hits(changes, permissions, config["protected_paths"])
+    allowance = update_allowance(workspace, merge_base, head, changes, permissions, config)
+    if allowance is not None and allowance.reason is None:
+        hits = [hit for hit in hits if hit[1] != permissions]
     code, seconds, output, named = run_checks(shell, script, workspace, checks_environment)
 
     rerun_script = Path(project_root) / RERUN
@@ -593,7 +896,7 @@ def decide(caller, jobs_dir, job, config, hosts_dir, project_root, env):
     verdict = "PASS" if (code == 0 or flaky is not None) and not hits else "FAIL"
     factory_ledger.write_text(folder / log_name, log_text(output, attempts))
     factory_ledger.write_text(folder / record_name, record_text(
-        verdict, head, code, seconds, hits, output, flaky, reruns, synced))
+        verdict, head, code, seconds, hits, output, flaky, reruns, synced, allowance))
     reasons = []
     if code != 0 and flaky is None:
         reasons.append(f"checks exited {code}")
