@@ -31,6 +31,7 @@ factory/bin/factory_config.py
 factory/bin/factory_contract.py
 factory/bin/factory_forge.py
 factory/bin/factory_gate.py
+factory/bin/factory_health.py
 factory/bin/factory_hosts.py
 factory/bin/factory_ledger.py
 factory/bin/factory_limits.py

@@ -1,0 +1,389 @@
+"""Health: flag agent failures that repeat across jobs (spec 019, User Story 1).
+
+Health reads the agent-run logs and round files of the last `window` jobs that
+have an agent-run log, counts runs and failures per (who, kind), and prints a
+PATTERN line for each row with at least `min_count` failures in at least
+`min_jobs` jobs, or HEALTH: OK. A row whose pattern has a merged fix (a merged
+job whose issue body holds the pattern's marker) counts only the activity that
+started after that fix job ended; --all ignores fixes. It reads files only:
+never the forge, git or the host's run records, and it writes nothing.
+
+    python3 -B factory_health.py [--last N] [--json] [--all]
+
+Exit codes: 0 report printed, 1 configuration, adapter or job-file failure,
+2 usage error.
+"""
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import argparse
+import json
+import os
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+import factory_config
+import factory_hosts
+import factory_ledger
+
+TOOL = "factory_health"
+DEFAULTS = {"window": 30, "min_count": 3, "min_jobs": 2}
+VERDICTS = ("PASS", "CHANGES")
+GATES = ("PASS", "FAIL")
+NO_BUILDER = "builder/?"
+ESCAPE_WHO = "job/-"
+BODY = "## Body"
+COMMENTS = "## Comments"
+TIME = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(?:(Z)|([+-]\d{2}):?(\d{2}))$")
+
+
+class HealthError(Exception):
+    """A health failure. Its message is the one line to print."""
+
+
+def one_line(text):
+    return factory_config.one_line(text)
+
+
+def marker(who, kind):
+    """The pattern marker a fix's issue body holds (US3.1 writes it as a proposal's last line)."""
+    return f"<!-- factory-pattern: {who} {kind} -->"
+
+
+def parse_time(value):
+    """An ISO 8601 time with Z or a numeric offset and any fraction, as aware UTC, or None."""
+    if not isinstance(value, str):
+        return None
+    match = TIME.match(value)
+    if not match:
+        return None
+    base, fraction, zulu, hours, minutes = match.groups()
+    offset = "+00:00" if zulu else f"{hours}:{minutes}"
+    try:
+        moment = datetime.fromisoformat(base + offset)
+    except ValueError:
+        return None
+    if fraction:
+        moment = moment.replace(microsecond=int(fraction[:6].ljust(6, "0")))
+    return moment.astimezone(timezone.utc)
+
+
+# ---- settings ----------------------------------------------------------------
+
+def settings(config):
+    """window, min_count and min_jobs from the optional health setting, else the defaults."""
+    values = dict(DEFAULTS)
+    if "health" not in config:
+        return values
+    health = config["health"]
+    if not isinstance(health, dict):
+        raise HealthError(f"health must be an object, found {factory_config.quote(health)}")
+    for key in DEFAULTS:
+        if key in health:
+            value = health[key]
+            if not factory_ledger.is_int(value) or value < 1:
+                raise HealthError(one_line(f"health.{key} must be a positive integer, found "
+                                           f"{factory_config.quote(value)}"))
+            values[key] = value
+    return values
+
+
+# ---- counting ----------------------------------------------------------------
+
+@dataclass
+class Event:
+    """One counted run of a (who, kind): its job, whether it failed and when it started."""
+    who: str
+    kind: str
+    job: str
+    failed: bool
+    time: object
+
+
+def who_of(row, adapter):
+    agent = row.get("agent")
+    model = row.get("model")
+    short = factory_hosts.short_name(adapter, model) if model is not None else "-"
+    return f"{'-' if agent is None else agent}/{short}"
+
+
+def job_record(folder):
+    """The job record, or None when it can't be read."""
+    try:
+        return factory_ledger.read_record(folder)
+    except factory_ledger.Refusal:
+        return None
+
+
+def latest(rows):
+    """The row with the greatest start; a missing or unparseable start counts as earliest."""
+    def key(row):
+        moment = parse_time(row.get("start"))
+        return (moment is not None, moment or datetime.min.replace(tzinfo=timezone.utc))
+    return max(rows, key=key)
+
+
+def gate_rounds(job_dir):
+    """(round number, GATE value) for each round folder whose checks.md says PASS or FAIL."""
+    found = []
+    for folder in job_dir.glob("round-*"):
+        if not (factory_ledger.ROUND_FOLDER.match(folder.name) and folder.is_dir()):
+            continue
+        text = factory_ledger.file_text(folder / "checks.md")
+        gate = factory_ledger.header(text).get("GATE") if text is not None else None
+        if gate in GATES:
+            found.append((int(folder.name[len("round-"):]), gate))
+    return sorted(found)
+
+
+def has_feedback(job_dir):
+    try:
+        return any(factory_ledger.FEEDBACK_FILE.match(p.name) for p in job_dir.iterdir())
+    except OSError:
+        return False
+
+
+def job_events(job_dir, rows, adapter):
+    """Every counted run of one job, by the kinds of 019 US1.4."""
+    job_id = job_dir.name
+    record = job_record(job_dir)
+    started = parse_time(record.get("started_at")) if record is not None else None
+    events = []
+
+    def add(who, kind, failed, time):
+        events.append(Event(who, kind, job_id, bool(failed), time))
+
+    for row in rows:
+        who = who_of(row, adapter)
+        start = parse_time(row.get("start"))
+        required = row.get("required_file")
+        if required is not None:
+            add(who, "no-result", row.get("file_first_try") is not True, start)
+        add(who, "abnormal-end", row.get("end_kind") != "handback", start)
+        reply = row.get("reply_verdict")
+        if reply in VERDICTS and isinstance(required, str):
+            saved = factory_ledger.saved_verdict(job_dir / required)
+            add(who, "verdict-mismatch", saved is not None and saved != reply, start)
+        add(who, "denials", factory_ledger.count(row.get("denials")) >= 1, start)
+        add(who, "tool-errors", factory_ledger.count(row.get("tool_errors")) >= 1, start)
+        if row.get("agent") in factory_ledger.LOOKS:
+            seen = row.get("looked_at")
+            add(who, "looked-at-nothing", isinstance(seen, str) and seen.startswith("nothing"),
+                start)
+    for number, gate in gate_rounds(job_dir):
+        builders = [r for r in rows if r.get("agent") == "builder" and r.get("round") == number]
+        if builders:
+            builder = latest(builders)
+            add(who_of(builder, adapter), "gate-fail", gate == "FAIL",
+                parse_time(builder.get("start")))
+        else:
+            add(NO_BUILDER, "gate-fail", gate == "FAIL", started)
+    add(ESCAPE_WHO, "escapes", has_feedback(job_dir), started)
+    return events
+
+
+def window_jobs(jobs_dir, size):
+    """The last `size` job folders, by job id, that hold an agent-run log."""
+    folders = [f for f in factory_ledger.all_jobs(jobs_dir)
+               if (f / factory_ledger.AGENT_RUNS).exists()]
+    return folders[-size:]
+
+
+def read_window(folders):
+    """Each window job's folder and rows; an unreadable log is a failure naming the job."""
+    window = []
+    for folder in folders:
+        rows, problem = factory_ledger.read_runs(folder)
+        if problem:
+            raise HealthError(one_line(f"{folder.name}: {problem}"))
+        window.append((folder, rows))
+    return window
+
+
+# ---- merged fixes ------------------------------------------------------------
+
+@dataclass
+class Fix:
+    job: str
+    ended: object
+    ended_at: str
+    lines: frozenset
+
+
+def body_lines(text):
+    """The issue snapshot's ## Body section lines, trailing whitespace removed."""
+    lines = text.lstrip("﻿").splitlines()
+    stripped = [line.rstrip() for line in lines]
+    if BODY not in stripped:
+        return frozenset()
+    body = []
+    for line in stripped[stripped.index(BODY) + 1:]:
+        if line == COMMENTS:
+            break
+        body.append(line)
+    return frozenset(body)
+
+
+def merged_fixes(jobs_dir):
+    """Every merged job, in the window or not, with a readable end time and issue snapshot."""
+    fixes = []
+    for folder in factory_ledger.all_jobs(jobs_dir):
+        record = job_record(folder)
+        if record is None or record.get("stage") != "merged":
+            continue
+        ended = parse_time(record.get("ended_at"))
+        if ended is None:
+            continue
+        text = factory_ledger.file_text(folder / factory_ledger.SNAPSHOT)
+        if text is None:
+            continue
+        fixes.append(Fix(folder.name, ended, record["ended_at"], body_lines(text)))
+    return fixes
+
+
+def fix_for(fixes, who, kind):
+    """The latest-ending fix whose body quotes the (who, kind) marker, or None."""
+    line = f"> {marker(who, kind)}"
+    found = None
+    for fix in fixes:
+        if line in fix.lines and (found is None or fix.ended > found.ended):
+            found = fix
+    return found
+
+
+# ---- report ------------------------------------------------------------------
+
+def health_rows(events, fixes, limits):
+    """Every (who, kind) row with a counted run, sorted by failures, then who, then kind."""
+    groups = {}
+    for event in events:
+        groups.setdefault((event.who, event.kind), []).append(event)
+    rows = []
+    for (who, kind), items in groups.items():
+        fix = fix_for(fixes, who, kind)
+        if fix is not None:
+            items = [e for e in items if e.time is not None and e.time > fix.ended]
+            if not items:
+                continue
+        failures = sum(1 for e in items if e.failed)
+        jobs = sorted({e.job for e in items if e.failed})
+        rows.append({
+            "who": who,
+            "kind": kind,
+            "runs": len(items),
+            "failures": failures,
+            "rate": round(failures / len(items), 3),
+            "jobs": jobs,
+            "flagged": failures >= limits["min_count"] and len(jobs) >= limits["min_jobs"],
+            "fixed_at": fix.ended_at if fix is not None else None,
+            "fix_job": fix.job if fix is not None else None,
+        })
+    rows.sort(key=lambda row: (-row["failures"], row["who"], row["kind"]))
+    return rows
+
+
+def short_id(job_id):
+    return job_id.split("-", 1)[0]
+
+
+def pattern_line(row):
+    ids = ",".join(short_id(job) for job in row["jobs"])
+    return (f"PATTERN  {row['who']}  {row['kind']}  {row['failures']}/{row['runs']} runs  "
+            f"{len(row['jobs'])} jobs  {ids}")
+
+
+def text_lines(rows):
+    lines = [pattern_line(row) for row in rows if row["flagged"]]
+    return lines or ["HEALTH: OK"]
+
+
+def report(jobs_dir, config, adapter, last, use_fixes, env):
+    """The JSON report (019 US1.3) for the window."""
+    jobs_dir = Path(jobs_dir)
+    limits = settings(config)
+    if last is not None:
+        limits["window"] = last
+    window = read_window(window_jobs(jobs_dir, limits["window"]))
+    events = []
+    for folder, rows in window:
+        events += job_events(folder, rows, adapter)
+    fixes = merged_fixes(jobs_dir) if use_fixes else []
+    location = factory_hosts.run_records_location(adapter, jobs_dir.parent.parent, env)
+    return {
+        "window": limits["window"],
+        "thresholds": {"min_count": limits["min_count"], "min_jobs": limits["min_jobs"]},
+        "job_ids": [folder.name for folder, _ in window],
+        "run_records": location.as_posix() if location is not None else None,
+        "rows": health_rows(events, fixes, limits),
+    }
+
+
+# ---- command line ------------------------------------------------------------
+
+class Parser(argparse.ArgumentParser):
+    def __init__(self, *args, out=None, err=None, **kwargs):
+        self.out = out
+        self.err = err
+        super().__init__(*args, **kwargs)
+
+    def print_help(self, file=None):
+        super().print_help(file or self.out)
+
+    def error(self, message):
+        print(one_line(f"{TOOL}: {message}; {self.format_usage()}"), file=self.err)
+        sys.exit(2)
+
+
+def positive(text):
+    if not (text.isascii() and text.isdigit() and int(text) >= 1):
+        raise argparse.ArgumentTypeError(f"N must be a positive integer, found {text!r}")
+    return int(text)
+
+
+def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir=None,
+         adapter=None, env=None, out=None, err=None):
+    out = sys.stdout if out is None else out
+    err = sys.stderr if err is None else err
+    env = os.environ if env is None else env
+    parser = Parser(prog=TOOL, description="Health: flag failures that repeat across jobs.",
+                    allow_abbrev=False, out=out, err=err)
+    parser.add_argument("--last", type=positive, metavar="N",
+                        help="count the last N jobs instead of the configured window")
+    parser.add_argument("--json", action="store_true", help="print every row as JSON")
+    parser.add_argument("--all", action="store_true", help="ignore merged fixes")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as e:
+        return e.code
+    hosts_dir = factory_config.HOSTS_DIR if hosts_dir is None else hosts_dir
+    try:
+        config = factory_config.load(TOOL, shipped_path, local_path,
+                                     factory_config.HostRegistry(hosts_dir))
+        if adapter is None:
+            adapter = factory_hosts.load_adapter(config["host"], hosts_dir)
+        result = report(factory_ledger.JOBS_DIR if jobs_dir is None else jobs_dir, config,
+                        adapter, args.last, not args.all, env)
+    except (HealthError, factory_ledger.Refusal, factory_config.ConfigError,
+            factory_hosts.HostError) as e:
+        message = str(e)
+        if not message.startswith(f"{TOOL}: "):
+            message = f"{TOOL}: {message}"
+        print(one_line(message), file=err)
+        return 1
+    except Exception as e:  # constitution XII: one line, never a stack trace
+        print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
+        return 1
+    if args.json:
+        print(json.dumps(result, indent=2), file=out)
+    else:
+        for line in text_lines(result["rows"]):
+            print(line, file=out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
