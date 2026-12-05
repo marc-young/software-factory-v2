@@ -25,6 +25,7 @@ sys.path.insert(0, str(PRODUCT_DIR / "evals" / "bin"))
 import eval_cases
 import eval_prepare
 import factory_config
+import factory_hosts
 import factory_ledger
 import factory_route
 
@@ -331,8 +332,11 @@ class PrepareTest(unittest.TestCase):
     # ---- FR-002: nothing hints at the case -------------------------------
 
     def test_fr002_reviewer_definitions_never_mention_evals(self):
-        files = (sorted((PRODUCT_DIR / "factory" / "agents").glob("reviewer-*.md"))
-                 + sorted((PRODUCT_DIR / "claude" / "agents").glob("reviewer-*.md")))
+        definitions = sorted((PRODUCT_DIR / "factory" / "agents").glob("reviewer-*.md"))
+        render = factory_hosts.load_adapter(load_config()["host"]).declarations["render"]
+        # Until promotion the rendered folder is product/ plus the host folder without its dot.
+        rendered = PRODUCT_DIR / render["host_folder"].lstrip(".")
+        files = definitions + [rendered / render["agent_path"].format(name=path.stem) for path in definitions]
         self.assertGreaterEqual(len(files), 8)
         for path in files:
             with self.subTest(path=path.name):

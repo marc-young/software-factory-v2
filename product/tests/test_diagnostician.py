@@ -75,7 +75,9 @@ class RequirementTest(DiagnosticianTestCase):
     def test_fr007_rendered_file_grants_no_shell(self):
         adapter = factory_hosts.load_adapter(load_config()["host"])
         render = adapter.declarations["render"]
-        rendered = PRODUCT_DIR / "claude" / render["agent_path"].format(name="diagnostician")
+        # Until promotion the rendered folder is product/ plus the host folder without its dot.
+        rendered = (PRODUCT_DIR / render["host_folder"].lstrip(".")
+                    / render["agent_path"].format(name="diagnostician"))
         key = f"{render['agent_metadata']['tools']}: "
         line = next(l for l in rendered.read_text(encoding="utf-8").splitlines()
                     if l.startswith(key))
