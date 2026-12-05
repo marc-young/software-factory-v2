@@ -73,12 +73,14 @@ by its installed path (`.claude/...`, `factory/...`). Its test,
 not listed, a never-shipped file is listed or an entry is unsafe.
 
 The dashboard is one static page, `product/factory/dashboard.html`. To view
-the board with the fixture jobs, copy `product/factory/dashboard.html` and
-`product/tests/fixtures/dashboard/jobs/` into one temporary folder, run
+the board with the fixture jobs, copy `product/factory/dashboard.html`,
+`product/tests/fixtures/dashboard/jobs/` and
+`product/tests/fixtures/dashboard/limits.json` into one temporary folder, run
 `python3 -m http.server <port> --directory <that folder>` and open
 `/dashboard.html`. A click on a card (or Enter or Space on a focused card)
 opens the job's drawer; the fixture jobs include job and round files for
-checking it.
+checking it. The limits panel and the totals strip are on the board; the
+Trends view is at `/dashboard.html#trends`.
 
 The Job Ledger moves jobs: `python3 -B product/factory/bin/factory_ledger.py move <job> <stage>`.
 After a move is saved, moves post factory comments and set labels on the forge's issue and PR.
