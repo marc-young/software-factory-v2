@@ -31,6 +31,7 @@
     "meta": "agent-{id}.meta.json"
   },
   "prompt_wrappers": ["The coordinator sent a message while you were working:\n"],
+  "headless": ["claude", "-p", "{prompt}"],
   "render": {
     "host_folder": ".claude",
     "permissions_path": "settings.json",

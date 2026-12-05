@@ -18,6 +18,8 @@ from pathlib import Path
 
 HOSTS_DIR = Path(__file__).resolve().parent.parent / "hosts"
 RUN_RECORDS = "H8"
+HEADLESS_RUNS = "H13"
+PROMPT_PLACEHOLDER = "{prompt}"
 
 
 class HostError(Exception):
@@ -103,3 +105,21 @@ def run_records_location(adapter, project_root, env=None):
     if RUN_RECORDS not in adapter.capabilities:
         return None
     return Path(adapter.run_records_dir(project_root, env))
+
+
+def headless_command(adapter, prompt):
+    """The adapter's headless command (H13) for a prompt, as an argument list.
+
+    The adapter declares it under "headless": a non-empty array of non-empty
+    strings, one of which holds the {prompt} placeholder.
+    """
+    if HEADLESS_RUNS not in adapter.capabilities:
+        raise HostError(f"host {adapter.name} has no headless runs ({HEADLESS_RUNS})")
+    words = adapter.declarations.get("headless")
+    if (not isinstance(words, list) or not words
+            or not all(isinstance(word, str) and word for word in words)
+            or not any(PROMPT_PLACEHOLDER in word for word in words)):
+        raise HostError(f"host {adapter.name}: headless must be a non-empty array of non-empty "
+                        f"strings holding {PROMPT_PLACEHOLDER}, found "
+                        f"{json.dumps(words) if 'headless' in adapter.declarations else '(absent)'}")
+    return [word.replace(PROMPT_PLACEHOLDER, prompt) for word in words]

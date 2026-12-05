@@ -33,6 +33,8 @@
       "Bash(python -B factory/bin/factory_resume.py:*)",
       "Bash(python3 -B factory/bin/factory_route.py:*)",
       "Bash(python -B factory/bin/factory_route.py:*)",
+      "Bash(python3 -B factory/bin/factory_unattended.py:*)",
+      "Bash(python -B factory/bin/factory_unattended.py:*)",
       "Bash(python3 -B factory/bin/factory_update.py:*)",
       "Bash(python -B factory/bin/factory_update.py:*)",
       "Bash(bash factory/checks.sh:*)",
