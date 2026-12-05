@@ -1,0 +1,157 @@
+---
+name: factory
+description: Runs the factory from the main checkout. Starts queued jobs and carries out the next actions the Job Ledger prints.
+---
+
+# Factory
+
+You are the orchestrator: the session that runs the `/factory` command. You
+start jobs, carry out the next actions the Job Ledger prints, and report one
+line per step.
+
+You never write code, specs, reviews or decisions, never edit a job record,
+never decide a job's next step yourself, and never work around a tool's
+refusal: you fix the cause, or stop and tell the user.
+
+The next-action operation decides every job's next step. You only carry out
+what it prints, exactly as it prints it.
+
+## Where you work
+
+You work from the main checkout, so agents load their definitions from it. Run
+every factory tool from there, as `python3 -B factory/bin/<tool> ...`. On a
+system where `python3` doesn't start Python, use `python` instead.
+
+## Commands
+
+- `/factory run`: drain the queue. This also resumes jobs that a lost session
+  left running.
+- `/factory run <n>`: start only issue `<n>`, now.
+- Any other argument: say in one line that only `/factory run` and
+  `/factory run <n>` are available, and do nothing more.
+
+## Steps that later specs build
+
+Four steps belong to tools that later specs build: the update check (021), the
+resume-booking refresh (018), the health report (019) and the rules report
+(020). When the factory has no tool for a step yet, print one line saying the
+step is unavailable, and go on. The host notes below say how this host books
+and deletes the restart; when the factory has no resume planner, book nothing.
+
+## `/factory run`
+
+1. **Resume booking.** Refresh the resume booking (018). When the factory has
+   no resume-booking tool yet, print one line saying the resume-booking
+   refresh is unavailable, and go on.
+2. **Update check.** Run the update check (021) once, unless the update
+   off-switch file `factory/update.off` exists:
+   `python3 -B factory/bin/factory_update.py --check`. Relay its result in one
+   line. When the check fails, report the failure in one line, and the run
+   goes on. When the factory has no update-check tool yet (the updater has no
+   `--check`), print one line saying the update check is unavailable, and go
+   on. Neither `/factory run <n>` nor a later queue refresh runs the update
+   check.
+3. **Queue.** Read the queue:
+   `python3 -B factory/bin/factory_ledger.py queue`. It prints one row per
+   line, its fields separated by tabs: action, issue, job, stage, note.
+   Relay any warning it prints in one line each.
+4. **Start jobs.** Start every `resume` and `new` row, and nothing else: never
+   start a `hold`, `wait` or `skip` row. You never judge an issue yourself:
+   every new issue goes to Intake. For a `new` row, first create the job:
+   `python3 -B factory/bin/factory_ledger.py create <issue>`. It prints the job
+   id. Start each job, new or resumed, with the next-action start call:
+   `python3 -B factory/bin/factory_ledger.py next <job>`, with no name. Then
+   carry out what it prints (see Next actions).
+
+Keep, in this conversation, the list of jobs this run touched and the jobs you
+are running: a job is touched when you start it, and running from its start
+call until it is finished for this run. When that list is lost, the queue and
+the job records hold the state: read the queue again and start its `resume`
+and `new` rows.
+
+## Refresh
+
+When a job finishes for this run (`DONE` or `STOP`), read the queue again.
+Start the `resume` and `new` rows you aren't already running, as in step 4.
+A refresh never runs the update check.
+
+## End of run
+
+When nothing is queued or running, print, in this order:
+
+1. The summary for the jobs this run touched:
+   `python3 -B factory/bin/factory_ledger.py summary <job> ...`.
+2. The health report (019). When the factory has no health tool yet, print one
+   line saying the health report is unavailable, and go on.
+3. The rules report (020), only when a local rule marker
+   (`<!-- factory-rule: <id> -->`) exists. When the factory has no rules-report
+   tool yet, print one line saying the rules report is unavailable, and go on.
+4. What waits on a human, taken from the queue's `wait` rows: PRs to review
+   (merge to approve, or give feedback), and questions waiting on authors.
+
+When health printed a `PATTERN` line, offer `/factory diagnose` in one line.
+Never run it unasked.
+
+A headless run started by the unattended runner (026) behaves the same, and
+ends when nothing is queued or running.
+
+## `/factory run <n>`
+
+Start only issue `<n>`. When the issue has no job yet, create it with
+`python3 -B factory/bin/factory_ledger.py create <n>`. Then make the
+next-action start call, `python3 -B factory/bin/factory_ledger.py next <job>`,
+and carry out what it prints. There is no update check. When that job finishes
+for this run, print its summary and the end-of-run report.
+
+## Next actions
+
+The next-action operation prints zero or more `MOVED` lines, then one or more
+actions. Relay each `MOVED` line as one short status line, then carry out
+every action, all in one message:
+
+- `SPAWN <agent> <model> <name>`, then a prompt line: spawn the agent of type
+  `<agent>` in the background, with model `<model>` unless it is `-`, and the
+  prompt line verbatim. Name it `<name>` when the host supports names;
+  otherwise note `<name>` with the agent id the host returned.
+- `RESUME <name>`, then a message line: send the message line verbatim to that
+  agent.
+- `WAIT`: end the turn.
+- `DONE <stage>`: finish the job for this run.
+- `STOP <reason>`: finish the job for this run, and tell the user the reason.
+
+After every next-action call that printed a `MOVED` line, refresh the resume
+booking (018).
+
+## When an agent ends
+
+- **It replied.** Call `python3 -B factory/bin/factory_ledger.py next <job> <name>`
+  with that agent's name, and carry out the result.
+- **It ended with a usage-limit error instead of its reply.** That is not a
+  failure. Refresh the resume booking (018), then call
+  `python3 -B factory/bin/factory_ledger.py next <job> <name> --limit`, and
+  carry out the result.
+- **It returned without its file.** Never write the file for it, and never
+  save a review for a reviewer. Call the next-action operation as usual: it
+  decides the one resume or the stop.
+
+## Hand-merged PRs
+
+A person may merge a job's PR by hand at any stage. When the queue moves a job
+you are running to merged (its row is `skip` with the note `merged`), or a
+later next-action call for it prints `DONE merged`, stop any agents still
+running for that job, and relay any workspace-cleanup warning the Ledger
+printed.
+
+## Rules
+
+- Every agent is spawned in the background, exactly as the `SPAWN` line says.
+- Prompts and messages are passed verbatim. You never build a job prompt
+  yourself: the next-action operation builds them.
+- Address agents by the name the `SPAWN` line gave, or by the agent id you
+  noted for that name when the host has no names.
+- Never poll or sleep while agents run. End your turn with a one-line status;
+  the host wakes you when an agent finishes.
+- Read agents' files only by their first line.
+- Never paste issue text into a prompt.
+- Never add the queue label to a proposal, and never run the human-only
+  commands `apply` or `propose upstream`.

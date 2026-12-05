@@ -63,6 +63,10 @@ The product tests also check every portable agent definition against the agent
 contract in `product/factory/bin/factory_contract.py`. Run that check on its
 own with `python3 -B product/factory/bin/factory_contract.py`.
 
+The orchestrator's portable definition is `product/factory/agents/factory.md`,
+rendered to `product/claude/skills/factory/SKILL.md`; its rules are checked by
+`tests.test_orchestrator`.
+
 The shipping manifest `product/factory/manifest.txt` lists every shipped file
 by its installed path (`.claude/...`, `factory/...`). Its test,
 `tests.test_manifest`, fails when a listed file is missing, a shipped file is
