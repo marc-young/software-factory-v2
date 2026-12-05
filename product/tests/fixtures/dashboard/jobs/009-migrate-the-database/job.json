@@ -19,7 +19,7 @@
         "name": "Tests",
         "metrics": {"tests added": 4, "coverage": [640, 1000]},
         "card": ["tests added", "coverage"],
-        "breakdown": {}
+        "breakdown": {"unit": 3, "integration": 1}
       },
       {
         "name": "Factory",
@@ -29,6 +29,7 @@
       }
     ]
   },
+  "metrics_error": "metrics script: exit 2: coverage report <coverage.xml> not found",
   "started_at": "2026-12-01T06:00:00Z",
   "ended_at": null,
   "next": {"running": [], "live": [], "resumed": [], "cause": "the round limit is reached"}

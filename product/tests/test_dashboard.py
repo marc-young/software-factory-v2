@@ -1,9 +1,11 @@
-"""Tests for the dashboard's board (spec 017 User Story 1, FR-001, FR-006, FR-007).
+"""Tests for the dashboard's board and job drawer (spec 017 User Stories 1 and 2,
+FR-001, FR-002, FR-006, FR-007).
 
 The page and the fixture jobs are copied into a temporary folder and served
 with http.server on a free local port. The gate has no JS runtime, so these
-tests check the page's structure, its column table and the fixtures; the
-rendered board is checked in a browser by UI review (ADR 0037). Nothing is
+tests check the page's structure, its column and drawer tables and the
+fixtures; the rendered board and drawer are checked in a browser by UI review
+(ADR 0037, ADR 0041). Nothing is
 written into the workspace, and no real job folder, host or forge is touched.
 """
 
@@ -44,6 +46,25 @@ COLUMNS = [
 
 COLUMNS_BLOCK = re.compile(
     r'<script type="application/json" id="board-columns">(.*?)</script>', re.S)
+DRAWER_BLOCK = re.compile(
+    r'<script type="application/json" id="drawer-files">(.*?)</script>', re.S)
+
+# US2 requirements 5 and 6: the drawer's file order and the tone words.
+JOB_FILES = ["issue.md", "intake.md", "spec.md", "build.md", "decision.md", "rejection.md"]
+EARLIER_FILES = ["intake", "feedback"]
+ROUND_FILES = [
+    ("checks.md", "gate"),
+    ("review-code.md", "code"),
+    ("review-security.md", "security"),
+    ("review-ux.md", "ux"),
+    ("review-ui.md", "ui"),
+    ("merge-checks.md", "merge gate"),
+]
+TONES = {
+    "good": ["PASS", "APPROVE", "READY", "ACCEPT"],
+    "warning": ["CHANGES", "NEEDS-INFO"],
+    "stop": ["ESCALATE", "REJECTED", "BLOCKED", "FAIL", "REJECT"],
+}
 # A URL that leaves the serving origin: a scheme or a protocol-relative //.
 EXTERNAL = r"""\s*['"]?\s*(?:[a-z][a-z0-9+.-]*:|//)"""
 EXTERNAL_REFS = [
@@ -70,6 +91,34 @@ def fixture_records():
         except ValueError:
             continue
     return records
+
+
+def fixture_markdown():
+    """Every markdown file in the fixture jobs, as paths."""
+    return sorted(FIXTURE_JOBS.glob("*/*.md")) + sorted(FIXTURE_JOBS.glob("*/round-*/*.md"))
+
+
+def first_line_tone(text):
+    """The tone of a first line, as the page decides it: the first listed whole token."""
+    lines = text.lstrip("﻿").splitlines() or [""]
+    for token in re.findall(r"[A-Za-z-]+", lines[0]):
+        for tone, words in TONES.items():
+            if token in words:
+                return tone
+    return None
+
+
+def media_block(page, query):
+    """The text inside the first @media rule whose condition matches query."""
+    match = re.search(r"@media[^{]*" + query + r"[^{]*\{", page)
+    if match is None:
+        return None
+    depth = 1
+    for i in range(match.end(), len(page)):
+        depth += {"{": 1, "}": -1}.get(page[i], 0)
+        if depth == 0:
+            return page[match.end():i]
+    return None
 
 
 class DashboardTest(unittest.TestCase):
@@ -189,6 +238,84 @@ class DashboardTest(unittest.TestCase):
         self.assertTrue(any(str(r.get("pr_url", "")).startswith("https://") for r in records))
         self.assertTrue(any(isinstance(r.get("cost_usd"), float) for r in records))
         self.assertTrue(any(r.get("started_at") and r.get("ended_at") for r in records))
+
+    # User Story 2: the job drawer.
+
+    def drawer_files(self):
+        match = DRAWER_BLOCK.search(self.page)
+        self.assertIsNotNone(match, "no drawer-files JSON block")
+        return json.loads(match.group(1))
+
+    def test_drawer_table_orders_the_files_and_lists_the_tones(self):
+        table = self.drawer_files()
+        self.assertEqual(table["job"], JOB_FILES)
+        self.assertEqual(table["earlier"], EARLIER_FILES)
+        self.assertEqual([(r["file"], r["label"]) for r in table["round"]], ROUND_FILES)
+        self.assertEqual(table["tones"], TONES)
+
+    def test_cards_open_a_modal_drawer_that_escape_closes(self):
+        self.assertRegex(self.page, r'<article class="card[^"]*"[^>]*\btabindex="0"')
+        self.assertRegex(self.page, r'<article class="card[^"]*"[^>]*\brole="button"')
+        self.assertRegex(self.page, r'<[a-z]+\b[^>]*\brole="dialog"[^>]*\baria-modal="true"')
+        self.assertRegex(self.page, r"""\.key\s*===\s*["']Escape["']""")
+        self.assertRegex(self.page, r"""\.key\s*===\s*["'] ["']""")
+        self.assertRegex(self.page, r"""\.key\s*===\s*["']Enter["']""")
+
+    def test_drawer_sits_outside_the_board(self):
+        board = re.search(r'<main[^>]*id="board"[^>]*></main>', self.page)
+        self.assertIsNotNone(board, "the board is not an empty <main> filled by the script")
+        self.assertRegex(self.page, r'id="drawer"[^>]*\brole="dialog"')
+
+    def test_phone_width_media_query_has_a_drawer_rule(self):
+        block = media_block(self.page, r"max-width:\s*600px")
+        self.assertIsNotNone(block, "no 600px media query")
+        self.assertRegex(block, r"\.drawer[\w-]*\s*[,{]")
+
+    def test_served_listings_show_the_fixture_job_and_round_files(self):
+        for path in fixture_markdown():
+            folder = path.parent.relative_to(FIXTURE_JOBS).as_posix()
+            listing = self.get(f"jobs/{folder}/")
+            self.assertIn(f'href="{path.name}"', listing, path)
+
+    def test_fixtures_cover_every_drawer_file_and_tone(self):
+        names = {p.name for p in FIXTURE_JOBS.glob("*/*.md")}
+        self.assertLessEqual(set(JOB_FILES), names)
+        for prefix in EARLIER_FILES:
+            self.assertTrue(any(re.fullmatch(prefix + r"-\d+\.md", n) for n in names), prefix)
+        round_names = {p.name for p in FIXTURE_JOBS.glob("*/round-*/*.md")}
+        self.assertLessEqual({name for name, _ in ROUND_FILES}, round_names)
+        complete = [folder for folder in FIXTURE_JOBS.glob("*/round-*")
+                    if {name for name, _ in ROUND_FILES} <= {p.name for p in folder.iterdir()}]
+        self.assertTrue(complete, "no round with all six round files")
+        tones = {first_line_tone(p.read_text(encoding="utf-8")) for p in fixture_markdown()}
+        self.assertEqual(tones, {"good", "warning", "stop", None})
+        first_lines = {p.read_text(encoding="utf-8").splitlines()[0] for p in fixture_markdown()}
+        for line in ["DECISION: ACCEPT", "DECISION: NEEDS-INFO", "VERDICT: PASS", "VERDICT: CHANGES",
+                     "GATE: PASS", "APPROVE", "ESCALATE", "REJECTED"]:
+            self.assertIn(line, first_lines)
+        for pattern in [r"STATUS: READY \(round \d+\)", r"STATUS: BLOCKED \(round \d+\)", r"GATE: FAIL\b.*"]:
+            self.assertTrue(any(re.fullmatch(pattern, line) for line in first_lines), pattern)
+
+    def test_fixtures_have_a_metrics_error_and_a_breakdown(self):
+        records = fixture_records().values()
+        self.assertTrue(any(isinstance(r.get("metrics_error"), str) and r["metrics_error"].strip()
+                            for r in records))
+        self.assertTrue(any(group.get("breakdown")
+                            for r in records for group in (r.get("metrics") or {}).get("groups", [])))
+        self.assertTrue(any(not r.get("metrics") and not r.get("metrics_error") for r in records))
+
+    def test_fixtures_have_an_html_hazard_markdown_file(self):
+        texts = [p.read_text(encoding="utf-8") for p in fixture_markdown()]
+        self.assertTrue(any("<script>" in t and "onerror=" in t and "](javascript:" in t for t in texts))
+
+    def test_fixtures_have_rich_markdown_with_a_late_summary(self):
+        texts = [p.read_text(encoding="utf-8") for p in fixture_markdown()]
+        late = [t for t in texts if "\n## Summary" in t
+                and re.search(r"^## (?!Summary)", t.split("\n## Summary")[0], re.M)]
+        self.assertTrue(late, "no file whose ## Summary is not its first section")
+        joined = "\n".join(texts)
+        for pattern in [r"^#{1,6} ", r"^- ", r"^\d+\. ", r"^> ", r"^```", r"\]\(https://"]:
+            self.assertRegex(joined, re.compile(pattern, re.M))
 
 
 if __name__ == "__main__":
