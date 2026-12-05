@@ -37,6 +37,7 @@ NEVER_LISTED = frozenset({
     ".gitignore",           # ignore entries are project-owned (022 US1.3)
     "CHANGELOG.md",         # the changelog is never shipped
     "factory/limits.json",  # the limits recorder's runtime snapshot
+    "factory/resume.off",   # the restart off-switch, a local file
 })
 
 
