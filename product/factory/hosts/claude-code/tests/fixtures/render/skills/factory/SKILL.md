@@ -31,3 +31,23 @@ A booking lives only in this session: closing the session cancels it.
 
 On a host without scheduled prompts (no H10), book nothing, and say once per
 run: "Automatic restart is unavailable: this host can't schedule a prompt."
+
+## Host notes: spawning, messaging and stopping agents
+
+- **Spawn**: for a `SPAWN <agent> <model> <name>` line, call the `Agent` tool
+  with `subagent_type` set to `<agent>`, `name` set to `<name>`, `prompt` set
+  to the prompt line verbatim, and `run_in_background` set to `true`. Set
+  `model` to `<model>` unless it is `-`; for `-`, leave `model` out, so the
+  agent's own model applies. Send every spawn and message of one next-action
+  output as tool calls in one message. The host names agents, so address each
+  one by its `<name>`.
+- **Message a live agent**: for a `RESUME <name>` line, call `SendMessage`
+  with `to` set to `<name>` and `message` set to the message line verbatim.
+- **Stop a running agent**: call `TaskStop` with the task id the `Agent` tool
+  returned for that agent's spawn.
+- **Wait**: end the turn. The host wakes you with a notification when a
+  background agent finishes, carrying its result.
+- **Usage-limit end**: an agent that hit the usage limit finishes with an
+  error result about the usage limit (for example "You've hit your limit" or
+  "usage limit reached", often with a reset time) instead of its one reply
+  line. Treat it as a usage-limit end, not a failure.
