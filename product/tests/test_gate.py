@@ -1365,7 +1365,7 @@ class GateTest(unittest.TestCase):
         names = ", ".join(f"`{e}`" for e in entries)
         return f"allowed: {PERMS} adds {names} (applied steps from upstream {self.new_pin[:7]})"
 
-    def assert_allowed(self, *entries):
+    def assert_update_allowed(self, *entries):
         code, out, err = self.run_gate()
         self.assertEqual((code, err), (0, ""), out)
         self.assertTrue(out.startswith("GATE: PASS"), out)
@@ -1417,27 +1417,27 @@ class GateTest(unittest.TestCase):
     def test_us6_1_appending_upstreams_applied_steps_passes(self):
         self.make_upstream()
         self.update_branch(self.settings(["Old(a)", "Old(b)", "New(x)", "New(y)"]))
-        self.assert_allowed("New(x)", "New(y)")
+        self.assert_update_allowed("New(x)", "New(y)")
 
     def test_us6_1_creating_permissions_and_allow_from_an_empty_object_passes(self):
         self.make_upstream(base_perms="{}\n")
         self.update_branch('{\n  "permissions": {\n    "allow": ["New(y)", "New(x)"]\n  }\n}\n')
-        self.assert_allowed("New(y)", "New(x)")
+        self.assert_update_allowed("New(y)", "New(x)")
 
     def test_us6_1_creating_allow_inside_existing_permissions_passes(self):
         self.make_upstream(base_perms='{"permissions": {"deny": []}}\n')
         self.update_branch('{"permissions": {"deny": [], "allow": ["New(x)"]}}\n')
-        self.assert_allowed("New(x)")
+        self.assert_update_allowed("New(x)")
 
     def test_us6_1_appending_only_the_listed_values_not_yet_present_passes(self):
         self.make_upstream(base_perms=self.settings(["Old(a)", "New(x)"]))
         self.update_branch(self.settings(["Old(a)", "New(x)", "New(y)"]))
-        self.assert_allowed("New(y)")
+        self.assert_update_allowed("New(y)")
 
     def test_us6_1_a_missing_changelog_at_the_old_pin_makes_every_entry_new(self):
         self.make_upstream(old_log="")
         self.update_branch(self.settings(["Old(a)", "Old(b)", "New(x)"]))
-        self.assert_allowed("New(x)")
+        self.assert_update_allowed("New(x)")
 
     def test_us6_1_entries_already_at_the_old_pin_are_not_allowed(self):
         self.make_upstream(base_perms="{}\n")
@@ -1458,7 +1458,7 @@ class GateTest(unittest.TestCase):
         self.update_branch(self.settings(["Old(a)", "Old(b)", "New(x)"]))
         calls = self.recorded_git()
         with mock.patch.object(factory_update, "DEFAULT_UPSTREAM", str(self.upstream)):
-            self.assert_allowed("New(x)")
+            self.assert_update_allowed("New(x)")
         fetches = [args for args in calls if args[0] == "fetch"]
         self.assertEqual(fetches, [("fetch", "--no-tags", "--quiet", str(self.upstream), "main")])
 
@@ -1467,7 +1467,7 @@ class GateTest(unittest.TestCase):
         self.update_branch(self.settings(["Old(a)", "Old(b)", "New(x)"]))
         calls = self.recorded_git()
         with mock.patch.object(factory_update, "DEFAULT_UPSTREAM", str(self.dir / "nowhere")):
-            self.assert_allowed("New(x)")
+            self.assert_update_allowed("New(x)")
         self.assertIn(("fetch", "--no-tags", "--quiet", str(self.upstream), "main"), calls)
 
     def test_us6_2_a_short_or_non_hex_new_pin_gets_no_allowance(self):
@@ -1523,7 +1523,7 @@ class GateTest(unittest.TestCase):
             return entries
 
         with mock.patch.object(factory_changelog, "parse", side_effect=patched) as parse:
-            self.assert_allowed("Patched(z)")
+            self.assert_update_allowed("Patched(z)")
         self.assertEqual(parse.call_count, 2)
 
     # US6.3
@@ -1566,7 +1566,7 @@ class GateTest(unittest.TestCase):
         self.make_upstream()
         self.update_branch('{"level":1,"flag":true,\r\n"permissions":{"deny":[],"allow":'
                            '["Old(a)","Old(b)","New(x)"]}}')
-        self.assert_allowed("New(x)")
+        self.assert_update_allowed("New(x)")
 
     # US6.4
 
