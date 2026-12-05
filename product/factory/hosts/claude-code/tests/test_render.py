@@ -1,9 +1,11 @@
 """Conformance tests for rendering with the Claude Code adapter (spec 024 US1).
 
 They render the shared neutral fixture definitions (product/tests/fixtures/
-definitions/) with the shipped adapter and the shipped `models` into a
-temporary target, and compare each file byte for byte with
-fixtures/render/<path>. They never touch the real .claude/ folder.
+definitions/) with the shipped adapter and the neutral models the conformance
+suite uses (model-small, model-medium, model-large) into a temporary target.
+The byte-for-byte comparison with fixtures/render/ is the conformance suite's
+(product/tests/test_host_conformance.py, ADR 0056). They never touch the real
+.claude/ folder.
 """
 
 import sys
@@ -26,6 +28,7 @@ sys.path.insert(0, str(HOSTS_DIR.parent / "bin"))
 
 import factory_render
 
+NEUTRAL_MODELS = {"small": "model-small", "medium": "model-medium", "large": "model-large"}
 AGENT_KEYS = ["name", "description", "tools", "model", "hooks"]
 SKILL_KEYS = ["name", "description"]
 
@@ -51,12 +54,14 @@ class TestCase(unittest.TestCase):
         target = tmp / "target" if target is None else target
         project = tmp / "project"
         project.mkdir()
+        local = tmp / "config.local.json"
+        local.write_text(json.dumps({"models": NEUTRAL_MODELS}), encoding="utf-8", newline="\n")
         err = io.StringIO()
         code = factory_render.render(
             definitions_dir=DEFINITIONS,
             target=target,
             check=check,
-            local_path=tmp / "config.local.json",
+            local_path=local,
             hosts_dir=hosts_dir,
             project_root=project,
             out=io.StringIO(),
@@ -67,22 +72,12 @@ class TestCase(unittest.TestCase):
 
 
 class RenderTest(TestCase):
-    def test_us1_rendered_files_match_the_expected_files(self):
-        code, err, target = self.render()
-        self.assertEqual((code, err), (0, ""))
-        rendered = sorted(p.relative_to(target) for p in target.rglob("*") if p.is_file())
-        expected = sorted(p.relative_to(EXPECTED) for p in EXPECTED.rglob("*") if p.is_file())
-        self.assertEqual(rendered, expected)
-        for relative in expected:
-            with self.subTest(file=str(relative)):
-                self.assertEqual((target / relative).read_bytes(), (EXPECTED / relative).read_bytes())
-
     def test_us1_1_reviewer_code(self):
         _, _, target = self.render()
         text = (target / "agents" / "reviewer-code.md").read_text(encoding="utf-8")
         self.assertIn("\nname: reviewer-code\n", text)
         self.assertIn("\ntools: Read, Grep, Glob, Bash\n", text)
-        self.assertIn("\nmodel: sonnet\n", text)
+        self.assertIn("\nmodel: model-medium\n", text)
         source = (DEFINITIONS / "reviewer-code.md").read_text(encoding="utf-8")
         self.assertTrue(text.endswith(source.split("---\n", 2)[2]))
 

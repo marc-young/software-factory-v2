@@ -59,6 +59,17 @@ Host-loaded files are rendered from the portable definitions with
 `python3 -B product/factory/bin/factory_render.py --target product/claude`;
 the freshness check (`--check`) runs in the product tests.
 
+The host adapter conformance suite checks every adapter in
+`product/factory/hosts/` and the test-only fixture adapter in
+`product/tests/fixtures/hosts/` (declarations, render, run log, limits), with
+`cd product && python3 -B -m unittest tests.test_host_conformance`; a new
+adapter must pass it.
+The host-terms check fails on any host term of the active adapter in a core
+file (everything under `product/factory/bin/`, `product/factory/agents/` and
+`product/tests/`, plus `product/factory/dashboard.html`; never the adapters,
+the rendered files, the shipped config, the manifest, docs or evals), with
+`cd product && python3 -B -m unittest tests.test_host_terms`.
+
 The product tests also check every portable agent definition against the agent
 contract in `product/factory/bin/factory_contract.py`. Run that check on its
 own with `python3 -B product/factory/bin/factory_contract.py`.

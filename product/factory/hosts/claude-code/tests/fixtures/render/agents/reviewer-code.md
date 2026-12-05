@@ -3,7 +3,7 @@
 name: reviewer-code
 description: Reviews a job's code changes against its spec. A fixture definition.
 tools: Read, Grep, Glob, Bash
-model: sonnet
+model: model-medium
 ---
 
 You review one job's branch.

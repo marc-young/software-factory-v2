@@ -31,6 +31,19 @@ PREPARE = "python3 -B evals/bin/eval_prepare.py"
 UNAVAILABLE = "print one line saying the {} is unavailable, and go on"
 
 
+def rendered_orchestrator():
+    """The committed rendered orchestrator: product/, the host folder without its dot, the entry point."""
+    with tempfile.TemporaryDirectory() as tmp:
+        config = factory_config.load(
+            "test_orchestrator", None, Path(tmp) / "config.local.json",
+            factory_config.HostRegistry(factory_hosts.HOSTS_DIR),
+        )
+    render = factory_hosts.load_adapter(config["host"]).declarations["render"]
+    path = (PRODUCT_DIR / render["host_folder"].lstrip(".")
+            / render["entry_point_path"].format(name=factory_render.ORCHESTRATOR))
+    return path.read_text(encoding="utf-8")
+
+
 class OrchestratorTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -165,9 +178,7 @@ class OrchestratorTest(unittest.TestCase):
         self.assertNotIn("--save", evals)
 
     def test_023_us2_4_rendered_skill_has_the_eval_section(self):
-        rendered = factory_contract.normalize(
-            (PRODUCT_DIR / "claude" / "skills" / "factory" / "SKILL.md").read_text(
-                encoding="utf-8"))
+        rendered = factory_contract.normalize(rendered_orchestrator())
         self.assertIn(self.section("## `/factory eval reviewers`"), rendered)
 
     def test_diagnose_is_a_command(self):
@@ -269,9 +280,7 @@ class OrchestratorTest(unittest.TestCase):
                            "to its first blank line.")
 
     def test_us3_7_rendered_orchestrator_runs_no_human_only_command(self):
-        rendered = factory_contract.normalize(
-            (PRODUCT_DIR / "claude" / "skills" / "factory" / "SKILL.md").read_text(
-                encoding="utf-8"))
+        rendered = factory_contract.normalize(rendered_orchestrator())
         for text in (self.text, rendered):
             self.assertNotIn("factory_diagnosis.py propose-upstream", text)
             self.assertIsNone(re.search(r"\b[Rr]un `[^`]*factory_diagnosis\.py apply", text))

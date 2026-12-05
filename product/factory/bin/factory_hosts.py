@@ -4,6 +4,8 @@ An adapter is a folder under factory/hosts/<name>/ holding its declarations in
 adapter.json and, when it supports run records (H8), a run_log.py whose
 read_run_log(project_root, env) returns (records, warnings) and whose
 run_records_dir(project_root, env) returns the folder those records come from.
+When it supports usage-limit data (H9), a limits_status.py whose translate(text)
+turns the host's raw limits data into neutral windows, {"short": ..., "long": ...}.
 """
 
 import sys
@@ -18,7 +20,10 @@ from pathlib import Path
 
 HOSTS_DIR = Path(__file__).resolve().parent.parent / "hosts"
 RUN_RECORDS = "H8"
+LIMITS_DATA = "H9"
 HEADLESS_RUNS = "H13"
+RUN_LOG_MODULE = "run_log"
+LIMITS_MODULE = "limits_status"
 PROMPT_PLACEHOLDER = "{prompt}"
 
 
@@ -33,6 +38,7 @@ class Adapter:
     capabilities: frozenset
     read_run_log: object = None
     run_records_dir: object = None
+    translate_limits: object = None
 
 
 @dataclass
@@ -53,17 +59,25 @@ def load_adapter(name, hosts_dir=HOSTS_DIR):
         raise HostError(f"{folder / 'adapter.json'}: {' '.join(str(e).split())}") from None
     if "short_name" in declarations:
         check_short_name(declarations["short_name"], folder / "adapter.json")
-    read_run_log = run_records_dir = None
-    module_file = folder / "run_log.py"
-    if module_file.is_file():
-        spec = importlib.util.spec_from_file_location(f"factory_host_{name}_run_log", module_file)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
-        read_run_log = module.read_run_log
-        run_records_dir = module.run_records_dir
-    return Adapter(name, declarations, frozenset(declarations.get("capabilities", ())), read_run_log,
-                   run_records_dir)
+    run_log_module = load_module(folder, RUN_LOG_MODULE)
+    limits_module = load_module(folder, LIMITS_MODULE)
+    return Adapter(name, declarations, frozenset(declarations.get("capabilities", ())),
+                   getattr(run_log_module, "read_run_log", None),
+                   getattr(run_log_module, "run_records_dir", None),
+                   getattr(limits_module, "translate", None))
+
+
+def load_module(folder, stem):
+    """The adapter's module <folder>/<stem>.py, or None when it has none."""
+    folder = Path(folder)
+    module_file = folder / f"{stem}.py"
+    if not module_file.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location(f"factory_host_{folder.name}_{stem}", module_file)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def check_short_name(rule, path):
@@ -105,6 +119,13 @@ def run_records_location(adapter, project_root, env=None):
     if RUN_RECORDS not in adapter.capabilities:
         return None
     return Path(adapter.run_records_dir(project_root, env))
+
+
+def limits_windows(adapter, data):
+    """The neutral windows for the host's raw limits data, or None without H9."""
+    if LIMITS_DATA not in adapter.capabilities:
+        return None
+    return adapter.translate_limits(data)
 
 
 def headless_command(adapter, prompt):

@@ -1,8 +1,8 @@
 """Tests for the product's shipping manifest (spec 021 FR-006).
 
 The manifest, product/factory/manifest.txt, lists installed paths (022 US1.2).
-Until promotion the host folder lives in product/claude/ and factory/ in
-product/factory/ (REBUILD.md, ADR 0099). The tests read only this checkout's
+Until promotion the host folder lives in product/ under its name without the
+leading dot, and factory/ in product/factory/ (REBUILD.md, ADR 0099). The tests read only this checkout's
 product/ files: they write nothing and touch no job folder, host run record,
 forge or network.
 """
@@ -49,7 +49,7 @@ def adapter():
 
 def shipped_folders(host_folder):
     """{installed folder: product folder} before promotion."""
-    return {host_folder: PRODUCT_DIR / "claude", FACTORY_FOLDER: PRODUCT_DIR / "factory"}
+    return {host_folder: PRODUCT_DIR / host_folder.lstrip("."), FACTORY_FOLDER: PRODUCT_DIR / "factory"}
 
 
 def product_tree(folders):

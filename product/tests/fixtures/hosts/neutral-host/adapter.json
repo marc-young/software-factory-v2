@@ -1,0 +1,38 @@
+{
+  "name": "neutral-host",
+  "capabilities": ["H1", "H2", "H3", "H4", "H5"],
+  "guide_files": ["AGENTS.md"],
+  "host_terms": ["Neutral Host", "nh-view", "nh-run"],
+  "max_concurrent_subagents": 2,
+  "short_name": "^nh-([a-z]+)",
+  "usage_categories": ["input", "output", "cache_write_5m", "cache_write_1h", "cache_read"],
+  "tool_classes": {
+    "nh-view": "read",
+    "nh-find": "search",
+    "nh-run": "shell",
+    "nh-patch": "edit",
+    "nh-create": "write",
+    "nh-delegate": "agent",
+    "nh-notify": "message"
+  },
+  "denial_phrases": ["The neutral host refused this tool call"],
+  "render": {
+    "host_folder": ".neutral",
+    "agent_path": "roles/{name}.md",
+    "entry_point_path": "commands/{name}.md",
+    "agent_metadata": {"id": "name", "summary": "description", "allowed": "tools", "engine": "model"},
+    "entry_point_metadata": {"command": "name", "summary": "description"},
+    "tools": {
+      "read": ["nh-view"],
+      "search": ["nh-find"],
+      "shell": ["nh-run"],
+      "edit": ["nh-patch"],
+      "write": ["nh-create"],
+      "agent": ["nh-delegate"],
+      "message": ["nh-notify"]
+    },
+    "list_separator": " | ",
+    "provenance": "# Rendered by {generator} from {source}; edit the source instead.",
+    "notes": "notes/{role}.md"
+  }
+}
