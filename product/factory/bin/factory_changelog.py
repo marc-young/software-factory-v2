@@ -1,7 +1,7 @@
 """The changelog parser (spec 021 FR-008, FR-009).
 
-The one parser of the factory's changelog, for the updater and later the
-Gate (005 US6). It takes text and does no I/O.
+The one parser of the factory's changelog, for the updater and for the
+Gate's applied-step allowance (005 US6). It takes text and does no I/O.
 
 An entry starts at a line `## #<digits>`, followed by `:` or the end of the
 line. Any other level-one or level-two heading, `## #PRNUM:` included, starts
