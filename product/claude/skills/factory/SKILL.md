@@ -191,8 +191,10 @@ for this run, print its summary and the end-of-run report.
    line names. When it doesn't, report in one line that the reviewer saved
    nothing. Never resume it, never spawn it again, and never write or save a
    review for it.
-5. When every reviewer has returned, grade the cases. When the factory has no
-   grading tool yet, print one line saying grading is unavailable, and go on.
+5. When every reviewer has returned, grade the cases. When
+   `evals/bin/eval_grade.py` exists in the main checkout, run
+   `python3 -B evals/bin/eval_grade.py` and relay its output unchanged. When it
+   doesn't exist, print one line saying grading is unavailable, and go on.
 6. Clean up: run `python3 -B evals/bin/eval_prepare.py --clean`, and relay its
    line.
 7. An eval job is not a factory job. Never run a Job Ledger command on it, and
