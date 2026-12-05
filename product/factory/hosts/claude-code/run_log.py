@@ -45,11 +45,17 @@ def project_key(project_root):
     return re.sub(rule["replace"], rule["with"], os.path.abspath(project_root))
 
 
-def read_run_log(project_root, env=None):
-    """Return (records, warnings) for the project's subagent runs, sorted by start then id."""
+def run_records_dir(project_root, env=None):
+    """The folder where the host keeps the project's run records (024 FR-004)."""
     env = os.environ if env is None else env
     rules = DECLARATIONS["run_records"]
-    folder = host_home(env) / rules["folder"].format(project_key=project_key(project_root))
+    return host_home(env) / rules["folder"].format(project_key=project_key(project_root))
+
+
+def read_run_log(project_root, env=None):
+    """Return (records, warnings) for the project's subagent runs, sorted by start then id."""
+    rules = DECLARATIONS["run_records"]
+    folder = run_records_dir(project_root, env)
     records, warnings = [], []
     for transcript in sorted(folder.glob(rules["transcripts"])):
         try:

@@ -139,6 +139,16 @@ class RunLogTest(TestCase):
     def test_project_without_runs_gives_no_records(self):
         self.assertEqual(HostHome(self).read(), ([], []))
 
+    def test_run_records_dir_is_the_folder_read_run_log_reads(self):
+        host = HostHome(self).add("synthetic")
+        env = {"CLAUDE_CONFIG_DIR": str(host.home)}
+        folder = ADAPTER.run_records_dir(host.project, env)
+        self.assertEqual(folder, host.home / "projects" / key(host.project))
+        self.assertEqual(factory_hosts.run_records_location(ADAPTER, host.project, env), folder)
+        self.assertEqual(ADAPTER.read_run_log(host.project, env)[0], expected("synthetic")["records"])
+        shutil.rmtree(folder)
+        self.assertEqual(ADAPTER.read_run_log(host.project, env), ([], []))
+
     def test_project_key_replaces_every_non_alphanumeric(self):
         module = sys.modules[ADAPTER.read_run_log.__module__]
         if os.name == "nt":

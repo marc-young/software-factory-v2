@@ -95,6 +95,7 @@ It prints a job's next action with `python3 -B product/factory/bin/factory_ledge
 The Router records a job's reviewers: `python3 -B product/factory/bin/factory_route.py <job>`.
 The Gate decides a round with `python3 -B product/factory/bin/factory_gate.py <job>`.
 The Gate reruns failing tests the checks name through the main checkout's `factory/rerun.sh` (spec 005 US5).
+Health flags failures that repeat across the last jobs' agent-run logs and round files (a `PATTERN` line per flagged who and kind, else `HEALTH: OK`; `--last N` sets the window, `--json` prints every row, `--all` ignores merged fixes), reading files only, with `python3 -B product/factory/bin/factory_health.py [--last N] [--json] [--all]`.
 The finish nudge runs the checks fast for a builder about to finish with `python3 -B product/factory/bin/factory_nudge.py <job> [--again]`.
 The limits recorder merges neutral usage-limit windows (JSON on standard input) into `product/factory/limits.json` and prints the status line: `python3 -B product/factory/bin/factory_limits.py < windows.json`.
 The adapter's finish hook, `product/factory/hosts/claude-code/finish_hook.py`, is what the rendered builder's finish hook runs: it reads the host's hook input on standard input, takes the job id from the builder's first prompt and calls the finish nudge.

@@ -2,7 +2,8 @@
 
 An adapter is a folder under factory/hosts/<name>/ holding its declarations in
 adapter.json and, when it supports run records (H8), a run_log.py whose
-read_run_log(project_root, env) returns (records, warnings).
+read_run_log(project_root, env) returns (records, warnings) and whose
+run_records_dir(project_root, env) returns the folder those records come from.
 """
 
 import sys
@@ -29,6 +30,7 @@ class Adapter:
     declarations: dict
     capabilities: frozenset
     read_run_log: object = None
+    run_records_dir: object = None
 
 
 @dataclass
@@ -49,7 +51,7 @@ def load_adapter(name, hosts_dir=HOSTS_DIR):
         raise HostError(f"{folder / 'adapter.json'}: {' '.join(str(e).split())}") from None
     if "short_name" in declarations:
         check_short_name(declarations["short_name"], folder / "adapter.json")
-    read_run_log = None
+    read_run_log = run_records_dir = None
     module_file = folder / "run_log.py"
     if module_file.is_file():
         spec = importlib.util.spec_from_file_location(f"factory_host_{name}_run_log", module_file)
@@ -57,7 +59,9 @@ def load_adapter(name, hosts_dir=HOSTS_DIR):
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
         read_run_log = module.read_run_log
-    return Adapter(name, declarations, frozenset(declarations.get("capabilities", ())), read_run_log)
+        run_records_dir = module.run_records_dir
+    return Adapter(name, declarations, frozenset(declarations.get("capabilities", ())), read_run_log,
+                   run_records_dir)
 
 
 def check_short_name(rule, path):
@@ -92,3 +96,10 @@ def run_log(adapter, project_root, env=None):
         return RunLog(available=False)
     records, warnings = adapter.read_run_log(project_root, env)
     return RunLog(available=True, records=list(records), warnings=list(warnings))
+
+
+def run_records_location(adapter, project_root, env=None):
+    """The folder where the host keeps the project's run records, or None without H8."""
+    if RUN_RECORDS not in adapter.capabilities:
+        return None
+    return Path(adapter.run_records_dir(project_root, env))

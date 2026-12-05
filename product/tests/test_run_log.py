@@ -61,6 +61,21 @@ class RunLogTest(unittest.TestCase):
         self.assertEqual(result.warnings, ["bad-run: cannot parse run record"])
         self.assertEqual(adapter.calls, [("/project", env)])
 
+    def test_run_records_location_is_none_without_run_records_capability(self):
+        adapter = FakeAdapter({"H1", "H2", "H5"})
+
+        def fail(*args, **kwargs):
+            raise AssertionError("the adapter must not be asked without H8")
+
+        adapter.run_records_dir = fail
+        self.assertIsNone(factory_hosts.run_records_location(adapter, "/project", {}))
+
+    def test_run_records_location_comes_from_the_adapter(self):
+        adapter = FakeAdapter({"H8"})
+        adapter.run_records_dir = lambda project_root, env=None: f"{env['HOME_DIR']}/{project_root}"
+        location = factory_hosts.run_records_location(adapter, "project", {"HOME_DIR": "/home"})
+        self.assertEqual(location, Path("/home/project"))
+
 
 class LoadAdapterTest(unittest.TestCase):
     def test_loads_declarations_and_translator_from_the_adapter_folder(self):
@@ -71,7 +86,9 @@ class LoadAdapterTest(unittest.TestCase):
                 json.dumps({"name": "fake-host", "capabilities": ["H8"]}), encoding="utf-8"
             )
             (folder / "run_log.py").write_text(
-                "def read_run_log(project_root, env=None):\n    return [{'id': project_root}], []\n",
+                "def read_run_log(project_root, env=None):\n    return [{'id': project_root}], []\n"
+                "\n\ndef run_records_dir(project_root, env=None):\n"
+                "    return env['HOME_DIR'] + '/records'\n",
                 encoding="utf-8",
             )
             adapter = factory_hosts.load_adapter("fake-host", hosts)
@@ -80,6 +97,8 @@ class LoadAdapterTest(unittest.TestCase):
             result = factory_hosts.run_log(adapter, "/project", {})
             self.assertTrue(result.available)
             self.assertEqual(result.records, [{"id": "/project"}])
+            location = factory_hosts.run_records_location(adapter, "/project", {"HOME_DIR": "/home"})
+            self.assertEqual(location, Path("/home/records"))
             self.assertFalse((folder / "__pycache__").exists())
 
     def test_unknown_adapter_fails_with_one_line(self):
