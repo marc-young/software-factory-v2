@@ -207,6 +207,59 @@ class OrchestratorTest(unittest.TestCase):
             "After every next-action call that printed a `MOVED` line, refresh the "
             "resume booking (018)."
         )
+        self.assertNotIn("no resume-booking tool yet", self.text)
+        self.assertNotIn("no resume planner", self.text)
+
+    def test_018_us2_5_keeps_one_booking_at_the_planners_cron(self):
+        self.assert_in_order(
+            "## Resume booking",
+            "Every step that refreshes the resume booking does this:",
+            "run the resume planner: `python3 -B factory/bin/factory_resume.py`.",
+            "It prints one line, `<cron>\\t<local time>\\t<reason>`.",
+            "Keep exactly one one-shot `/factory run` booking at its `<cron>`, as the host "
+            "notes below say.",
+            "Leave an identical booking alone.",
+            "Otherwise delete every `/factory run` booking and book the new one.",
+        )
+
+    def test_018_us2_6_end_of_run_deletes_the_booking(self):
+        end = self.text.index(factory_contract.normalize("## End of run"))
+        after = self.text.index(factory_contract.normalize("## `/factory run <n>`"))
+        self.assertIn(factory_contract.normalize(
+            "The queue has drained, so delete every `/factory run` booking."),
+            self.text[end:after])
+
+    def test_018_us2_7_off_switch_books_nothing(self):
+        self.assert_states(
+            "When the restart off-switch file `factory/resume.off` exists, delete every "
+            "`/factory run` booking and book nothing."
+        )
+
+    def test_018_us2_8_a_fired_booking_is_an_ordinary_run(self):
+        self.assert_states(
+            "A booked `/factory run` that fires is an ordinary `/factory run`: it starts "
+            "only the `resume` and `new` rows not already running, and then books again."
+        )
+
+    def test_018_us2_9_host_without_scheduled_prompts(self):
+        self.assert_states(
+            "When the host can't schedule a prompt, book nothing, and say once per run "
+            "that automatic restart is unavailable."
+        )
+
+    def test_018_planner_failure_is_one_line(self):
+        self.assert_states(
+            "When the planner fails, report the failure in one line, and the run goes on."
+        )
+
+    def test_018_fr004_booking_lives_only_in_this_session(self):
+        self.assert_states(
+            "The booking lives only in this session: closing the session means nothing "
+            "restarts.",
+            "The unattended runner (026) covers that case: its next scheduled start "
+            "restarts the factory.",
+            "A booking made in a headless run dies with that run.",
+        )
 
     def test_overview_rules(self):
         self.assert_states(
@@ -221,8 +274,6 @@ class OrchestratorTest(unittest.TestCase):
             "is unavailable, and go on.",
             "When the factory has no update-check tool yet (the updater has no `--check`), "
             + UNAVAILABLE.format("update check"),
-            "When the factory has no resume-booking tool yet, "
-            + UNAVAILABLE.format("resume-booking refresh"),
             "When the factory has no rules-report tool yet, "
             + UNAVAILABLE.format("rules report"),
         )
