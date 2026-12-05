@@ -90,3 +90,59 @@ cd product && python3 -B -m unittest tests.test_eval_cases
 It fails with one line per problem, each starting with the case's folder name,
 for example `12-off-by-one: case.json: expect must be PASS or CHANGES, found
 "MAYBE"`. It passes when there are no cases.
+
+## Prepare and run
+
+`/factory eval reviewers [<reviewer>]` runs the reviewers on every case. It
+uses `bin/eval_prepare.py`, which you can also run yourself from the
+repository root:
+
+```sh
+python3 -B product/evals/bin/eval_prepare.py <case> [<reviewer>]
+python3 -B product/evals/bin/eval_prepare.py --list
+python3 -B product/evals/bin/eval_prepare.py --clean
+```
+
+- `<case> [<reviewer>]` checks the case as above, routes it with today's
+  Router and configuration, and builds a fake main checkout for it under the
+  eval root: a copy of the factory's tools, configuration and host adapters,
+  holding one job in review, round 1, with the case's spec and a stub build
+  report. The job id is the case's `source_job`, which must be a job id
+  (`<digits>-<slug>`); its issue number is the id's leading digits. The job's
+  workspace is a standalone git repository at `<checkout>/.worktrees/<id>`:
+  HEAD is detached at one commit on `base` that holds the patch, and
+  `origin/<base_branch>` is `base`. It has no other ref. A reviewer saves its
+  review through the copied Ledger, so the review lands under the eval root.
+  Preparing a case again rebuilds it from scratch.
+- `--list` prints every case folder name, sorted, one per line.
+- `--clean` removes every prepared case, its workspace included, and the eval
+  root when it is then empty. It prints how many cases it removed.
+
+A prepared case prints two lines: the job header line, as the factory gives it
+to a reviewer, and the reviewers:
+
+```text
+Job: 012-cart-totals. Job folder: /tmp/factory-review-runs/1/factory/jobs/012-cart-totals/. Main checkout: /tmp/factory-review-runs/1. Worktree: /tmp/factory-review-runs/1/.worktrees/012-cart-totals. Branch: factory/012-cart-totals. Base: origin/main. Issue: #12.
+reviewers: code <model>, ux <model> port 5131, ui <model> port 5132
+```
+
+Each `<model>` is the host model the reviewer's routed tier maps to. The
+printed reviewers are the case's `reviewers` that the Router routes today, in
+routing order; a `<reviewer>` keeps only that one. A ux or ui entry has its
+port: `ports.base + ports.step * k` plus the reviewer's offset, where `k` is
+the case's position in `--list`, so cases running at once never share a port.
+When no reviewer is left, it prints one `skip: ` line, creates nothing and
+exits 0.
+
+The eval root is `factory-review-runs` in the system temp folder. Tests pass
+their own root to `main(root=...)`, and the tool refuses a root inside the
+repository. Each prepared case gets a numbered folder under the root, and
+`prepared.json` in the root records which case each folder holds. Nothing in
+the header line or its paths names the case or says `eval`, so a reviewer
+can't tell an eval from a job.
+
+It exits 0 on success, 1 when a case can't be prepared (a problem the check
+reports, a `source_job` that isn't a job id, a git or file failure), and 2 for
+bad arguments, an unknown case or reviewer, or a root inside the repository.
+Every failure is one line starting `eval_prepare: `, and leaves nothing of the
+case behind.
