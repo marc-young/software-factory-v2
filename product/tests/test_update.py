@@ -1,10 +1,11 @@
-"""Tests for the updater: merge a newer upstream on a branch (spec 021 User Story 1).
+"""Tests for the updater: merge a newer upstream on a branch (spec 021 User Stories 1 to 3).
 
 Every test builds, in a temporary folder, an upstream repository whose commits
 are made through its index (so modes and odd paths are exact), a project
 repository with a bare origin, a hosts folder with a fake adapter and
-temporary configs. The project fetches the upstream by path. Nothing touches
-this checkout's files, the real forge or the network.
+temporary configs. The project fetches the upstream by path. The update issue
+and PR go to a fake forge. Nothing touches this checkout's files, the real
+forge or the network.
 """
 
 import sys
@@ -24,6 +25,7 @@ PRODUCT_DIR = Path(__file__).resolve().parents[1]
 BIN_DIR = PRODUCT_DIR / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
+import factory_forge
 import factory_gate
 import factory_hosts
 import factory_update
@@ -36,6 +38,7 @@ PIN = "factory/UPSTREAM"
 MANIFEST = "factory/manifest.txt"
 CHANGELOG = "CHANGELOG.md"
 GITIGNORE = ".gitignore"
+CLI = factory_forge.FORGE_CLI
 
 
 def entry(pr, manual=(), applied=()):
@@ -64,6 +67,36 @@ def configure(repo):
     for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                        ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
         git(repo, "config", key, value)
+
+
+class FakeForge:
+    """Stands in for the forge client: records every call, never sets a label."""
+
+    def __init__(self, issues=(), fail=None):
+        self.listed = [dict(issue) for issue in issues]
+        self.fail = fail
+        self.calls = []
+        self.created = []
+        self.prs = []
+
+    def _call(self, name, *args):
+        self.calls.append((name,) + args)
+        if self.fail == name:
+            raise factory_forge.ForgeError(f"{name} failed: broke")
+
+    def issues(self, cwd, state):
+        self._call("issues", state)
+        return [dict(issue) for issue in self.listed]
+
+    def create_issue(self, cwd, title, body):
+        self._call("create_issue", title)
+        self.created.append((title, body))
+        return {"number": 77, "url": "https://forge.example/o/r/issues/77"}
+
+    def create_pr(self, cwd, base, head, title, body):
+        self._call("create_pr", base, head, title)
+        self.prs.append({"base": base, "head": head, "title": title, "body": body})
+        return {"number": 88, "url": "https://forge.example/o/r/pull/88"}
 
 
 def text_and_mode(value):
@@ -148,16 +181,19 @@ class UpdateTest(unittest.TestCase):
         new = self.upstream_commit(new_files, new_manifest, new_remove)
         return base, new
 
-    def run_update(self, *args, cwd=None):
-        """(exit code, stdout lines, stderr text); --from is the upstream unless given."""
+    def run_update(self, *args, cwd=None, forge=None, upstream=True):
+        """(exit code, stdout lines, stderr text); --from is the upstream unless given.
+
+        With upstream false, no --from is added, so the configuration decides.
+        """
         argv = list(args)
-        if not any(a == "--from" or a.startswith("--from=") for a in argv):
+        if upstream and not any(a == "--from" or a.startswith("--from=") for a in argv):
             argv += ["--from", str(self.upstream)]
         old_head = git(self.project, "rev-parse", "HEAD")
         out, err = io.StringIO(), io.StringIO()
         code = factory_update.main(argv, cwd=self.project if cwd is None else cwd,
                                    shipped_path=self.shipped, local_path=self.local,
-                                   hosts_dir=self.hosts, out=out, err=err)
+                                   hosts_dir=self.hosts, out=out, err=err, forge=forge)
         lines = out.getvalue().splitlines()
         if any(line.startswith("committed ") for line in lines):
             self.assert_protected_untouched(old_head, lines)
@@ -554,6 +590,7 @@ class UpdateTest(unittest.TestCase):
         base = self.upstream_commit({"factory/doc.txt": "a\nb\n"}, ["factory/doc.txt"])
         self.project_commit({".gitattributes": "* text eol=crlf\n",
                              "factory/doc.txt": "a\nb\n", PIN: f"{base}\n"})
+        git(self.project, "push", "-q", "origin", "main")
         self.upstream_commit({"factory/doc.txt": "c\nd\n"})
         self.assertEqual(git(self.project, "status", "--porcelain"), "")
         code, lines, _ = self.run_update()
@@ -602,6 +639,7 @@ class UpdateTest(unittest.TestCase):
         for name in project_remove:
             files.pop(name, None)
         self.project_commit(files, message="Install")
+        git(self.project, "push", "-q", "origin", "main")
         new = dict(new_files or {})
         if new_log is not None:
             new[CHANGELOG] = new_log
@@ -896,7 +934,317 @@ class UpdateTest(unittest.TestCase):
                    if line[:1] in "+-" and not line.startswith(("+++", "---"))]
         self.assertEqual(changed, ['-      "a"', '+      "a",', '+      "c"'])
 
+    # ---- US3: the factory files its own update ---------------------------------------------
+
+    TITLE = "Update the factory from software-factory"
+
+    def simple_scenario(self, project=None, project_remove=()):
+        """(base, new): factory/a.txt changes upstream."""
+        return self.scenario({"factory/a.txt": "a\n"}, ["factory/a.txt"],
+                             new_files={"factory/a.txt": "b\n"},
+                             new_manifest=["factory/a.txt"], project=project,
+                             project_remove=project_remove)
+
+    def push_to_origin_only(self, files=None):
+        """Commit files on main, push it, then drop the commit locally: origin is ahead."""
+        self.project_commit(files, message="On origin")
+        git(self.project, "push", "-q", "origin", "main")
+        git(self.project, "reset", "-q", "--hard", "HEAD~1")
+
+    def sections(self, body):
+        """{heading: [lines]} of the body's ## sections, blank lines dropped."""
+        found, current = {}, None
+        for line in body.split("\n"):
+            if line.startswith("## "):
+                current = found.setdefault(line[3:], [])
+            elif current is not None and line:
+                current.append(line)
+        return found
+
+    def test_check_files_the_issue_and_changes_nothing(self):
+        base, _ = self.scenario({"factory/a.txt": "a\n"}, ["factory/a.txt"])
+        new = self.commit_index(self.upstream, {"factory/a.txt": "b\n"},
+                                message="Quote ```` in a subject")
+        (self.project / "factory/a.txt").write_bytes(b"dirty\n")
+        (self.project / "notes.txt").write_bytes(b"draft\n")
+        before = self.state()
+        forge = FakeForge()
+        code, lines, err = self.run_update("--check", forge=forge)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(lines, ["filed issue #77: https://forge.example/o/r/issues/77"])
+        self.assertEqual([call[0] for call in forge.calls], ["issues", "create_issue"])
+        self.assertEqual(len(forge.created), 1)
+        title, body = forge.created[0]
+        self.assertEqual(title, self.TITLE)
+        body_lines = body.split("\n")
+        self.assertIn(f"- Upstream: {self.upstream}", body_lines)
+        self.assertIn(f"- Base: {base[:7]}", body_lines)
+        self.assertIn(f"- New: {new[:7]}", body_lines)
+        self.assertIn("python3 -B factory/bin/factory_update.py", body)
+        self.assertIn("builds this issue by running the updater", body)
+        fence_at = body_lines.index("`````")
+        self.assertEqual(body_lines.count("`````"), 2)
+        log = body_lines[fence_at + 1:body_lines.index("`````", fence_at + 1)]
+        self.assertEqual([line.split(" ", 1)[1] for line in log],
+                         ["Quote ```` in a subject", "Upstream"])
+        sections = self.sections(body)
+        self.assertEqual(list(sections), ["Manual files", "Applied steps", "Manual steps"])
+        for heading, content in sections.items():
+            self.assertEqual(len(content), 1, heading)
+            self.assertTrue(content[0].startswith("None:"), heading)
+        self.assertEqual(self.state(), before)
+        self.assertEqual((self.project / "factory/a.txt").read_bytes(), b"dirty\n")
+        self.assertEqual((self.project / "notes.txt").read_bytes(), b"draft\n")
+        self.assertFalse((self.project / "factory/update.off").exists())
+
+    def test_check_body_lists_manual_files_and_steps(self):
+        self.log_scenario(
+            None, changelog(entry(2, manual=["Do two."],
+                                  applied=[("allow", "c"), ("gitignore", "g")]),
+                            entry(1, applied=[("allow", "a")])),
+            base_files={"factory/a.txt": "a\n", "factory/config.json": "{}\n"},
+            project={PERMS_PATH: '{"permissions": {"allow": ["a"]}}\n'},
+            new_files={"factory/config.json": '{"x": 1}\n'})
+        forge = FakeForge()
+        code, _, err = self.run_update("--check", forge=forge)
+        self.assertEqual((code, err), (0, ""))
+        sections = self.sections(forge.created[0][1])
+        self.assertEqual(sections["Manual files"], ["- factory/config.json"])
+        self.assertEqual(sections["Applied steps"],
+                         ["- #1: allow `a`", "- #2: allow `c`", "- #2: gitignore `g`"])
+        self.assertEqual(sections["Manual steps"], ["- #2: Do two."])
+        self.assertNotIn("Conflicts", sections)
+
+    def test_check_open_issue_files_nothing(self):
+        self.simple_scenario()
+        forge = FakeForge([{"number": 5, "title": self.TITLE, "state": "open", "body": ""}])
+        code, lines, err = self.run_update("--check", forge=forge)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(lines), 1)
+        self.assertIn("#5", lines[0])
+        self.assertEqual(forge.created, [])
+
+    def test_check_closed_issue_for_the_same_new_files_nothing(self):
+        _, new = self.simple_scenario()
+        forge = FakeForge([{"number": 6, "title": self.TITLE, "state": "closed",
+                            "body": f"Text.\r\n- New: {new[:7]}\r\n"}])
+        code, lines, err = self.run_update("--check", forge=forge)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(lines), 1)
+        self.assertIn("#6", lines[0])
+        self.assertEqual(forge.created, [])
+
+    def test_check_closed_issue_for_another_new_still_files(self):
+        self.simple_scenario()
+        forge = FakeForge([
+            {"number": 6, "title": self.TITLE, "state": "closed", "body": "- New: 0000000\n"},
+            {"number": 7, "title": "Something else", "state": "open", "body": ""},
+        ])
+        code, lines, err = self.run_update("--check", forge=forge)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(lines, ["filed issue #77: https://forge.example/o/r/issues/77"])
+        self.assertEqual(len(forge.created), 1)
+
+    def test_pr_pushes_and_opens_a_pr_to_the_start_branch(self):
+        _, new = self.simple_scenario()
+        git(self.project, "checkout", "-q", "-b", "work")
+        forge = FakeForge()
+        code, lines, err = self.run_update("--pr", forge=forge)
+        self.assertEqual((code, err), (0, ""))
+        branch = f"factory-update/{new[:7]}"
+        self.assertEqual(git(self.origin, "rev-parse", f"refs/heads/{branch}"),
+                         git(self.project, "rev-parse", "HEAD"))
+        self.assertEqual(forge.calls, [("create_pr", "work", branch,
+                                        f"Update factory to {new[:7]}")])
+        sections = self.sections(forge.prs[0]["body"])
+        self.assertEqual(list(sections),
+                         ["Manual files", "Applied steps", "Manual steps", "Conflicts"])
+        self.assertTrue(sections["Conflicts"][0].startswith("None:"))
+        self.assertIn(f"- New: {new[:7]}", forge.prs[0]["body"].split("\n"))
+        self.assertEqual(lines[-2:], [self.committed_line(new),
+                                      "opened PR #88: https://forge.example/o/r/pull/88"])
+
+    def test_pr_with_a_conflict_still_opens(self):
+        _, new = self.scenario({"factory/a.txt": "x\n"}, ["factory/a.txt"],
+                               new_files={"factory/a.txt": "u\n"},
+                               new_manifest=["factory/a.txt"],
+                               project={"factory/a.txt": "p\n"})
+        forge = FakeForge()
+        code, lines, _ = self.run_update("--pr", forge=forge)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(forge.prs), 1)
+        self.assertEqual(self.sections(forge.prs[0]["body"])["Conflicts"], ["- factory/a.txt"])
+        self.assertTrue(lines[-1].startswith("opened PR #88: "))
+        self.assertTrue(git(self.origin, "rev-parse", f"refs/heads/factory-update/{new[:7]}"))
+
+    def test_pr_lists_the_applied_steps_the_commit_added(self):
+        self.log_scenario(None, changelog(entry(2, applied=[("allow", "a"), ("allow", "c")])),
+                          project={PERMS_PATH: '{"permissions": {"allow": ["a"]}}\n'})
+        forge = FakeForge()
+        code, _, err = self.run_update("--pr", forge=forge)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.sections(forge.prs[0]["body"])["Applied steps"],
+                         ["- #2: allow `c`"])
+
+    def test_pr_failure_after_the_commit_exits_2_and_keeps_the_branch(self):
+        _, new = self.simple_scenario()
+        forge = FakeForge(fail="create_pr")
+        code, _, err = self.run_update("--pr", forge=forge)
+        self.assertEqual(code, 2)
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertIn(f"factory-update/{new[:7]}", err)
+        self.assertEqual(git(self.project, "rev-parse", "--abbrev-ref", "HEAD"),
+                         f"factory-update/{new[:7]}")
+
+    def test_pr_refuses_a_detached_head(self):
+        self.simple_scenario()
+        git(self.project, "checkout", "-q", "--detach")
+        before = self.state()
+        forge = FakeForge()
+        code, lines, err = self.run_update("--pr", forge=forge)
+        self.assertEqual((code, lines), (2, []))
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertIn("detached", err)
+        self.assertEqual(self.state(), before)
+        self.assertEqual(forge.calls, [])
+
+    def test_usage_errors(self):
+        self.simple_scenario()
+        for args in (["--pr", "--check"], ["--force"]):
+            with self.subTest(args):
+                forge = FakeForge()
+                before = self.state()
+                code, lines, err = self.run_update(*args, forge=forge)
+                self.assertEqual((code, lines), (2, []))
+                self.assertEqual(len(err.splitlines()), 1, err)
+                self.assertEqual(forge.calls, [])
+                self.assertEqual(self.state(), before)
+
+    def test_redact(self):
+        self.assertEqual(factory_update.redact("https://u:p@h/x"), "https://h/x")
+        self.assertEqual(factory_update.redact("https://tok@h/x"), "https://h/x")
+        self.assertEqual(factory_update.redact("https://h/x and git@h:x"),
+                         "https://h/x and git@h:x")
+        self.assertEqual(factory_update.redact("see ssh://a:b@c@h/x."), "see ssh://h/x.")
+
+    def test_credentials_never_printed(self):
+        self.simple_scenario()
+        code, lines, err = self.run_update("--from", "https://user:s3cret@127.0.0.1:9/x.git")
+        self.assertEqual((code, lines), (2, []))
+        self.assertNotIn("s3cret", err)
+        self.assertNotIn("user:", err)
+        self.assertIn("https://127.0.0.1:9/x.git", err)
+
+    def test_check_body_shows_the_configured_url_without_credentials(self):
+        self.simple_scenario()
+        secret = "https://user:s3cret@example.invalid/up.git"
+        # The project's git fetches the credentialed URL from the local upstream.
+        git(self.project, "config", f"url.{self.upstream.as_posix()}.insteadOf", secret)
+        self.local.write_text(json.dumps({"upstream_url": secret}), encoding="utf-8")
+        forge = FakeForge()
+        code, lines, err = self.run_update("--check", forge=forge, upstream=False)
+        self.assertEqual((code, err), (0, ""))
+        body = forge.created[0][1]
+        self.assertIn("- Upstream: https://example.invalid/up.git", body.split("\n"))
+        self.assertNotIn("s3cret", body + "\n".join(lines))
+        self.assertNotIn("user:", body)
+
+    def test_check_reads_the_pin_committed_on_origin(self):
+        _, new = self.simple_scenario()
+        self.push_to_origin_only({PIN: f"{new}\n"})
+        forge = FakeForge()
+        code, lines, err = self.run_update("--check", forge=forge)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(lines, [f"already up to date at {new[:7]}"])
+        self.assertEqual(forge.calls, [])
+
+    def test_check_base_option_wins(self):
+        base, new = self.simple_scenario()
+        self.push_to_origin_only({PIN: f"{new}\n"})
+        forge = FakeForge()
+        code, _, err = self.run_update("--check", "--base", base, forge=forge)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(f"- Base: {base[:7]}", forge.created[0][1].split("\n"))
+
+    def test_check_missing_or_empty_pin_on_origin_refuses(self):
+        for name, kwargs in (("missing", {"project_remove": [PIN]}),
+                             ("empty", {"project": {PIN: ""}})):
+            with self.subTest(name):
+                self.setUp()
+                self.simple_scenario(**kwargs)
+                forge = FakeForge()
+                code, lines, err = self.run_update("--check", forge=forge)
+                self.assertEqual((code, lines), (2, []))
+                self.assertEqual(len(err.splitlines()), 1, err)
+                self.assertIn("--base", err)
+                self.assertIn("origin/main", err)
+                self.assertEqual(forge.calls, [])
+
+    def test_off_switch_skips_check_from_a_subdirectory(self):
+        self.simple_scenario()
+        (self.project / "factory/update.off").write_bytes(b"")
+        origin_refs = git(self.project, "for-each-ref", "refs/remotes")
+        forge = FakeForge()
+        code, lines, err = self.run_update("--check", "--from", str(self.dir / "no-such-repo"),
+                                           cwd=self.project / "factory", forge=forge)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(lines), 1)
+        self.assertIn("factory/update.off", lines[0])
+        self.assertEqual(forge.calls, [])
+        self.assertEqual(git(self.project, "for-each-ref", "refs/remotes"), origin_refs)
+
+    def test_force_runs_check_despite_the_off_switch(self):
+        self.simple_scenario()
+        (self.project / "factory/update.off").write_bytes(b"")
+        forge = FakeForge()
+        code, lines, err = self.run_update("--check", "--force", forge=forge,
+                                           cwd=self.project / "factory")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(lines, ["filed issue #77: https://forge.example/o/r/issues/77"])
+        self.assertEqual(len(forge.created), 1)
+
+    def test_plain_and_pr_refuse_when_origin_is_ahead(self):
+        self.simple_scenario()
+        self.push_to_origin_only()
+        for args in ([], ["--pr"]):
+            with self.subTest(args):
+                before = self.state()
+                forge = FakeForge()
+                code, lines, err = self.run_update(*args, forge=forge)
+                self.assertEqual((code, lines), (2, []))
+                self.assertEqual(len(err.splitlines()), 1, err)
+                self.assertIn("pull first", err)
+                self.assertEqual(self.state(), before)
+                self.assertEqual(forge.calls, [])
+
+    def test_plain_run_needs_origin(self):
+        self.simple_scenario()
+        git(self.project, "remote", "remove", "origin")
+        before = self.state()
+        code, lines, err = self.run_update()
+        self.assertEqual((code, lines), (2, []))
+        self.assertIn("cannot fetch main from origin", err)
+        self.assertEqual(self.state(), before)
+
+    def test_plain_run_ignores_the_off_switch(self):
+        _, new = self.simple_scenario(project={"factory/update.off": ""})
+        code, lines, err = self.run_update()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(lines[-1], self.committed_line(new))
+
     # ---- docs ------------------------------------------------------------------------------
+
+    def test_agents_md_names_the_self_update_options(self):
+        agents = (PRODUCT_DIR.parent / "AGENTS.md").read_text(encoding="utf-8")
+        updater = [line for line in agents.splitlines()
+                   if "product/factory/bin/factory_update.py" in line]
+        self.assertEqual(len(updater), 1)
+        for option in ("--check", "--force", "--pr"):
+            self.assertIn(option, updater[0])
+        record = (PRODUCT_DIR / "docs" / "decisions" /
+                  "0043-self-update-files-its-own-update.md").read_text(encoding="utf-8")
+        for heading in ("## Context", "## Decision", "## Consequences"):
+            self.assertIn(heading, record)
 
     def test_agents_md_and_changelog_decision_record(self):
         agents = (PRODUCT_DIR.parent / "AGENTS.md").read_text(encoding="utf-8")
@@ -917,6 +1265,69 @@ class UpdateTest(unittest.TestCase):
             encoding="utf-8")
         for heading in ("## Context", "## Decision", "## Consequences"):
             self.assertIn(heading, record)
+
+
+class ForgeUpdateMethodsTest(unittest.TestCase):
+    """The forge methods the updater adds, through a fake runner."""
+
+    def runner(self, stdout, code=0):
+        calls = []
+
+        def run(args, cwd, stdin=None):
+            calls.append((list(args), stdin))
+            return code, stdout, ""
+
+        return run, calls
+
+    def test_issues_reads_every_page_without_pull_requests(self):
+        first = [{"number": 1, "title": "A", "state": "OPEN", "body": "x"},
+                 {"number": 2, "title": "P", "state": "open", "body": "", "pull_request": {}}]
+        second = [{"number": 3, "title": "B", "state": "closed", "body": None}]
+        run, calls = self.runner(json.dumps(first) + "\n" + json.dumps(second) + "\n")
+        issues = factory_forge.Forge(runner=run).issues("/repo", "all")
+        self.assertEqual(issues, [
+            {"number": 1, "title": "A", "state": "open", "body": "x"},
+            {"number": 3, "title": "B", "state": "closed", "body": ""},
+        ])
+        self.assertEqual(calls, [([CLI, "api", "repos/{owner}/{repo}/issues?state=all"
+                                   "&per_page=100", "--paginate"], None)])
+
+    def test_issues_refuses_an_unknown_state_and_malformed_output(self):
+        run, calls = self.runner("[]")
+        with self.assertRaises(factory_forge.ForgeError):
+            factory_forge.Forge(runner=run).issues("/repo", "everything&x=1")
+        self.assertEqual(calls, [])
+        for stdout in ("", "not json", "{}", "[1]", '[{"number": "1", "title": "t", '
+                       '"state": "open", "body": ""}]'):
+            with self.subTest(stdout=stdout):
+                run, _ = self.runner(stdout)
+                with self.assertRaises(factory_forge.ForgeError) as caught:
+                    factory_forge.Forge(runner=run).issues("/repo", "open")
+                self.assertEqual(len(str(caught.exception).splitlines()), 1)
+
+    def test_create_issue_sends_the_body_on_stdin(self):
+        run, calls = self.runner("https://forge.example/o/r/issues/12\n")
+        created = factory_forge.Forge(runner=run).create_issue("/repo", "Title", "Body `x`\n")
+        self.assertEqual(created, {"number": 12, "url": "https://forge.example/o/r/issues/12"})
+        self.assertEqual(calls, [([CLI, "issue", "create", "--title", "Title",
+                                   "--body-file", "-"], "Body `x`\n")])
+        self.assertFalse(any("label" in arg for arg in calls[0][0]))
+
+    def test_create_pr_is_not_a_draft(self):
+        run, calls = self.runner("https://forge.example/o/r/pull/9\n")
+        created = factory_forge.Forge(runner=run).create_pr("/repo", "work", "head", "T", "B")
+        self.assertEqual(created, {"number": 9, "url": "https://forge.example/o/r/pull/9"})
+        self.assertEqual(calls, [([CLI, "pr", "create", "--base", "work", "--head", "head",
+                                   "--title", "T", "--body-file", "-"], "B")])
+
+    def test_create_without_a_url_is_one_line(self):
+        for method, args in (("create_issue", ("/repo", "T", "B")),
+                             ("create_pr", ("/repo", "a", "b", "T", "B"))):
+            with self.subTest(method):
+                run, _ = self.runner("no\nurl here\n")
+                with self.assertRaises(factory_forge.ForgeError) as caught:
+                    getattr(factory_forge.Forge(runner=run), method)(*args)
+                self.assertEqual(len(str(caught.exception).splitlines()), 1)
 
 
 if __name__ == "__main__":

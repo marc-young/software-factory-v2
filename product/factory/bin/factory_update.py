@@ -1,8 +1,10 @@
-"""The updater: merge a newer upstream on a branch (spec 021 User Stories 1 and 2).
+"""The updater: merge a newer upstream on a branch (spec 021 User Stories 1 to 3).
 
 It works on the git repository that contains the current directory, the
 project root, and refuses (exit 2, before any branch is made) a dirty working
-tree, an option value that starts with `-`, a ref that is a refspec, a missing
+tree, HEAD missing a commit of origin/<base_branch> after fetching it from
+origin (pull first), an option value that starts with `-`, a ref that is a
+refspec, a missing
 or empty pin without --base, a base that isn't hex or doesn't resolve to a
 commit, an unsafe entry in the new manifest, a manifest or CHANGELOG.md at
 base or new that isn't UTF-8, a malformed applied step in a new changelog
@@ -60,10 +62,39 @@ factory/agents/<agent>.md changed upstream; check it still applies` for each
 rule marker in the local additions of an agent whose portable definition
 upstream changed. It pushes nothing.
 
-    python3 -B factory_update.py [--ref REF] [--from URL] [--base SHA]
+With --pr (User Story 3), which refuses a detached HEAD, it then pushes
+factory-update/<short> to origin and opens a PR, not a draft, from it to the
+branch the run started on, titled `Update factory to <short>`, and prints
+`opened PR #<n>: <url>`. A conflicted update opens it too and keeps exit 1. A
+failed push or forge call exits 2 and leaves the local branch.
 
-Exit codes: 0 updated or up to date, 1 a conflict was committed, 2 a refusal
-or an error (one line on stderr).
+With --check it files the update issue and changes no file: no branch, no
+checkout, no working-tree write, and a dirty tree is fine. When
+factory/update.off exists in the project root it prints one line and exits 0
+without fetching, unless --force (FR-005). Otherwise it fetches base_branch
+from origin and takes the base from --base, else from the pin as committed on
+origin/<base_branch>. It fetches the upstream as above and, when it is newer,
+works out the manual files and the new changelog entries against
+origin/<base_branch>. When an issue titled `Update the factory from
+software-factory` is open, or a closed one has the line `- New: <short>`, it
+says so and files nothing. Otherwise it files the issue, with no label
+(constitution IV), and prints `filed issue #<n>: <url>`. The plain run and
+--pr never read the off-switch.
+
+The issue and PR bodies name the upstream, `- Base: <short>` and
+`- New: <short>`, say the factory builds the issue by running the updater,
+hold the upstream log in a fence longer than any backtick run in it, and list
+## Manual files, ## Applied steps and ## Manual steps (the PR adds
+## Conflicts, and lists only the applied steps its commit added); an empty
+section holds a `None:` line. Every output line and every body has the
+credentials of every scheme:// URL removed. All forge calls go through
+factory_forge.
+
+    python3 -B factory_update.py [--ref REF] [--from URL] [--base SHA]
+                                 [--check [--force] | --pr]
+
+Exit codes: 0 updated, up to date, filed or skipped, 1 a conflict was
+committed, 2 a refusal or an error (one line on stderr).
 """
 
 import sys
@@ -80,6 +111,7 @@ from pathlib import Path
 
 import factory_changelog
 import factory_config
+import factory_forge
 import factory_gate
 import factory_hosts
 
@@ -104,6 +136,12 @@ REGULAR_MODES = ("100644", "100755")
 HEX = re.compile(r"[0-9a-fA-F]{4,40}")
 SHORT_NAME = re.compile(r"~[0-9]")
 DRIVE = re.compile(r"[A-Za-z]:")
+REMOTE = "origin"
+OFF_SWITCH = "factory/update.off"
+ISSUE_TITLE = "Update the factory from software-factory"
+UPDATER = "python3 -B factory/bin/factory_update.py"
+# The userinfo of a scheme:// URL: everything up to the last @ before the host.
+USERINFO = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s]*@")
 
 
 class UpdateError(Exception):
@@ -263,12 +301,13 @@ def merge(base, project, new, short):
     return done.returncode == 0, done.stdout
 
 
-def plan(root, base, new, short, host_folder, permissions, out):
+def plan(root, base, new, short, host_folder, permissions, out, project="HEAD"):
     """[(status, path, action)]; action is (mode, bytes) to write, "delete" or None.
 
-    It reads only: nothing is written until every entry is decided.
+    project is the project-side commit. It reads only: nothing is written until
+    every entry is decided.
     """
-    new_tree, base_tree, head_tree = tree(root, new), tree(root, base), tree(root, "HEAD")
+    new_tree, base_tree, head_tree = tree(root, new), tree(root, base), tree(root, project)
     new_entries = read_manifest(root, new)
     if new_entries is None:
         raise UpdateError(f"upstream {short} has no {MANIFEST}")
@@ -361,35 +400,35 @@ def new_changelog_entries(root, base, new, short):
     return fresh
 
 
-def read_settings(root, head_tree, path):
-    """(mode, text, data) of the permission settings at HEAD, checked (US2.6)."""
+def read_settings(root, head_tree, path, project="HEAD"):
+    """(mode, text, data) of the permission settings at project, checked (US2.6)."""
     entry = regular(head_tree, path)
     if entry is None:
-        raise UpdateError(f"{path} at HEAD is missing or not a regular file")
+        raise UpdateError(f"{path} at {project} is missing or not a regular file")
     try:
         text = blob(root, entry[1]).decode("utf-8")
     except UnicodeDecodeError:
-        raise UpdateError(f"{path} at HEAD is not UTF-8") from None
+        raise UpdateError(f"{path} at {project} is not UTF-8") from None
 
     def unique(pairs):
         keys = [key for key, _ in pairs]
         for key in keys:
             if keys.count(key) > 1:
-                raise UpdateError(f"{path} at HEAD has a duplicate key "
+                raise UpdateError(f"{path} at {project} has a duplicate key "
                                   f"{factory_config.quote(key)}")
         return dict(pairs)
 
     try:
         data = json.loads(text, object_pairs_hook=unique)
     except ValueError as e:
-        raise UpdateError(f"{path} at HEAD is not valid JSON: {e}") from None
+        raise UpdateError(f"{path} at {project} is not valid JSON: {e}") from None
     if not isinstance(data, dict):
-        raise UpdateError(f"{path} at HEAD is not a JSON object")
+        raise UpdateError(f"{path} at {project} is not a JSON object")
     permissions = data.get("permissions", {})
     if not isinstance(permissions, dict):
-        raise UpdateError(f"{path} at HEAD: permissions is not an object")
+        raise UpdateError(f"{path} at {project}: permissions is not an object")
     if not isinstance(permissions.get("allow", []), list):
-        raise UpdateError(f"{path} at HEAD: permissions.allow is not a list")
+        raise UpdateError(f"{path} at {project}: permissions.allow is not a list")
     return entry[0], text, data
 
 
@@ -457,13 +496,13 @@ def add_allow(text, values):
     return insert_items(text, allow[0][2], json_items(text, allow[0][2]), new)
 
 
-def read_gitignore(head_tree, root):
-    """(mode, bytes) of the ignore file at HEAD; a missing one is empty."""
+def read_gitignore(head_tree, root, project="HEAD"):
+    """(mode, bytes) of the ignore file at project; a missing one is empty."""
     entry = regular(head_tree, GITIGNORE)
     if entry is not None:
         return entry[0], blob(root, entry[1])
     if any(path == GITIGNORE or path.startswith(GITIGNORE + "/") for path in head_tree):
-        raise UpdateError(f"{GITIGNORE} at HEAD is not a regular file")
+        raise UpdateError(f"{GITIGNORE} at {project} is not a regular file")
     return "100644", b""
 
 
@@ -475,22 +514,28 @@ def add_ignore_lines(data, lines):
     return data + b"".join(line.encode("utf-8") + eol for line in lines)
 
 
-def applied_steps(root, fresh, permissions):
-    """(report lines, [(path, mode, bytes)]): the applied steps, oldest entry first.
+def step_list(fresh):
+    """[(PR, kind, value)]: the applied steps of the new entries, oldest entry first."""
+    return [(entry.pr, kind, value) for entry in reversed(fresh)
+            for kind, value in entry.applied]
 
-    Each value is added only when the file at HEAD, or an earlier step, lacks it.
+
+def applied_steps(root, fresh, permissions, project="HEAD"):
+    """(report lines, [(path, mode, bytes)], [(PR, kind, value) added]): the applied steps.
+
+    Oldest entry first. Each value is added only when the file at the
+    project-side commit, or an earlier step, lacks it.
     """
-    steps = [(entry.pr, kind, value) for entry in reversed(fresh)
-             for kind, value in entry.applied]
+    steps = step_list(fresh)
     kinds = {kind for _, kind, _ in steps}
-    head_tree = tree(root, "HEAD")
+    head_tree = tree(root, project)
     if "allow" in kinds:
-        settings_mode, settings, data = read_settings(root, head_tree, permissions)
+        settings_mode, settings, data = read_settings(root, head_tree, permissions, project)
         allowed = list(data.get("permissions", {}).get("allow", []))
     if "gitignore" in kinds:
-        ignore_mode, ignore = read_gitignore(head_tree, root)
+        ignore_mode, ignore = read_gitignore(head_tree, root, project)
         ignored = {line.rstrip(b"\r") for line in ignore.split(b"\n")}
-    report, allow_new, ignore_new = [], [], []
+    report, allow_new, ignore_new, added = [], [], [], []
     for pr, kind, value in steps:
         if kind == "allow":
             path, present = permissions, value in allowed
@@ -502,6 +547,8 @@ def applied_steps(root, fresh, permissions):
             if not present:
                 ignored.add(value.encode("utf-8"))
                 ignore_new.append(value)
+        if not present:
+            added.append((pr, kind, value))
         report.append(f"applied step #{pr}: `{value}` already in {path}" if present
                       else f"applied step #{pr}: added `{value}` to {path}")
     writes = []
@@ -510,7 +557,7 @@ def applied_steps(root, fresh, permissions):
                        add_allow(settings, allow_new).encode("utf-8")))
     if ignore_new:
         writes.append((GITIGNORE, ignore_mode, add_ignore_lines(ignore, ignore_new)))
-    return report, writes
+    return report, writes, added
 
 
 def blob_of(entries, path):
@@ -576,26 +623,64 @@ def read_pin(root):
     return text
 
 
-def update(cwd, ref, from_url, base, config, hosts_dir, out):
-    """Run the update. Return the exit code (0 or 1); raise UpdateError on refusals."""
+def read_committed_pin(root, commit, name):
+    """The pin as committed at commit (US3.5), never the working tree's copy."""
+    code, out = git(root, "cat-file", "blob", f"{commit}:{PIN}", check=False)
+    if code != 0:
+        raise UpdateError(f"no upstream pin {PIN} on {name}; pass --base")
+    text = out.decode("utf-8", "replace").strip()
+    if not text:
+        raise UpdateError(f"the upstream pin {PIN} on {name} is empty; pass --base")
+    return text
+
+
+def redact(text):
+    """text with the userinfo (user:pass@ or token@) of every scheme:// URL removed."""
+    return USERINFO.sub(r"\1", text)
+
+
+class Redacted:
+    """A text stream whose every write passes through redact()."""
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def write(self, text):
+        return self.stream.write(redact(text))
+
+    def flush(self):
+        self.stream.flush()
+
+
+def check_values(ref, from_url, base):
     for option, value in (("--ref", ref), ("--from", from_url), ("--base", base)):
         if value is not None and value.startswith("-"):
             raise UpdateError(f"{option} value {value} starts with -")
-    root = project_root(cwd)
-    if git(root, "status", "--porcelain")[1].strip():
-        raise UpdateError("the working tree is not clean; commit or stash first")
+
+
+def host_paths(config, hosts_dir):
+    """(permission settings path, host folder) of the configured host adapter."""
     adapter = factory_hosts.load_adapter(config["host"], hosts_dir)
     permissions = factory_gate.permission_settings(adapter)
-    host_folder = adapter.declarations["render"]["host_folder"]
+    return permissions, adapter.declarations["render"]["host_folder"]
+
+
+def upstream_and_ref(root, from_url, ref, config):
     url = upstream_url(from_url, config)
     if url.startswith("-"):
         raise UpdateError(f"upstream_url {url} starts with -")
     ref = DEFAULT_REF if ref is None else ref
     check_ref(root, ref)
-    base = read_pin(root) if base is None else base
+    return url, ref
+
+
+def check_base(base):
     if not HEX.fullmatch(base):
         raise UpdateError(f"base {base} is not 4 to 40 hex characters")
 
+
+def fetch_upstream(root, url, ref, base):
+    """(new commit, base commit) after fetching ref from url."""
     code, _ = git(root, "fetch", "--no-tags", "--quiet", url, ref, check=False)
     if code != 0:
         raise UpdateError(f"cannot fetch {ref} from {url}")
@@ -605,6 +690,107 @@ def update(cwd, ref, from_url, base, config, hosts_dir, out):
     base_commit = resolve(root, base)
     if base_commit is None:
         raise UpdateError(f"base {base} is not a commit after fetching {ref} from {url}")
+    return new, base_commit
+
+
+def fetch_base_branch(root, config):
+    """(ref, name) of origin/<base_branch>, fetched from origin."""
+    branch = config.get("base_branch")
+    if not isinstance(branch, str) or not branch or branch.startswith("-"):
+        raise UpdateError(f"base_branch must be a branch name, found "
+                          f"{factory_config.quote(branch)}")
+    code, _ = git(root, "check-ref-format", f"refs/heads/{branch}", check=False)
+    if code != 0:
+        raise UpdateError(f"base_branch {branch} is not a valid branch name")
+    ref = f"refs/remotes/{REMOTE}/{branch}"
+    code, _ = git(root, "fetch", "--no-tags", "--quiet", REMOTE,
+                  f"+refs/heads/{branch}:{ref}", check=False)
+    if code != 0:
+        raise UpdateError(f"cannot fetch {branch} from {REMOTE}")
+    return ref, f"{REMOTE}/{branch}"
+
+
+def require_pulled(root, config):
+    """Refuse when HEAD is missing a commit of origin/<base_branch> (US3.7)."""
+    ref, name = fetch_base_branch(root, config)
+    code, _ = git(root, "merge-base", "--is-ancestor", ref, "HEAD", check=False)
+    if code == 1:
+        raise UpdateError(f"HEAD is missing commits of {name}; pull first")
+    if code != 0:
+        raise UpdateError(f"cannot compare HEAD with {name}")
+
+
+def start_branch(root):
+    """The branch HEAD is on; a detached HEAD refuses (US3.3)."""
+    code, out = git(root, "symbolic-ref", "-q", "--short", "HEAD", check=False)
+    if code != 0:
+        raise UpdateError("HEAD is detached; check out the branch the PR should go to")
+    return out.decode("utf-8", "replace").strip()
+
+
+def fence(text):
+    """A backtick fence one longer than the longest backtick run in text, 3 at least."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def section(title, items, none):
+    return [f"## {title}", ""] + (items or [f"None: {none}"]) + [""]
+
+
+def body(root, url, base, new, manual_files, applied, manual_steps, conflicts=None):
+    """The issue body or, with conflicts, the PR body (US3.1, US3.3), credentials removed.
+
+    applied is [(PR, kind, value)]; manual_steps is [(PR, text)].
+    """
+    log = git(root, "log", "--format=%h %s", f"{base}..{new}")[1].decode(
+        "utf-8", "replace").rstrip("\n")
+    marks = fence(log)
+    lines = [
+        "The factory's upstream has a newer version than the one this project is pinned to.",
+        "",
+        f"- Upstream: {url}",
+        f"- Base: {base[:SHORT]}",
+        f"- New: {new[:SHORT]}",
+        "",
+        f"The factory builds this issue by running the updater (`{UPDATER}`) "
+        f"on the job branch.",
+        "",
+        marks,
+    ] + ([log] if log else []) + [marks, ""]
+    lines += section("Manual files", [f"- {path}" for path in manual_files],
+                     "no shipped file needs a merge by hand.")
+    lines += section("Applied steps",
+                     [f"- #{pr}: {kind} `{value}`" for pr, kind, value in applied],
+                     "no applied steps.")
+    lines += section("Manual steps", [f"- #{pr}: {text}" for pr, text in manual_steps],
+                     "no manual steps.")
+    if conflicts is not None:
+        lines += section("Conflicts", [f"- {path}" for path in conflicts], "no conflicts.")
+    return redact("\n".join(lines).rstrip("\n") + "\n")
+
+
+def manual_step_list(fresh):
+    return [(entry.pr, text) for entry in fresh for text in entry.manual]
+
+
+def update(cwd, ref, from_url, base, config, hosts_dir, out, forge=None):
+    """Run the update; with forge, push the branch and open a PR (--pr).
+
+    Return the exit code (0 or 1); raise UpdateError on refusals.
+    """
+    check_values(ref, from_url, base)
+    root = project_root(cwd)
+    if git(root, "status", "--porcelain")[1].strip():
+        raise UpdateError("the working tree is not clean; commit or stash first")
+    target = start_branch(root) if forge is not None else None
+    require_pulled(root, config)
+    permissions, host_folder = host_paths(config, hosts_dir)
+    url, ref = upstream_and_ref(root, from_url, ref, config)
+    base = read_pin(root) if base is None else base
+    check_base(base)
+
+    new, base_commit = fetch_upstream(root, url, ref, base)
     short = new[:SHORT]
     if base_commit == new:
         print(f"already up to date at {short}", file=out)
@@ -614,11 +800,11 @@ def update(cwd, ref, from_url, base, config, hosts_dir, out):
         raise UpdateError(f"branch {branch} already exists")
 
     fresh = new_changelog_entries(root, base_commit, new, short)
-    applied, applied_writes = applied_steps(root, fresh, permissions)
+    applied, applied_writes, added = applied_steps(root, fresh, permissions)
     steps = plan(root, base_commit, new, short, host_folder, permissions, out)
     rules = local_rules(root, base_commit, new)
     git(root, "checkout", "-q", "-b", branch)
-    conflicts = False
+    conflicts = []
     for status, path, action in steps:
         if status is None:
             print(path, file=out)
@@ -627,7 +813,8 @@ def update(cwd, ref, from_url, base, config, hosts_dir, out):
             git(root, "rm", "-q", "--", path)
         elif action is not None:
             write_file(root, path, *action)
-        conflicts = conflicts or status == "conflict"
+        if status == "conflict":
+            conflicts.append(path)
         print(f"{status} {path}", file=out)
     for path, mode, data in applied_writes:
         write_file(root, path, mode, data)
@@ -636,12 +823,71 @@ def update(cwd, ref, from_url, base, config, hosts_dir, out):
     write_file(root, PIN, "100644", f"{new}\n".encode())
     git(root, "commit", "-q", "-m", f"Update factory to {short}")
     print(f"committed {git_text(root, 'rev-parse', '--short=7', 'HEAD')} on {branch}", file=out)
-    for entry in fresh:
-        for text in entry.manual:
-            print(f"manual step #{entry.pr}: {text}", file=out)
+    for pr, text in manual_step_list(fresh):
+        print(f"manual step #{pr}: {text}", file=out)
     for line in rules:
         print(line, file=out)
+    if forge is not None:
+        ref_name = f"refs/heads/{branch}"
+        git(root, "push", "-q", REMOTE, f"{ref_name}:{ref_name}")
+        text = body(root, url, base_commit, new,
+                    [path for status, path, _ in steps if status == "manual"],
+                    added, manual_step_list(fresh), conflicts)
+        try:
+            pr = forge.create_pr(str(root), target, branch, f"Update factory to {short}", text)
+        except factory_forge.ForgeError as e:
+            raise UpdateError(f"cannot open the PR for pushed branch {branch}: {e}") from None
+        print(f"opened PR #{pr['number']}: {pr['url']}", file=out)
     return 1 if conflicts else 0
+
+
+def check(cwd, ref, from_url, base, force, config, hosts_dir, forge, out):
+    """File the update issue unless one exists (US3.1, US3.2); change no file.
+
+    Return the exit code 0; raise UpdateError on refusals.
+    """
+    check_values(ref, from_url, base)
+    root = project_root(cwd)
+    if (root / OFF_SWITCH).exists() and not force:
+        print(f"update check skipped: {OFF_SWITCH} exists (--force runs it)", file=out)
+        return 0
+    permissions, host_folder = host_paths(config, hosts_dir)
+    url, ref = upstream_and_ref(root, from_url, ref, config)
+    project, name = fetch_base_branch(root, config)
+    base = read_committed_pin(root, project, name) if base is None else base
+    check_base(base)
+
+    new, base_commit = fetch_upstream(root, url, ref, base)
+    short = new[:SHORT]
+    if base_commit == new:
+        print(f"already up to date at {short}", file=out)
+        return 0
+    fresh = new_changelog_entries(root, base_commit, new, short)
+    # The same refusals as the update: settings an allow step can't append to.
+    applied_steps(root, fresh, permissions, project)
+    steps = plan(root, base_commit, new, short, host_folder, permissions, out, project)
+
+    try:
+        issues = forge.issues(str(root), "all")
+        for issue in issues:
+            if issue["title"] == ISSUE_TITLE and issue["state"] == "open":
+                print(f"update issue #{issue['number']} is already open; nothing filed",
+                      file=out)
+                return 0
+        for issue in issues:
+            if issue["title"] == ISSUE_TITLE and f"- New: {short}" in (
+                    line.rstrip("\r") for line in issue["body"].split("\n")):
+                print(f"closed update issue #{issue['number']} already proposed {short}; "
+                      f"nothing filed", file=out)
+                return 0
+        text = body(root, url, base_commit, new,
+                    [path for status, path, _ in steps if status == "manual"],
+                    step_list(fresh), manual_step_list(fresh))
+        filed = forge.create_issue(str(root), ISSUE_TITLE, text)
+    except factory_forge.ForgeError as e:
+        raise UpdateError(str(e)) from None
+    print(f"filed issue #{filed['number']}: {filed['url']}", file=out)
+    return 0
 
 
 # ---- command line ------------------------------------------------------------
@@ -661,26 +907,42 @@ class Parser(argparse.ArgumentParser):
 
 
 def main(argv=None, cwd=None, shipped_path=None, local_path=None, hosts_dir=None,
-         out=None, err=None):
-    out = sys.stdout if out is None else out
-    err = sys.stderr if err is None else err
+         out=None, err=None, forge=None):
+    out = Redacted(sys.stdout if out is None else out)
+    err = Redacted(sys.stderr if err is None else err)
     parser = Parser(prog=TOOL, description="Merge a newer upstream factory on a branch.",
                     out=out, err=err)
     parser.add_argument("--ref", help="the upstream ref to fetch (default main)")
     parser.add_argument("--from", dest="from_url", metavar="URL", help="the upstream URL")
     parser.add_argument("--base", metavar="SHA", help="the base commit (default the pin)")
+    parser.add_argument("--check", action="store_true",
+                        help="file an update issue when upstream is newer; change no file")
+    parser.add_argument("--force", action="store_true",
+                        help="with --check, run it although the off-switch exists")
+    parser.add_argument("--pr", action="store_true",
+                        help="push the update branch and open a PR to the current branch")
     try:
         args = parser.parse_args(argv)
+        if args.force and not args.check:
+            parser.error("--force needs --check")
+        if args.pr and args.check:
+            parser.error("--pr and --check can't be used together")
     except SystemExit as e:
         return e.code
     hosts_dir = factory_config.HOSTS_DIR if hosts_dir is None else hosts_dir
+    cwd = os.getcwd() if cwd is None else cwd
+    if forge is None and (args.check or args.pr):
+        forge = factory_forge.Forge()
     try:
         config = factory_config.load(TOOL, shipped_path, local_path,
                                      factory_config.HostRegistry(hosts_dir))
-        return update(os.getcwd() if cwd is None else cwd, args.ref, args.from_url,
-                      args.base, config, hosts_dir, out)
+        if args.check:
+            return check(cwd, args.ref, args.from_url, args.base, args.force, config,
+                         hosts_dir, forge, out)
+        return update(cwd, args.ref, args.from_url, args.base, config, hosts_dir, out,
+                      forge if args.pr else None)
     except (UpdateError, factory_config.ConfigError, factory_hosts.HostError,
-            factory_gate.GateError) as e:
+            factory_gate.GateError, factory_forge.ForgeError) as e:
         message = str(e)
         if not message.startswith(f"{TOOL}: "):
             message = f"{TOOL}: {message}"
