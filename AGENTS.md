@@ -82,6 +82,14 @@ prepares a case for the reviewers in a fake main checkout under an eval root in
 the system temp folder, lists the cases or removes every prepared case; its
 tests are `cd product && python3 -B -m unittest tests.test_eval_prepare`.
 
+The grading tool `python3 -B product/evals/bin/eval_grade.py [--save]` grades
+the saved reviews of the prepared cases by keyword matching only (no model
+call), prints one row per case and reviewer and one summary row per reviewer
+and model with cost from the host adapter's run log, compares each summary
+row with the baseline `product/evals/reviewers/baseline.json`, and with
+`--save` rewrites that baseline; its tests are
+`cd product && python3 -B -m unittest tests.test_eval_grade`.
+
 The dashboard is one static page, `product/factory/dashboard.html`. To view
 the board with the fixture jobs, copy `product/factory/dashboard.html`,
 `product/tests/fixtures/dashboard/jobs/` and

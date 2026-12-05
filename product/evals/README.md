@@ -13,7 +13,7 @@ at a time, as reviewers let bugs through.
 Each case is one folder directly under `reviewers/`
 (`product/evals/reviewers/<case>/` until promotion, then
 `evals/reviewers/<case>/`). Only folders are cases: a plain file in
-`reviewers/`, such as a later `baseline.md`, is not. A case folder holds
+`reviewers/`, such as the grade's `baseline.json`, is not. A case folder holds
 exactly these files, none of them empty:
 
 | File | What it holds |
@@ -146,3 +146,85 @@ reports, a `source_job` that isn't a job id, a git or file failure), and 2 for
 bad arguments, an unknown case or reviewer, or a root inside the repository.
 Every failure is one line starting `eval_prepare: `, and leaves nothing of the
 case behind.
+
+## Grade
+
+When every reviewer has returned, `/factory eval reviewers` grades the cases
+with `bin/eval_grade.py`, before it cleans up. You can run it yourself from
+the repository root while cases are prepared:
+
+```sh
+python3 -B product/evals/bin/eval_grade.py
+python3 -B product/evals/bin/eval_grade.py --save
+```
+
+Grading is keyword matching only: it makes no model call and spawns no agent.
+It grades every case in `prepared.json` under the eval root, in case-name
+order, and every reviewer routed to it, in routing order. It runs no Job
+Ledger command and writes nothing, except the baseline under `--save`.
+
+The verdict is the first line of the eval job's `round-1/review-<r>.md`,
+`VERDICT: PASS` or `VERDICT: CHANGES`. A missing review, one that isn't UTF-8
+or one whose first line is not a verdict has verdict `-`. The result is:
+
+| Expect | Verdict | Result |
+|---|---|---|
+| `CHANGES` | `CHANGES`, every finding matched | `caught` |
+| `CHANGES` | any other verdict | `missed` |
+| `PASS` | `PASS` | `pass` |
+| `PASS` | `CHANGES` | `false alarm` |
+| either | `-` | `no review` |
+
+A finding is matched when one numbered item under the review's `## Findings`
+heading names the finding's `file` (its full path or its base name) and at
+least one of its `keywords`, ignoring case, with `\` read as `/`. The section
+runs to the next `## ` heading. An item starts at a line like `1. ` or `1) `
+and runs to the next item, its continuation lines included. One item may match
+several findings. `None.` matches nothing.
+
+The grade prints one row per case and reviewer, then a blank line and one
+summary row per reviewer and model:
+
+```text
+case           reviewer  model    expect   verdict  result       cost
+12-off-by-one  code      <model>  CHANGES  CHANGES  caught       $0.42
+12-control     code      <model>  PASS     CHANGES  false alarm  n/a
+
+reviewer  model    cases  caught  missed  false alarms  no review  cost
+code      <model>  2      1       0       1             0          $0.42*
+vs baseline: caught +1, missed -1, false alarms +1, definition changed, model same, cases same
+* some costs are unknown (n/a) and left out of the total
+```
+
+`<model>` is the model the reviewer was routed to, by the host adapter's short
+name. A row's cost is the priced agent messages of the runs of agent
+`reviewer-<r>` whose first prompt holds the eval job's `Job folder: <path>/`
+and that started no earlier than the eval job's `job.json` was written. It is
+`n/a` when the host has no run records, no run matches, or a model has no
+price. A summary cost adds the known costs, and has a `*` when some are `n/a`;
+then the footnote line ends the table.
+
+### Baseline
+
+The baseline is `reviewers/baseline.json`: a JSON object with `date`,
+`commit`, `cases` (the graded case names) and `reviewers`, one entry per
+reviewer and model with `reviewer`, `model`, `definition_sha256` (the SHA-256
+of `factory/agents/reviewer-<r>.md`), `cases`, `caught`, `missed`,
+`false_alarms` and `no_review`. When it exists, each summary row is followed
+by a `vs baseline:` line: the count deltas (now minus baseline, `+0` when
+equal), whether the reviewer's definition changed, and the model and case
+count, `same` or `<old> -> <new>`. The entry compared is the one for the same
+reviewer and model, else the reviewer's first entry. A reviewer with no entry
+gets `vs baseline: <r> is not in the baseline`. A baseline that can't be read
+prints one `eval_grade: warning:` line, and the grade goes on without
+comparisons.
+
+`--save` prints the grade, then rewrites `baseline.json` from it, with today's
+date and the repository's HEAD commit, and prints `saved baseline <path>`.
+Commit the file to make it the new baseline. The orchestrator never saves.
+
+It exits 0 when grading finishes, a baseline warning included, and 1 when
+there are no prepared cases, for a bad argument, for a prepared case, case or
+eval job that can't be read, for a configuration or host adapter that can't be
+loaded, and when the save fails. Every failure is one line starting
+`eval_grade: `.
