@@ -77,6 +77,10 @@ folder per case; the author guide is `product/evals/README.md`. The validator
 `product/evals/bin/eval_cases.py` checks every case's `case.json` and that its
 patch applies at its base, with
 `cd product && python3 -B -m unittest tests.test_eval_cases`.
+The eval tool `python3 -B product/evals/bin/eval_prepare.py <case> [<reviewer>] | --list | --clean`
+prepares a case for the reviewers in a fake main checkout under an eval root in
+the system temp folder, lists the cases or removes every prepared case; its
+tests are `cd product && python3 -B -m unittest tests.test_eval_prepare`.
 
 The dashboard is one static page, `product/factory/dashboard.html`. To view
 the board with the fixture jobs, copy `product/factory/dashboard.html`,

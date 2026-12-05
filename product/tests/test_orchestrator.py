@@ -27,6 +27,7 @@ import factory_render
 DEFINITION = factory_render.DEFINITIONS_DIR / "factory.md"
 LEDGER = "python3 -B factory/bin/factory_ledger.py"
 DIAGNOSIS = "python3 -B factory/bin/factory_diagnosis.py"
+PREPARE = "python3 -B evals/bin/eval_prepare.py"
 UNAVAILABLE = "print one line saying the {} is unavailable, and go on"
 
 
@@ -113,14 +114,59 @@ class OrchestratorTest(unittest.TestCase):
             "There is no update check.",
         )
 
-    def test_eval_gets_one_line(self):
-        self.assert_states(
-            "`/factory eval reviewers [<reviewer>]`: say in one line that this command is "
-            "not available yet, and do nothing more.",
-            "Any other words: see `/factory <anything>`.",
-        )
+    def test_eval_is_a_command(self):
+        commands = self.section("## Commands")
+        self.assertIn(factory_contract.normalize(
+            "`/factory eval reviewers [<reviewer>]`: run the reviewers on the eval cases "
+            "(023); see `/factory eval reviewers`."), commands)
+        self.assertLess(commands.index("`/factory eval reviewers"),
+                        commands.index("Any other words"))
+        self.assertNotIn("not available yet", self.text)
         self.assertNotIn("only `/factory run` and `/factory run <n>` are available", self.text)
         self.assertNotIn("`/factory diagnose`: say in one line", self.text)
+
+    def test_023_us2_4_eval_reviewers(self):
+        evals = self.section("## `/factory eval reviewers`")
+        phrases = (
+            "When `evals/bin/eval_prepare.py` doesn't exist in the main checkout, say in one "
+            "line that the eval tools are not installed, and stop.",
+            f"Run `{PREPARE} --list`.",
+            f"Then, for each case in that order, run `{PREPARE} <case> [<reviewer>]`, passing "
+            "the user's `<reviewer>` when one was given.",
+            "Relay each `skip:` line and each failure line in one line, and go on with the "
+            "next case.",
+            "After every case is prepared, spawn every printed reviewer in one message, in the "
+            "background: an agent of type `reviewer-<r>` with model `<model>`, named uniquely "
+            "per case and reviewer.",
+            "Its prompt is the case's printed header line plus ` Review round 1.`, and for ux "
+            "and ui also ` Port: <p>.` with the printed port.",
+            "Then end the turn.",
+            "Wait for all of them.",
+            "When a reviewer returns, check only whether `<job folder>/round-1/review-<r>.md` "
+            "exists",
+            "When it doesn't, report in one line that the reviewer saved nothing.",
+            "Never resume it, never spawn it again, and never write or save a review for it.",
+            "When every reviewer has returned, grade the cases.",
+            "When the factory has no grading tool yet, print one line saying grading is "
+            "unavailable, and go on.",
+            f"Clean up: run `{PREPARE} --clean`, and relay its line.",
+            "Never run a Job Ledger command on it, and never call the next-action operation "
+            "for it.",
+        )
+        position = -1
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                found = evals.find(factory_contract.normalize(phrase), position + 1)
+                self.assertGreater(found, position, f"{phrase!r} missing or out of order")
+                position = found
+        self.assertNotIn("factory_ledger.py", evals)
+        self.assertNotIn(" next <job>", evals)
+
+    def test_023_us2_4_rendered_skill_has_the_eval_section(self):
+        rendered = factory_contract.normalize(
+            (PRODUCT_DIR / "claude" / "skills" / "factory" / "SKILL.md").read_text(
+                encoding="utf-8"))
+        self.assertIn(self.section("## `/factory eval reviewers`"), rendered)
 
     def test_diagnose_is_a_command(self):
         commands = self.section("## Commands")

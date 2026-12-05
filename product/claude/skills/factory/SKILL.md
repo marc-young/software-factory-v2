@@ -29,8 +29,8 @@ system where `python3` doesn't start Python, use `python` instead.
   left running.
 - `/factory run <n>`: start only issue `<n>`, now.
 - `/factory diagnose`: diagnose the patterns health flagged (019).
-- `/factory eval reviewers [<reviewer>]`: say in one line that this command is
-  not available yet, and do nothing more.
+- `/factory eval reviewers [<reviewer>]`: run the reviewers on the eval cases
+  (023); see `/factory eval reviewers`.
 - Any other words: see `/factory <anything>`.
 
 ## Steps that later specs build
@@ -169,6 +169,34 @@ for this run, print its summary and the end-of-run report.
    was (FIX: none, a refusal, a `SKIP` line, or a missing file).
 6. Never add a label, and never run `apply` or `propose-upstream` yourself:
    only a human does.
+
+## `/factory eval reviewers`
+
+1. When `evals/bin/eval_prepare.py` doesn't exist in the main checkout, say in
+   one line that the eval tools are not installed, and stop.
+2. Run `python3 -B evals/bin/eval_prepare.py --list`. It prints one case per
+   line. Then, for each case in that order, run
+   `python3 -B evals/bin/eval_prepare.py <case> [<reviewer>]`, passing the
+   user's `<reviewer>` when one was given. Relay each `skip:` line and each
+   failure line in one line, and go on with the next case.
+3. A prepared case prints its header line, then
+   `reviewers: <r> <model>, ...`, where a ux or ui entry ends `port <p>`.
+   After every case is prepared, spawn every printed reviewer in one message,
+   in the background: an agent of type `reviewer-<r>` with model `<model>`,
+   named uniquely per case and reviewer. Its prompt is the case's printed
+   header line plus ` Review round 1.`, and for ux and ui also ` Port: <p>.`
+   with the printed port. Then end the turn.
+4. Wait for all of them. When a reviewer returns, check only whether
+   `<job folder>/round-1/review-<r>.md` exists, for the job folder its header
+   line names. When it doesn't, report in one line that the reviewer saved
+   nothing. Never resume it, never spawn it again, and never write or save a
+   review for it.
+5. When every reviewer has returned, grade the cases. When the factory has no
+   grading tool yet, print one line saying grading is unavailable, and go on.
+6. Clean up: run `python3 -B evals/bin/eval_prepare.py --clean`, and relay its
+   line.
+7. An eval job is not a factory job. Never run a Job Ledger command on it, and
+   never call the next-action operation for it.
 
 ## Next actions
 
