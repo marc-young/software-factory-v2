@@ -34,6 +34,10 @@ The updater (spec 021 User Story 3) lists the issues in a state, open, closed
 or all, with their bodies, to the last page and without pull requests. It
 creates an issue with no label and opens a PR that is not a draft, each with
 its body on stdin.
+
+The orchestrator's answer to a needs-info question (spec 016 User Story 3) is
+a reply: a comment posted to the same endpoint, its body on stdin, with no
+marker added, so it counts as the operator's reply, not the factory's.
 """
 
 import json
@@ -293,6 +297,10 @@ class Forge:
         """Post a comment on an issue or a PR; the marker is always its first line."""
         if body.split("\n", 1)[0].strip() != MARKER:
             body = f"{MARKER}\n{body}"
+        self.reply(cwd, number, body)
+
+    def reply(self, cwd, number, body):
+        """Post a comment on an issue with the body unchanged: no marker is added."""
         endpoint = f"{REPO}/issues/{int(number)}/comments"
         # -F body=@- reads the field's value from stdin, unchanged.
         self._run(["api", endpoint, "--method", "POST", "-F", "body=@-"], cwd, stdin=body)
