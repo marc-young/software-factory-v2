@@ -8,7 +8,11 @@ job whose issue body holds the pattern's marker) counts only the activity that
 started after that fix job ended; --all ignores fixes. It reads files only:
 never the forge, git or the host's run records, and it writes nothing.
 
-    python3 -B factory_health.py [--last N] [--json] [--all]
+--diagnose (User Story 2) prints, for each flagged row, a `DIAGNOSE <name>
+<path>` line and the diagnostician's prompt line, or one `SKIP` line when the
+diagnosis file exists or an earlier row took its name (ADR 0049).
+
+    python3 -B factory_health.py [--last N] [--json | --diagnose] [--all]
 
 Exit codes: 0 report printed, 1 configuration, adapter or job-file failure,
 2 usage error.
@@ -23,7 +27,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import factory_config
@@ -301,6 +305,32 @@ def text_lines(rows):
     return lines or ["HEALTH: OK"]
 
 
+def diagnose_lines(result, root, host, today):
+    """US2: a DIAGNOSE line and the prompt line per flagged row, or a SKIP line."""
+    folder = Path(root) / "factory" / "health" / "diagnoses"
+    records = result["run_records"] or "none"
+    lines = []
+    taken = {}
+    for row in result["rows"]:
+        if not row["flagged"]:
+            continue
+        who, kind = row["who"], row["kind"]
+        name = f"{today.isoformat()}-{who.split('/', 1)[0]}-{kind}"
+        path = folder / f"{name}.md"
+        if name in taken:
+            lines.append(f"SKIP {who} {kind}: {name} is taken by {taken[name]}")
+            continue
+        taken[name] = f"{who} {kind}"
+        if path.exists():
+            lines.append(f"SKIP {who} {kind}: {path.as_posix()} exists")
+            continue
+        lines.append(f"DIAGNOSE {name} {path.as_posix()}")
+        lines.append(f"Diagnose: {who} {kind}. Jobs: {','.join(row['jobs'])}. "
+                     f"Main checkout: {Path(root).as_posix()}. Run records: {records}. "
+                     f"Host: {host}. Date: {today.isoformat()}.")
+    return lines or ["HEALTH: OK"]
+
+
 def report(jobs_dir, config, adapter, last, use_fixes, env):
     """The JSON report (019 US1.3) for the window."""
     jobs_dir = Path(jobs_dir)
@@ -345,7 +375,7 @@ def positive(text):
 
 
 def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir=None,
-         adapter=None, env=None, out=None, err=None):
+         adapter=None, env=None, out=None, err=None, today=None):
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
     env = os.environ if env is None else env
@@ -353,20 +383,29 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
                     allow_abbrev=False, out=out, err=err)
     parser.add_argument("--last", type=positive, metavar="N",
                         help="count the last N jobs instead of the configured window")
-    parser.add_argument("--json", action="store_true", help="print every row as JSON")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="print every row as JSON")
+    output.add_argument("--diagnose", action="store_true",
+                        help="print a diagnosis name, path and prompt per flagged row")
     parser.add_argument("--all", action="store_true", help="ignore merged fixes")
     try:
         args = parser.parse_args(argv)
     except SystemExit as e:
         return e.code
     hosts_dir = factory_config.HOSTS_DIR if hosts_dir is None else hosts_dir
+    jobs_dir = factory_ledger.JOBS_DIR if jobs_dir is None else jobs_dir
     try:
         config = factory_config.load(TOOL, shipped_path, local_path,
                                      factory_config.HostRegistry(hosts_dir))
         if adapter is None:
             adapter = factory_hosts.load_adapter(config["host"], hosts_dir)
-        result = report(factory_ledger.JOBS_DIR if jobs_dir is None else jobs_dir, config,
-                        adapter, args.last, not args.all, env)
+        result = report(jobs_dir, config, adapter, args.last, not args.all, env)
+        if args.diagnose:
+            root = Path(os.path.abspath(jobs_dir)).parent.parent
+            lines = diagnose_lines(result, root, config["host"],
+                                   date.today() if today is None else today)
+        elif not args.json:
+            lines = text_lines(result["rows"])
     except (HealthError, factory_ledger.Refusal, factory_config.ConfigError,
             factory_hosts.HostError) as e:
         message = str(e)
@@ -380,7 +419,7 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
     if args.json:
         print(json.dumps(result, indent=2), file=out)
     else:
-        for line in text_lines(result["rows"]):
+        for line in lines:
             print(line, file=out)
     return 0
 
