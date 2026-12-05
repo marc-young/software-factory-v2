@@ -72,6 +72,12 @@ by its installed path (`.claude/...`, `factory/...`). Its test,
 `tests.test_manifest`, fails when a listed file is missing, a shipped file is
 not listed, a never-shipped file is listed or an entry is unsafe.
 
+Reviewer eval cases (never shipped) live in `product/evals/reviewers/`, one
+folder per case; the author guide is `product/evals/README.md`. The validator
+`product/evals/bin/eval_cases.py` checks every case's `case.json` and that its
+patch applies at its base, with
+`cd product && python3 -B -m unittest tests.test_eval_cases`.
+
 The dashboard is one static page, `product/factory/dashboard.html`. To view
 the board with the fixture jobs, copy `product/factory/dashboard.html`,
 `product/tests/fixtures/dashboard/jobs/` and
