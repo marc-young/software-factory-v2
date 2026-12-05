@@ -11,6 +11,8 @@
       "Bash(python -B factory/bin/factory_config.py:*)",
       "Bash(python3 -B factory/bin/factory_contract.py:*)",
       "Bash(python -B factory/bin/factory_contract.py:*)",
+      "Bash(python3 -B factory/bin/factory_diagnosis.py:*)",
+      "Bash(python -B factory/bin/factory_diagnosis.py:*)",
       "Bash(python3 -B factory/bin/factory_forge.py:*)",
       "Bash(python -B factory/bin/factory_forge.py:*)",
       "Bash(python3 -B factory/bin/factory_gate.py:*)",

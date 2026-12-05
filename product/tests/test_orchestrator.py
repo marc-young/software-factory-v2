@@ -26,6 +26,7 @@ import factory_render
 
 DEFINITION = factory_render.DEFINITIONS_DIR / "factory.md"
 LEDGER = "python3 -B factory/bin/factory_ledger.py"
+DIAGNOSIS = "python3 -B factory/bin/factory_diagnosis.py"
 UNAVAILABLE = "print one line saying the {} is unavailable, and go on"
 
 
@@ -151,22 +152,79 @@ class OrchestratorTest(unittest.TestCase):
             "If the file is still missing after that, report `<name> returned again without "
             "<path> after its one resume` in one line, and go on.",
             "Never write a diagnosis yourself.",
-            "When every diagnostician has returned, end by listing the diagnosis paths that "
-            "were written, one per line.",
+            "When every diagnostician has returned,",
         )
         self.assertIn("Never write a diagnosis yourself.", diagnose)
+        self.assertNotIn("end by listing the diagnosis paths", diagnose)
 
     def test_sc001_diagnose_files_and_labels_nothing(self):
+        # US3.7: the section runs only health --diagnose, propose and mode; apply and
+        # propose-upstream appear only as text reported to a human.
         diagnose = self.section("## `/factory diagnose`")
-        for term in (r"\bpropos", r"\bslots?\b", r"\bapply\b", r"\bmode\b", r"\blabels?\b",
-                     r"\bissues?\b", r"\bqueue\b"):
-            with self.subTest(term=term):
-                self.assertIsNone(re.search(term, diagnose, re.IGNORECASE))
+        run = re.findall(r"\b[Rr]un `(python3 -B factory/bin/[^`]*)`", diagnose)
+        self.assertEqual(sorted(set(run)), [
+            "python3 -B factory/bin/factory_diagnosis.py mode <path>",
+            "python3 -B factory/bin/factory_diagnosis.py propose <path>",
+            "python3 -B factory/bin/factory_health.py --diagnose",
+        ])
+        commands = re.findall(r"`(python3 -B factory/bin/[^`]*)`", diagnose)
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertIn(command, run + [DIAGNOSIS + " apply <path>"])
+        self.assertIn(factory_contract.normalize(
+            f"report the command `{DIAGNOSIS} apply <path>` for a human to run."), diagnose)
+        self.assertNotIn("factory_diagnosis.py propose-upstream", diagnose)
+        for sentence in re.split(r"(?<=[.:])\s", diagnose):
+            if re.search(r"\blabels?\b", sentence, re.IGNORECASE):
+                with self.subTest(sentence=sentence):
+                    self.assertTrue(sentence.lstrip("0123456789. ").startswith("Never"), sentence)
+        self.assertIsNone(re.search(r"\bqueue\b", diagnose, re.IGNORECASE))
         self.assert_states(
+            "Never add a label, and never run `apply` or `propose-upstream` yourself: only a "
+            "human does.",
             "Never add the queue label to a proposal, and never run the human-only "
             "commands `apply` or `propose upstream`.",
             "Never run it unasked.",
         )
+
+    def test_us3_9_diagnose_files_or_reports_each_diagnosis(self):
+        diagnose = self.section("## `/factory diagnose`")
+        for phrase in (
+            "When every diagnostician has returned, read only the header lines of each "
+            "written diagnosis, up to its first blank line,",
+            "(a missing `SCOPE` means factory)",
+            "`FIX: none`: report its path;",
+            f"`SCOPE: project`: run `{DIAGNOSIS} mode <path>`.",
+            f"When it prints `APPLY`, report the command `{DIAGNOSIS} apply <path>` for a "
+            "human to run.",
+            "When it prints `MANUAL`, report a fix for a human to make by hand, as the "
+            "`## Fix` section of `<path>` describes.",
+            "When it fails, relay its error line and the path.",
+            f"Otherwise (`FIX: yes`, factory scope): run `{DIAGNOSIS} propose <path>`, and "
+            "relay its line or its error line.",
+            "When the line names the `propose-upstream` command, tell the user they may file "
+            "the fix upstream themselves with that command.",
+            "End with one line per pattern: what was filed, which fix waits for a human to "
+            "apply, which waits for a human to make by hand, or why nothing was (FIX: none, a "
+            "refusal, a `SKIP` line, or a missing file).",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(factory_contract.normalize(phrase), diagnose)
+        self.assert_states("In `/factory diagnose`, read a diagnosis's header lines too, up "
+                           "to its first blank line.")
+
+    def test_us3_7_rendered_orchestrator_runs_no_human_only_command(self):
+        rendered = factory_contract.normalize(
+            (PRODUCT_DIR / "claude" / "skills" / "factory" / "SKILL.md").read_text(
+                encoding="utf-8"))
+        for text in (self.text, rendered):
+            self.assertNotIn("factory_diagnosis.py propose-upstream", text)
+            self.assertIsNone(re.search(r"\b[Rr]un `[^`]*factory_diagnosis\.py apply", text))
+            self.assertIsNone(re.search(r"\b[Aa]dd (the|a) [a-z ]*label\b(?! to a proposal)",
+                                        text.replace("Never add", "")))
+            self.assertIn(factory_contract.normalize(
+                "Never add the queue label to a proposal, and never run the human-only "
+                "commands `apply` or `propose upstream`."), text)
 
     def test_us3_1_question(self):
         self.assert_states(

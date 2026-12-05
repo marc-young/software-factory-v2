@@ -5,12 +5,18 @@ have an agent-run log, counts runs and failures per (who, kind), and prints a
 PATTERN line for each row with at least `min_count` failures in at least
 `min_jobs` jobs, or HEALTH: OK. A row whose pattern has a merged fix (a merged
 job whose issue body holds the pattern's marker) counts only the activity that
-started after that fix job ended; --all ignores fixes. It reads files only:
-never the forge, git or the host's run records, and it writes nothing.
+started after that fix job ended; --all ignores fixes. Plain health and --json
+read files only: never the forge, git or the host's run records. Health writes
+nothing.
 
 --diagnose (User Story 2) prints, for each flagged row, a `DIAGNOSE <name>
 <path>` line and the diagnostician's prompt line, or one `SKIP` line when the
-diagnosis file exists or an earlier row took its name (ADR 0049).
+diagnosis file exists or an earlier row took its name (ADR 0049). It is the
+only mode that reads the forge: it lists the open proposals (issues labeled
+factory:proposed, User Story 3), skips a row whose pattern has one open, and
+keeps at most as many DIAGNOSE rows as there are free proposal slots
+(health.max_open_proposals minus the open proposals), skipping the rest
+(ADR 0050).
 
     python3 -B factory_health.py [--last N] [--json | --diagnose] [--all]
 
@@ -31,11 +37,15 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 import factory_config
+import factory_forge
 import factory_hosts
 import factory_ledger
 
 TOOL = "factory_health"
-DEFAULTS = {"window": 30, "min_count": 3, "min_jobs": 2}
+DEFAULTS = {"window": 30, "min_count": 3, "min_jobs": 2, "max_open_proposals": 2}
+# The one label a filed proposal carries (019 US3.1); only a human adds the queue label.
+PROPOSED_LABEL = "factory:proposed"
+MARKER_LINE = re.compile(r"<!-- factory-pattern: (\S+) (\S+) -->")
 VERDICTS = ("PASS", "CHANGES")
 GATES = ("PASS", "FAIL")
 NO_BUILDER = "builder/?"
@@ -61,6 +71,23 @@ def marker(who, kind):
     return f"<!-- factory-pattern: {who} {kind} -->"
 
 
+def open_proposals(forge, root):
+    """The open proposals, by issue number: (number, who, kind); `?` when the body has no marker."""
+    found = []
+    for issue in forge.labeled_issues(str(root), PROPOSED_LABEL):
+        who, kind = "?", "?"
+        for line in issue["body"].splitlines():
+            match = MARKER_LINE.fullmatch(line.strip())
+            if match:
+                who, kind = match.groups()
+        found.append((issue["number"], who, kind))
+    return sorted(found)
+
+
+def free_slots(proposals, limits):
+    return max(0, limits["max_open_proposals"] - len(proposals))
+
+
 def parse_time(value):
     """An ISO 8601 time with Z or a numeric offset and any fraction, as aware UTC, or None."""
     if not isinstance(value, str):
@@ -82,7 +109,7 @@ def parse_time(value):
 # ---- settings ----------------------------------------------------------------
 
 def settings(config):
-    """window, min_count and min_jobs from the optional health setting, else the defaults."""
+    """window, min_count, min_jobs and max_open_proposals from the health setting, else defaults."""
     values = dict(DEFAULTS)
     if "health" not in config:
         return values
@@ -308,16 +335,27 @@ def text_lines(rows):
     return lines or ["HEALTH: OK"]
 
 
-def diagnose_lines(result, root, host, today):
-    """US2: a DIAGNOSE line and the prompt line per flagged row, or a SKIP line."""
+def diagnose_lines(result, root, host, today, proposals=(), free=None):
+    """US2: a DIAGNOSE line and the prompt line per flagged row, or a SKIP line.
+
+    A row with an open proposal for its pattern is skipped first, then the
+    existing-file and taken-name skips apply, then at most `free` rows are kept.
+    """
     folder = Path(root) / "factory" / "health" / "diagnoses"
     records = result["run_records"] or "none"
     lines = []
     taken = {}
+    proposed = {}
+    for number, who, kind in proposals:
+        proposed.setdefault((who, kind), number)
+    kept = 0
     for row in result["rows"]:
         if not row["flagged"]:
             continue
         who, kind = row["who"], row["kind"]
+        if (who, kind) in proposed:
+            lines.append(f"SKIP {who} {kind}: proposal #{proposed[(who, kind)]} is open")
+            continue
         name = f"{today.isoformat()}-{who.split('/', 1)[0]}-{kind}"
         path = folder / f"{name}.md"
         if name in taken:
@@ -327,6 +365,10 @@ def diagnose_lines(result, root, host, today):
         if path.exists():
             lines.append(f"SKIP {who} {kind}: {path.as_posix()} exists")
             continue
+        if free is not None and kept >= free:
+            lines.append(f"SKIP {who} {kind}: no free proposal slot")
+            continue
+        kept += 1
         lines.append(f"DIAGNOSE {name} {path.as_posix()}")
         lines.append(f"Diagnose: {who} {kind}. Jobs: {','.join(row['jobs'])}. "
                      f"Main checkout: {Path(root).as_posix()}. Run records: {records}. "
@@ -378,7 +420,7 @@ def positive(text):
 
 
 def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir=None,
-         adapter=None, env=None, out=None, err=None, today=None):
+         adapter=None, env=None, out=None, err=None, today=None, forge=None):
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
     env = os.environ if env is None else env
@@ -405,12 +447,14 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         result = report(jobs_dir, config, adapter, args.last, not args.all, env)
         if args.diagnose:
             root = Path(os.path.abspath(jobs_dir)).parent.parent
+            proposals = open_proposals(factory_forge.Forge() if forge is None else forge, root)
             lines = diagnose_lines(result, root, config["host"],
-                                   date.today() if today is None else today)
+                                   date.today() if today is None else today,
+                                   proposals, free_slots(proposals, settings(config)))
         elif not args.json:
             lines = text_lines(result["rows"])
     except (HealthError, factory_ledger.Refusal, factory_config.ConfigError,
-            factory_hosts.HostError) as e:
+            factory_hosts.HostError, factory_forge.ForgeError) as e:
         message = str(e)
         if not message.startswith(f"{TOOL}: "):
             message = f"{TOOL}: {message}"

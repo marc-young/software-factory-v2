@@ -22,6 +22,7 @@ PRODUCT_DIR = Path(__file__).resolve().parents[1]
 BIN_DIR = PRODUCT_DIR / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
+import factory_forge
 import factory_health
 import factory_ledger
 
@@ -69,6 +70,31 @@ class FakeAdapter:
 
     def read_run_log(self, project_root, env=None):
         raise AssertionError("health read the run records")
+
+
+class FakeForge:
+    """The forge, for --diagnose: open proposals as {number, title, state, body}; records calls."""
+
+    def __init__(self, issues=(), fail=False):
+        self.issues = list(issues)
+        self.fail = fail
+        self.calls = []
+
+    def labeled_issues(self, cwd, label):
+        if self.fail:
+            raise AssertionError("health called the forge")
+        self.calls.append((cwd, label))
+        if isinstance(self.issues, Exception):
+            raise self.issues
+        return list(self.issues)
+
+    def __getattr__(self, name):
+        raise AssertionError(f"health called forge.{name}")
+
+
+def proposal(number, who, kind):
+    return {"number": number, "title": f"P{number}", "state": "open",
+            "body": f"Fix it.\n\n{factory_health.marker(who, kind)}\n"}
 
 
 class HealthTest(unittest.TestCase):
@@ -136,12 +162,13 @@ class HealthTest(unittest.TestCase):
     def set_local(self, local):
         self.local.write_text(json.dumps(local), encoding="utf-8")
 
-    def run_main(self, *argv, adapter=None):
+    def run_main(self, *argv, adapter=None, forge=None):
         out, err = io.StringIO(), io.StringIO()
         code = factory_health.main(
             list(argv), jobs_dir=self.jobs, shipped_path=self.shipped, local_path=self.local,
             hosts_dir=self.hosts, adapter=FakeAdapter() if adapter is None else adapter,
-            env=self.env, out=out, err=err)
+            env=self.env, out=out, err=err, today=TODAY,
+            forge=FakeForge(fail=True) if forge is None else forge)
         return code, out.getvalue(), err.getvalue()
 
     def text(self, *argv):
@@ -565,13 +592,13 @@ class HealthTest(unittest.TestCase):
 
     # ---- US2: --diagnose -------------------------------------------------
 
-    def diagnose(self, *argv, adapter=None):
+    def diagnose(self, *argv, adapter=None, forge=None):
         out, err = io.StringIO(), io.StringIO()
         code = factory_health.main(
             ["--diagnose", *argv], jobs_dir=self.jobs, shipped_path=self.shipped,
             local_path=self.local, hosts_dir=self.hosts,
             adapter=FakeAdapter() if adapter is None else adapter, env=self.env, out=out,
-            err=err, today=TODAY)
+            err=err, today=TODAY, forge=FakeForge() if forge is None else forge)
         self.assertEqual((code, err.getvalue()), (0, ""))
         return out.getvalue().splitlines()
 
@@ -672,6 +699,81 @@ class HealthTest(unittest.TestCase):
     def test_diagnose_failure_is_one_line(self):
         self.set_local({"health": {"min_count": 0}})
         self.assert_fails(["--diagnose"], 1, "min_count")
+
+    # ---- US2 opening and US3: open proposals and free slots --------------
+
+    def three_patterns(self):
+        """builder/large tool-errors (4), reviewer-code/medium denials (3), tester/large denials (2)."""
+        for day in (1, 2, 3, 4):
+            rows = [row(start=t(day), tool_errors=1)]
+            if day > 1:
+                rows.append(row("reviewer-code", MEDIUM, start=t(day, 5), denials=1))
+            if day > 2:
+                rows.append(row("tester", LARGE, start=t(day, 9), denials=1))
+            self.make_job(f"{day:03d}-job", rows=rows, started_at=t(day))
+        self.set_local({"health": {"min_count": 2}})
+
+    def test_us2_open_proposal_is_skipped_and_the_rest_capped_at_free_slots(self):
+        self.three_patterns()
+        self.set_local({"health": {"min_count": 2, "max_open_proposals": 3}})
+        forge = FakeForge([proposal(8, "reviewer-code/medium", "denials"),
+                           proposal(4, "reviewer-code/medium", "denials")])
+        lines = self.diagnose(forge=forge)
+        self.assertEqual(len(lines), 4)
+        self.assertEqual(lines[0], "DIAGNOSE 2026-12-04-builder-tool-errors "
+                                   f"{self.diagnosis('2026-12-04-builder-tool-errors')}")
+        self.assertTrue(lines[1].startswith("Diagnose: builder/large tool-errors. "))
+        self.assertEqual(lines[2:], [
+            "SKIP reviewer-code/medium denials: proposal #4 is open",
+            "SKIP tester/large denials: no free proposal slot",
+        ])
+        self.assertEqual(forge.calls, [(str(self.root), "factory:proposed")])
+
+    def test_us2_no_free_slot_skips_every_row(self):
+        self.three_patterns()
+        forge = FakeForge([proposal(1, "x/y", "denials"), {"number": 2, "title": "t",
+                                                           "state": "open", "body": "none"}])
+        self.assertEqual(self.diagnose(forge=forge), [
+            "SKIP builder/large tool-errors: no free proposal slot",
+            "SKIP reviewer-code/medium denials: no free proposal slot",
+            "SKIP tester/large denials: no free proposal slot",
+        ])
+
+    def test_us2_cap_counts_after_the_existing_skips(self):
+        self.three_patterns()
+        path = Path(self.diagnosis("2026-12-04-builder-tool-errors"))
+        path.parent.mkdir(parents=True)
+        path.write_text("PATTERN: builder/large tool-errors\n", encoding="utf-8", newline="\n")
+        lines = self.diagnose(forge=FakeForge([proposal(1, "x/y", "denials")]))
+        self.assertEqual(lines[0], f"SKIP builder/large tool-errors: {path.as_posix()} exists")
+        self.assertTrue(lines[1].startswith("DIAGNOSE 2026-12-04-reviewer-code-denials "))
+        self.assertEqual(lines[3], "SKIP tester/large denials: no free proposal slot")
+
+    def test_us1_6_plain_and_json_never_call_the_forge(self):
+        self.three_patterns()
+        for argv in ([], ["--json"]):
+            with self.subTest(argv=argv):
+                code, _, err = self.run_main(*argv, forge=FakeForge(fail=True))
+                self.assertEqual((code, err), (0, ""))
+
+    def test_diagnose_forge_failure_is_one_line(self):
+        self.three_patterns()
+        forge = FakeForge()
+        forge.issues = factory_forge.ForgeError("gh api failed: HTTP 500")
+        code, out, err = self.run_main("--diagnose", forge=forge)
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, "factory_health: gh api failed: HTTP 500\n")
+
+    def test_bad_max_open_proposals_fails_diagnose(self):
+        self.three_patterns()
+        for value in (0, -1, "2", True):
+            with self.subTest(value=value):
+                self.set_local({"health": {"max_open_proposals": value}})
+                self.assert_fails(["--diagnose"], 1, "max_open_proposals")
+
+    def test_json_thresholds_are_unchanged(self):
+        self.set_local({"health": {"max_open_proposals": 5}})
+        self.assertEqual(self.report()["thresholds"], {"min_count": 3, "min_jobs": 2})
 
 
 if __name__ == "__main__":
