@@ -1,11 +1,11 @@
-"""Tests for the dashboard's board and job drawer (spec 017 User Stories 1 and 2,
-FR-001, FR-002, FR-006, FR-007).
+"""Tests for the dashboard's board, job drawer, limits, totals and trends (spec
+017 User Stories 1 to 3, FR-001 to FR-007).
 
-The page and the fixture jobs are copied into a temporary folder and served
-with http.server on a free local port. The gate has no JS runtime, so these
-tests check the page's structure, its column and drawer tables and the
-fixtures; the rendered board and drawer are checked in a browser by UI review
-(ADR 0037, ADR 0041). Nothing is
+The page, the fixture jobs and the fixture limits snapshot are copied into a
+temporary folder and served with http.server on a free local port. The gate has
+no JS runtime, so these tests check the page's structure, its JSON blocks and
+the fixtures; the rendered page is checked in a browser by UI review (ADR 0037,
+ADR 0041, ADR 0048). Nothing is
 written into the workspace, and no real job folder, host or forge is touched.
 """
 
@@ -22,16 +22,19 @@ import tempfile
 import threading
 import unittest
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PRODUCT_DIR = Path(__file__).resolve().parents[1]
 BIN_DIR = PRODUCT_DIR / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
+import factory_health
 import factory_ledger
 
 PAGE = PRODUCT_DIR / "factory" / "dashboard.html"
 FIXTURE_JOBS = PRODUCT_DIR / "tests" / "fixtures" / "dashboard" / "jobs"
+FIXTURE_LIMITS = PRODUCT_DIR / "tests" / "fixtures" / "dashboard" / "limits.json"
 
 # Requirement 3: the columns in order, each with its stages.
 COLUMNS = [
@@ -48,6 +51,12 @@ COLUMNS_BLOCK = re.compile(
     r'<script type="application/json" id="board-columns">(.*?)</script>', re.S)
 DRAWER_BLOCK = re.compile(
     r'<script type="application/json" id="drawer-files">(.*?)</script>', re.S)
+KINDS_BLOCK = re.compile(
+    r'<script type="application/json" id="pattern-kinds">(.*?)</script>', re.S)
+# US3.3: a quoted pattern marker line, as factory_health.marker writes it.
+MARKER_LINE = re.compile(r"^> <!-- factory-pattern: (.+) (\S+) -->$")
+LIMITS_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+HAZARD = re.compile(r"<[a-z]+[^>]*>", re.I)
 
 # US2 requirements 5 and 6: the drawer's file order and the tone words.
 JOB_FILES = ["issue.md", "intake.md", "spec.md", "build.md", "decision.md", "rejection.md"]
@@ -98,6 +107,24 @@ def fixture_markdown():
     return sorted(FIXTURE_JOBS.glob("*/*.md")) + sorted(FIXTURE_JOBS.glob("*/round-*/*.md"))
 
 
+def fixture_markers():
+    """(job id, who, kind) of every quoted marker line in a fixture issue.md ## Body section,
+    by the rule factory_health.fix_for applies: the whole line, trailing whitespace ignored."""
+    found = []
+    for path in sorted(FIXTURE_JOBS.glob("*/issue.md")):
+        for line in sorted(factory_health.body_lines(path.read_text(encoding="utf-8"))):
+            match = MARKER_LINE.match(line)
+            if match and line == f"> {factory_health.marker(*match.groups())}":
+                found.append((path.parent.name, *match.groups()))
+    return found
+
+
+def week_of(ended_at):
+    """The Monday 00:00 UTC on or before a finished job's end, as YYYY-MM-DD."""
+    day = datetime.strptime(ended_at, "%Y-%m-%dT%H:%M:%SZ").date()
+    return (day - timedelta(days=day.weekday())).isoformat()
+
+
 def first_line_tone(text):
     """The tone of a first line, as the page decides it: the first listed whole token."""
     lines = text.lstrip("﻿").splitlines() or [""]
@@ -128,6 +155,7 @@ class DashboardTest(unittest.TestCase):
         root = Path(cls.tmp.name)
         shutil.copy(PAGE, root / "dashboard.html")
         shutil.copytree(FIXTURE_JOBS, root / "jobs")
+        shutil.copy(FIXTURE_LIMITS, root / "limits.json")
         handler = functools.partial(QuietHandler, directory=str(root))
         cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
@@ -316,6 +344,94 @@ class DashboardTest(unittest.TestCase):
         joined = "\n".join(texts)
         for pattern in [r"^#{1,6} ", r"^- ", r"^\d+\. ", r"^> ", r"^```", r"\]\(https://"]:
             self.assertRegex(joined, re.compile(pattern, re.M))
+
+    # User Story 3: limits, totals and trends.
+
+    def test_pattern_kinds_block_equals_health_kinds(self):
+        match = KINDS_BLOCK.search(self.page)
+        self.assertIsNotNone(match, "no pattern-kinds JSON block")
+        self.assertEqual(json.loads(match.group(1)), list(factory_health.KINDS))
+
+    def test_page_fetches_limits_json_by_a_relative_path(self):
+        self.assertRegex(self.page, r"""\bfetchText\(\s*["'`]limits\.json["'`]\s*\)""")
+
+    def test_page_handles_the_trends_fragment(self):
+        self.assertRegex(self.page, r"""["'`]#trends["'`]""")
+        self.assertRegex(self.page, r'<a\b[^>]*\bhref="#trends"')
+        self.assertRegex(self.page, r"""addEventListener\(\s*["']hashchange["']""")
+
+    def test_phone_width_media_query_has_rules_for_the_new_panels(self):
+        block = media_block(self.page, r"max-width:\s*600px")
+        self.assertIsNotNone(block, "no 600px media query")
+        for name in ("limits", "totals", "trends"):
+            self.assertRegex(block, r"\." + name + r"[\w-]*[^{]*\{", name)
+        self.assertRegex(self.page, r"\.table-wrap\s*\{[^}]*overflow-x:\s*auto")
+
+    def test_serves_the_fixture_limits_snapshot(self):
+        self.assertEqual(json.loads(self.get("limits.json")),
+                         json.loads(FIXTURE_LIMITS.read_text(encoding="utf-8")))
+
+    def test_fixture_limits_snapshot_is_blocked_and_out_of_date(self):
+        snapshot = json.loads(FIXTURE_LIMITS.read_text(encoding="utf-8"))
+        self.assertEqual(set(snapshot), {"updated_at", "short", "long"})
+        self.assertRegex(snapshot["updated_at"], LIMITS_TIME)
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        windows = [snapshot["short"], snapshot["long"]]
+        for window in windows:
+            self.assertEqual(set(window), {"name", "used_percentage", "resets_at"})
+            self.assertTrue(isinstance(window["name"], str) and window["name"])
+            self.assertIsInstance(window["used_percentage"], float)
+            self.assertRegex(window["resets_at"], LIMITS_TIME)
+        self.assertTrue(any(w["used_percentage"] >= 100 and w["resets_at"] > now for w in windows))
+        self.assertTrue(any(w["resets_at"] <= now for w in windows))
+
+    def finished(self):
+        return {job_id: r for job_id, r in fixture_records().items()
+                if r.get("stage") in ("merged", "rejected")
+                and LIMITS_TIME.match(str(r.get("ended_at")))}
+
+    def test_fixtures_have_finished_jobs_in_two_weeks(self):
+        finished = self.finished().values()
+        self.assertEqual({r["stage"] for r in finished}, {"merged", "rejected"})
+        self.assertGreaterEqual(len({week_of(r["ended_at"]) for r in finished}), 2)
+
+    def test_fixtures_have_a_known_and_an_unknown_kind_marker(self):
+        markers = fixture_markers()
+        finished = self.finished()
+        known = [(job_id, who, kind) for job_id, who, kind in markers
+                 if kind in factory_health.KINDS and finished.get(job_id, {}).get("stage") == "merged"]
+        self.assertTrue(any(str(finished[job_id].get("issue_url", "")).startswith("https://")
+                            and str(finished[job_id].get("pr_url", "")).startswith("https://")
+                            for job_id, _, _ in known))
+        self.assertTrue(any(kind not in factory_health.KINDS for _, _, kind in markers))
+
+    def test_fixtures_have_factory_flaky_counts(self):
+        groups = [g for r in fixture_records().values()
+                  for g in (r.get("metrics") or {}).get("groups", []) if g.get("name") == "Factory"]
+        self.assertTrue(any(g["metrics"].get("flaky passes", 0) > 0 for g in groups))
+        self.assertTrue(any(key.startswith("flaky ") for g in groups for key in g.get("breakdown", {})))
+
+    def test_fixtures_have_a_key_first_a_count_then_a_ratio(self):
+        kinds = {}
+        later_ratio = False
+        for record in fixture_records().values():
+            for group in (record.get("metrics") or {}).get("groups", []):
+                for key, value in group["metrics"].items():
+                    kind = "count" if isinstance(value, (int, float)) else "ratio"
+                    first = kinds.setdefault((group["name"], key), kind)
+                    later_ratio = later_ratio or (first, kind) == ("count", "ratio")
+        self.assertTrue(later_ratio)
+
+    def test_fixtures_have_a_job_with_cost_not_measured(self):
+        self.assertTrue(any(r.get("cost_usd") == "n/a" for r in fixture_records().values()))
+
+    def test_fixtures_have_markup_in_metric_names_and_a_marker(self):
+        groups = [g for r in fixture_records().values() for g in (r.get("metrics") or {}).get("groups", [])]
+        self.assertTrue(any(HAZARD.search(g["name"]) for g in groups))
+        self.assertTrue(any(HAZARD.search(key) for g in groups for key in g["metrics"]))
+        self.assertTrue(any(HAZARD.search(key) for g in groups for key in g.get("breakdown", {})))
+        self.assertTrue(any(HAZARD.search(who) and kind in factory_health.KINDS
+                            for _, who, kind in fixture_markers()))
 
 
 if __name__ == "__main__":
