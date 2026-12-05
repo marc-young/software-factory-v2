@@ -107,8 +107,62 @@ class OrchestratorTest(unittest.TestCase):
 
     def test_other_arguments_get_one_line(self):
         self.assert_states(
-            "Any other argument: say in one line that only `/factory run` and "
-            "`/factory run <n>` are available, and do nothing more."
+            "Any other argument: say in one line that only `/factory run`, "
+            "`/factory run <n>` and `/factory diagnose` are available, and do nothing more."
+        )
+
+    def test_diagnose_is_a_command(self):
+        commands = self.section("## Commands")
+        self.assertIn("`/factory diagnose`: diagnose the patterns health flagged (019).", commands)
+        self.assertLess(commands.index("`/factory diagnose`:"), commands.index("Any other argument"))
+
+    def section(self, heading):
+        """The normalized text from heading to the next ## heading."""
+        start = self.text.index(factory_contract.normalize(heading))
+        end = self.text.find(" ## ", start + len(heading))
+        return self.text[start:] if end == -1 else self.text[start:end]
+
+    def test_us2_lead_in_spawns_one_diagnostician_per_row(self):
+        diagnose = self.section("## `/factory diagnose`")
+        for phrase in (
+            "Run `python3 -B factory/bin/factory_health.py --diagnose`.",
+            "Relay `HEALTH: OK`, each `SKIP` line and any failure line, each in one line.",
+            "For each `DIAGNOSE <name> <path>` line, spawn, in the background, an agent of "
+            "type `diagnostician` with model `-`, so its own tier applies, named `<name>`, "
+            "with the next line as the prompt, verbatim.",
+            "Carry it out as the line `SPAWN diagnostician - <name>` with that prompt line.",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(factory_contract.normalize(phrase), diagnose)
+
+    def test_us2_7_single_resume_then_report_and_go_on(self):
+        diagnose = self.section("## `/factory diagnose`")
+        self.assert_in_order(
+            "When a diagnostician returns, check that its `<path>` exists, without reading "
+            "past its first line.",
+            "When the file is missing, give it the single resume:",
+            "on a host that can message a live agent, send `<name>` the message "
+            "`Your file <path> is missing. It is required: write it, then reply.`",
+            "otherwise spawn it again with ` You are resuming: ` plus that message appended "
+            "to the prompt.",
+            "If the file is still missing after that, report `<name> returned again without "
+            "<path> after its one resume` in one line, and go on.",
+            "Never write a diagnosis yourself.",
+            "When every diagnostician has returned, end by listing the diagnosis paths that "
+            "were written, one per line.",
+        )
+        self.assertIn("Never write a diagnosis yourself.", diagnose)
+
+    def test_sc001_diagnose_files_and_labels_nothing(self):
+        diagnose = self.section("## `/factory diagnose`")
+        for term in (r"\bpropos", r"\bslots?\b", r"\bapply\b", r"\bmode\b", r"\blabels?\b",
+                     r"\bissues?\b", r"\bqueue\b"):
+            with self.subTest(term=term):
+                self.assertIsNone(re.search(term, diagnose, re.IGNORECASE))
+        self.assert_states(
+            "Never add the queue label to a proposal, and never run the human-only "
+            "commands `apply` or `propose upstream`.",
+            "Never run it unasked.",
         )
 
     def test_us2_1_carries_out_every_action(self):
@@ -230,10 +284,15 @@ class OrchestratorTest(unittest.TestCase):
         self.assertNotIn("the health report (019) and", self.text)
 
     def test_sc002_no_decision_logic(self):
+        # A diagnosis has no job, so /factory diagnose gives its one resume itself (ADR 0049).
+        jobs = self.text.replace(self.section("## `/factory diagnose`"), "")
         for term in ("round_limit", "last round", "is missing. It is required", "GATE: PASS",
                      "VERDICT:", "DECISION:", "→ spec", "-> build", "-> review"):
             with self.subTest(term=term):
-                self.assertNotIn(term, self.text)
+                self.assertNotIn(term, jobs)
+        for term in ("round_limit", "last round", "GATE: PASS", "VERDICT:", "DECISION:"):
+            with self.subTest(term=term):
+                self.assertNotIn(term, self.section("## `/factory diagnose`"))
 
     def test_metadata(self):
         self.assertEqual(sorted(self.metadata), ["description", "name"])
