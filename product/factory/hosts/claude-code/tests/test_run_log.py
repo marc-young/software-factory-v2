@@ -178,6 +178,16 @@ class DeclarationsTest(unittest.TestCase):
         self.assertEqual(d["run_records"]["transcripts"], "*/subagents/agent-*.jsonl")
         self.assertEqual(d["run_records"]["meta"], "agent-{id}.meta.json")
 
+    def test_headless_command_is_print_mode_without_permission_flags(self):
+        # 024 FR-004 and 026 FR-002: print mode, and nothing that skips or loosens permissions.
+        self.assertEqual(ADAPTER.declarations["headless"], ["claude", "-p", "{prompt}"])
+        command = factory_hosts.headless_command(ADAPTER, "/factory run")
+        self.assertEqual(command, ["claude", "-p", "/factory run"])
+        for word in command:
+            with self.subTest(word=word):
+                self.assertNotIn("permission", word.lower())
+                self.assertNotIn("skip", word.lower())
+
     def test_denial_phrases_are_a_non_empty_list_of_non_empty_strings(self):
         phrases = ADAPTER.declarations["denial_phrases"]
         self.assertIsInstance(phrases, list)
