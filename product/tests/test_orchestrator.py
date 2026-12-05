@@ -79,7 +79,8 @@ class OrchestratorTest(unittest.TestCase):
         self.assert_in_order(
             "When nothing is queued or running, print, in this order:",
             f"The summary for the jobs this run touched: `{LEDGER} summary <job> ...`.",
-            "The health report (019).",
+            "The health report (019): `python3 -B factory/bin/factory_health.py`. "
+            "Relay its output.",
             "The rules report (020), only when a local rule marker",
             "What waits on a human, taken from the queue's `wait` rows: PRs to review "
             "(merge to approve, or give feedback), and questions waiting on authors.",
@@ -222,10 +223,11 @@ class OrchestratorTest(unittest.TestCase):
             + UNAVAILABLE.format("update check"),
             "When the factory has no resume-booking tool yet, "
             + UNAVAILABLE.format("resume-booking refresh"),
-            "When the factory has no health tool yet, " + UNAVAILABLE.format("health report"),
             "When the factory has no rules-report tool yet, "
             + UNAVAILABLE.format("rules report"),
         )
+        self.assertNotIn("no health tool yet", self.text)
+        self.assertNotIn("the health report (019) and", self.text)
 
     def test_sc002_no_decision_logic(self):
         for term in ("round_limit", "last round", "is missing. It is required", "GATE: PASS",

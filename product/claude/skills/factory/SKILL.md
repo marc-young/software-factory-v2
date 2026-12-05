@@ -33,9 +33,9 @@ system where `python3` doesn't start Python, use `python` instead.
 
 ## Steps that later specs build
 
-Four steps belong to tools that later specs build: the update check (021), the
-resume-booking refresh (018), the health report (019) and the rules report
-(020). When the factory has no tool for a step yet, print one line saying the
+Three steps belong to tools that later specs build: the update check (021), the
+resume-booking refresh (018) and the rules report (020). When the factory has
+no tool for a step yet, print one line saying the
 step is unavailable, and go on. The host notes below say how this host books
 and deletes the restart; when the factory has no resume planner, book nothing.
 
@@ -82,8 +82,8 @@ When nothing is queued or running, print, in this order:
 
 1. The summary for the jobs this run touched:
    `python3 -B factory/bin/factory_ledger.py summary <job> ...`.
-2. The health report (019). When the factory has no health tool yet, print one
-   line saying the health report is unavailable, and go on.
+2. The health report (019): `python3 -B factory/bin/factory_health.py`. Relay
+   its output.
 3. The rules report (020), only when a local rule marker
    (`<!-- factory-rule: <id> -->`) exists. When the factory has no rules-report
    tool yet, print one line saying the rules report is unavailable, and go on.
