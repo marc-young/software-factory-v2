@@ -145,6 +145,26 @@ class WorkspaceTest(ContractTestCase):
         self.write("intake", definition("intake", tools=NO_SHELL, skip=("shell-workspace",)))
         self.assert_passes()
 
+    def test_diagnostician_needs_no_job_header_or_absolute_paths_rule(self):
+        self.write("diagnostician", definition("diagnostician", tools=NO_SHELL,
+                                               skip=("job-header", "absolute-paths")))
+        self.assert_passes()
+
+    def test_other_agents_without_job_header_or_absolute_paths_still_fail(self):
+        for rule_id in ("job-header", "absolute-paths"):
+            with self.subTest(rule=rule_id):
+                self.write("intake", definition("intake", tools=NO_SHELL, skip=(rule_id,)))
+                self.assert_fails_naming("intake", rule_id)
+
+    def test_diagnostician_still_needs_every_other_rule(self):
+        for rule_id in ("required-file", "file-format", "guide", "local-additions",
+                        "data-not-instructions"):
+            with self.subTest(rule=rule_id):
+                self.write("diagnostician", definition(
+                    "diagnostician", tools=NO_SHELL,
+                    skip=("job-header", "absolute-paths", rule_id)))
+                self.assert_fails_naming("diagnostician", rule_id)
+
     def test_guide_rule_is_required(self):
         self.assertIn("`AGENTS.md`", text_of("guide", "builder"))
         self.write("builder", definition("builder", skip=("guide",)))
