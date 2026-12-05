@@ -220,11 +220,15 @@ def job_events(job_dir, rows, adapter):
     return events
 
 
+def log_jobs(jobs_dir):
+    """Every job folder, by job id, that holds an agent-run log."""
+    return [f for f in factory_ledger.all_jobs(jobs_dir)
+            if (f / factory_ledger.AGENT_RUNS).exists()]
+
+
 def window_jobs(jobs_dir, size):
     """The last `size` job folders, by job id, that hold an agent-run log."""
-    folders = [f for f in factory_ledger.all_jobs(jobs_dir)
-               if (f / factory_ledger.AGENT_RUNS).exists()]
-    return folders[-size:]
+    return log_jobs(jobs_dir)[-size:]
 
 
 def read_window(folders):

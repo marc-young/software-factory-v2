@@ -1,4 +1,5 @@
-"""Diagnoses: file or apply a diagnosis's fix, with humans in control (spec 019, User Story 3).
+"""Diagnoses: file or apply a diagnosis's fix, with humans in control (spec 019, User Story 3),
+and check applied local rules against their predictions (spec 020).
 
 Every command that takes a diagnosis checks it with one parser (FR-001 to
 FR-005): the header lines PATTERN, JOBS, FIX and the optional SCOPE up to the
@@ -32,6 +33,22 @@ without `.md`.
     mode              makes apply's diagnosis-only checks and prints APPLY, or
                       MANUAL when the Local change has no block; it reads only
                       the diagnosis.
+    rules             the rules report (spec 020): for each distinct id of a
+                      `<!-- factory-rule: <id> -->` line in factory/local/*.md,
+                      sorted, counts its diagnosis's predicted (who, kind) over
+                      every job with an agent-run log, only activity later than
+                      the committer time of the oldest commit that added the
+                      marker under factory/local, and prints one RULE line per
+                      rule (below), or `RULES: none`. It reads files and runs
+                      git only, never the forge or the host's run records, and
+                      ignores merged health fixes. Factory-scope fixes (filed
+                      issues) aren't checked yet.
+
+    RULE  <id>  <who> <kind>  <before> -> <now> (<failures>/<runs>)  target <t>  <status>
+    RULE  <id>  no-diagnosis | no-prediction | uncommitted
+
+The status is ok (now at or below the target), missed, or too-few-runs (fewer
+than the prediction's n runs; now is `-` with no runs).
 
 Bodies go to the forge client on stdin; no diagnosis text but the one-line
 title is ever an argument. Nothing ever adds the queue label (constitution IV).
@@ -41,6 +58,7 @@ title is ever an argument. Nothing ever adds the queue label (constitution IV).
     python3 -B factory_diagnosis.py propose-upstream <diagnosis>
     python3 -B factory_diagnosis.py apply <diagnosis> [--yes]
     python3 -B factory_diagnosis.py mode <diagnosis>
+    python3 -B factory_diagnosis.py rules
 
 Exit codes: 0 done, 1 a refusal or failure (one line on stderr), 2 usage error.
 """
@@ -51,6 +69,7 @@ sys.dont_write_bytecode = True
 
 import difflib
 import json
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -59,12 +78,14 @@ from pathlib import Path
 import factory_config
 import factory_forge
 import factory_health
+import factory_hosts
+import factory_ledger
 import factory_update
 
 TOOL = "factory_diagnosis"
-COMMANDS = ("proposals", "propose", "propose-upstream", "apply", "mode")
+COMMANDS = ("proposals", "propose", "propose-upstream", "apply", "mode", "rules")
 USAGE = ("usage: factory_diagnosis.py proposals | propose <diagnosis> | "
-         "propose-upstream <diagnosis> | apply <diagnosis> [--yes] | mode <diagnosis>")
+         "propose-upstream <diagnosis> | apply <diagnosis> [--yes] | mode <diagnosis> | rules")
 HEADERS = ("PATTERN", "JOBS", "FIX", "SCOPE")
 HEADER_LINE = re.compile(r"([A-Z]+): ?(.*)")
 SECTIONS = ("Summary", "Evidence", "Root cause", "Category", "Fix", "Prediction")
@@ -75,6 +96,9 @@ PREDICTION = re.compile(r"`(\S+) (\S+)`: (\d+)/(\d+) \(([^()\s]+)\) now, target 
 FENCE = re.compile(r"(`{3,})(.*)")
 LOCAL_CONFIG = "factory/config.local.json"
 ADDITIONS = re.compile(r"factory/local/[a-z][a-z0-9-]*\.md")
+LOCAL_DIR = "factory/local"
+DIAGNOSES_DIR = "factory/health/diagnoses"
+RULE_LINE = re.compile(r"<!-- factory-rule: (\S+) -->")
 DRIVE = re.compile(r"[A-Za-z]:")
 FORGE_REPO = re.compile(r"https://github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?")
 UPSTREAM_COMMAND = "python3 -B factory/bin/factory_diagnosis.py propose-upstream"
@@ -511,6 +535,115 @@ def apply(root, path, yes, stdin, out):
     return 0
 
 
+# ---- rules (spec 020) ---------------------------------------------------------------
+
+def rule_ids(root):
+    """Every distinct rule id marked in factory/local/*.md, sorted (020 FR-002)."""
+    ids = set()
+    for path in sorted((Path(root) / LOCAL_DIR).glob("*.md")):
+        if not path.is_file():
+            continue
+        for line in read_lines(path):
+            match = RULE_LINE.fullmatch(line.strip())
+            if match:
+                ids.add(match.group(1))
+    return sorted(ids)
+
+
+def prediction(root, rule):
+    """(who, kind, rate, target, n) of the rule's diagnosis, or the status line's word.
+
+    Only the header lines up to the first blank line and the Prediction section
+    are read, so an unrelated formatting problem doesn't hide the rule.
+    """
+    if rule in (".", "..") or "/" in rule or "\\" in rule:
+        return "no-diagnosis"
+    path = Path(root) / DIAGNOSES_DIR / f"{rule}.md"
+    if not path.is_file():
+        return "no-diagnosis"
+    try:
+        lines = read_lines(path)
+    except Refusal:
+        return "no-prediction"
+    pattern = None
+    for line in lines:
+        if not line.strip():
+            break
+        match = HEADER_LINE.fullmatch(line.rstrip())
+        if match and match.group(1) == "PATTERN":
+            pattern = match.group(2).split()
+    if (pattern is None or len(pattern) != 2 or "/" not in pattern[0][1:-1]
+            or pattern[1] not in factory_health.KINDS):
+        return "no-prediction"
+    stripped = [line.rstrip() for line in lines]
+    if "## Prediction" not in stripped:
+        return "no-prediction"
+    start = stripped.index("## Prediction") + 1
+    first = next((line.strip() for line in lines[start:] if line.strip()), "")
+    match = PREDICTION.fullmatch(first)
+    if not match or [match.group(1), match.group(2)] != pattern or int(match.group(7)) < 1:
+        return "no-prediction"
+    try:
+        rate, target = float(match.group(5)), float(match.group(6))
+    except ValueError:
+        return "no-prediction"
+    if not (math.isfinite(rate) and math.isfinite(target)):
+        return "no-prediction"
+    return pattern[0], pattern[1], rate, target, int(match.group(7))
+
+
+def rule_start(root, rule):
+    """The committer time of the oldest commit adding the rule's marker under factory/local."""
+    marker = f"<!-- factory-rule: {rule} -->"
+    times = git_ok(root, "log", f"-S{marker}", "--reverse", "--format=%cI", "--",
+                   LOCAL_DIR).split()
+    if not times:
+        return None
+    moment = factory_health.parse_time(times[0])
+    if moment is None:
+        raise Refusal(f"git log printed an unreadable commit time {times[0]!r}")
+    return moment
+
+
+def rule_line(rule, found, start, events):
+    if isinstance(found, str):
+        return f"RULE  {rule}  {found}"
+    if start is None:
+        return f"RULE  {rule}  uncommitted"
+    who, kind, rate, target, n = found
+    counted = [e for e in events
+               if (e.who, e.kind) == (who, kind) and e.time is not None and e.time > start]
+    runs = len(counted)
+    failures = sum(1 for e in counted if e.failed)
+    now = f"{failures / runs:.3f}" if runs else "-"
+    if runs < n:
+        status = "too-few-runs"
+    else:
+        status = "ok" if failures / runs <= target else "missed"
+    return (f"RULE  {rule}  {who} {kind}  {rate:.3f} -> {now} ({failures}/{runs})  "
+            f"target {target:.3f}  {status}")
+
+
+def rules(root, adapter, out):
+    """020 US1: per applied local rule, its prediction against the activity after its commit."""
+    ids = rule_ids(root)
+    if not ids:
+        print("RULES: none", file=out)
+        return 0
+    if git(root, "rev-parse", "--is-inside-work-tree")[1].decode().strip() != "true":
+        raise Refusal(f"{Path(root).as_posix()} is not a git work tree")
+    committed = git(root, "rev-parse", "-q", "--verify", "HEAD")[0] == 0
+    events = []
+    for folder, runs in factory_health.read_window(
+            factory_health.log_jobs(Path(root) / "factory" / "jobs")):
+        events += factory_health.job_events(folder, runs, adapter)
+    for rule in ids:
+        found = prediction(root, rule)
+        start = rule_start(root, rule) if committed and not isinstance(found, str) else None
+        print(rule_line(rule, found, start, events), file=out)
+    return 0
+
+
 # ---- command line ------------------------------------------------------------
 
 def parse_args(argv):
@@ -529,9 +662,9 @@ def parse_args(argv):
             raise Usage("--yes given twice")
         yes = True
         rest.remove(option)
-    if command == "proposals":
+    if command in ("proposals", "rules"):
         if rest:
-            raise Usage("proposals takes no arguments")
+            raise Usage(f"{command} takes no arguments")
         return command, None, yes
     if not rest:
         raise Usage(f"{command} needs a <diagnosis>")
@@ -541,7 +674,7 @@ def parse_args(argv):
 
 
 def main(argv=None, root=None, shipped_path=None, local_path=None, hosts_dir=None,
-         forge=None, stdin=None, out=None, err=None):
+         forge=None, stdin=None, out=None, err=None, adapter=None):
     argv = sys.argv[1:] if argv is None else argv
     stdin = sys.stdin if stdin is None else stdin
     out = sys.stdout if out is None else out
@@ -560,6 +693,10 @@ def main(argv=None, root=None, shipped_path=None, local_path=None, hosts_dir=Non
             return apply(root, path, yes, stdin, out)
         config = factory_config.load(TOOL, shipped_path, local_path,
                                      factory_config.HostRegistry(hosts_dir))
+        if command == "rules":
+            if adapter is None:
+                adapter = factory_hosts.load_adapter(config["host"], hosts_dir)
+            return rules(root, adapter, out)
         forge = factory_forge.Forge() if forge is None else forge
         if command == "proposals":
             return proposals(root, config, forge, out)
@@ -567,7 +704,7 @@ def main(argv=None, root=None, shipped_path=None, local_path=None, hosts_dir=Non
             return propose(root, config, forge, path, out)
         return propose_upstream(root, config, forge, path, stdin, out)
     except (Refusal, factory_health.HealthError, factory_config.ConfigError,
-            factory_forge.ForgeError) as e:
+            factory_forge.ForgeError, factory_hosts.HostError, factory_ledger.Refusal) as e:
         message = str(e)
         if not message.startswith(f"{TOOL}: "):
             message = f"{TOOL}: {message}"
