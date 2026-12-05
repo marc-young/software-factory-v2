@@ -34,9 +34,9 @@ system where `python3` doesn't start Python, use `python` instead.
 
 ## Steps that later specs build
 
-Two steps belong to tools that later specs build: the update check (021) and
-the rules report (020). When the factory has no tool for a step yet, print one
-line saying the step is unavailable, and go on.
+One step belongs to a tool that a later spec builds: the update check (021).
+When the factory has no tool for a step yet, print one line saying the step is
+unavailable, and go on.
 
 ## Resume booking
 
@@ -107,8 +107,9 @@ When nothing is queued or running, print, in this order:
 2. The health report (019): `python3 -B factory/bin/factory_health.py`. Relay
    its output.
 3. The rules report (020), only when a local rule marker
-   (`<!-- factory-rule: <id> -->`) exists. When the factory has no rules-report
-   tool yet, print one line saying the rules report is unavailable, and go on.
+   (`<!-- factory-rule: <id> -->`) exists in `factory/local/*.md`:
+   `python3 -B factory/bin/factory_diagnosis.py rules`. Relay its output. When
+   it fails, report the failure in one line, and the run goes on.
 4. What waits on a human, taken from the queue's `wait` rows: PRs to review
    (merge to approve, or give feedback), and questions waiting on authors.
 

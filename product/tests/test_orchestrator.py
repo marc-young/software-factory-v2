@@ -87,10 +87,17 @@ class OrchestratorTest(unittest.TestCase):
             "(merge to approve, or give feedback), and questions waiting on authors.",
         )
         self.assert_states(
-            "only when a local rule marker (`<!-- factory-rule: <id> -->`) exists",
+            "only when a local rule marker (`<!-- factory-rule: <id> -->`) exists in "
+            f"`factory/local/*.md`: `{DIAGNOSIS} rules`. Relay its output. When it fails, "
+            "report the failure in one line, and the run goes on.",
             "When health printed a `PATTERN` line, offer `/factory diagnose` in one line.",
             "Never run it unasked.",
         )
+        self.assertNotIn("rules report is unavailable", self.text)
+        self.assertNotIn("rules-report tool", self.text)
+        end = self.section("## End of run")
+        self.assertNotIn("factory_diagnosis.py apply", end)
+        self.assertNotIn("factory_diagnosis.py propose-upstream", end)
 
     def test_us1_5_headless_run(self):
         self.assert_states(
@@ -450,13 +457,14 @@ class OrchestratorTest(unittest.TestCase):
 
     def test_unbuilt_steps_print_one_line_and_go_on(self):
         self.assert_states(
+            "One step belongs to a tool that a later spec builds: the update check (021).",
             "When the factory has no tool for a step yet, print one line saying the step "
             "is unavailable, and go on.",
             "When the factory has no update-check tool yet (the updater has no `--check`), "
             + UNAVAILABLE.format("update check"),
-            "When the factory has no rules-report tool yet, "
-            + UNAVAILABLE.format("rules report"),
         )
+        steps = self.section("## Steps that later specs build")
+        self.assertNotIn("rules report", steps)
         self.assertNotIn("no health tool yet", self.text)
         self.assertNotIn("the health report (019) and", self.text)
 
