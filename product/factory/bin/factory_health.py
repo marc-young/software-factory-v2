@@ -36,6 +36,9 @@ VERDICTS = ("PASS", "CHANGES")
 GATES = ("PASS", "FAIL")
 NO_BUILDER = "builder/?"
 ESCAPE_WHO = "job/-"
+# The kinds of 019 US1.4, in its order; the dashboard's pattern-kinds block must equal it.
+KINDS = ("no-result", "abnormal-end", "verdict-mismatch", "denials", "tool-errors",
+         "looked-at-nothing", "gate-fail", "escapes")
 BODY = "## Body"
 COMMENTS = "## Comments"
 TIME = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(?:(Z)|([+-]\d{2}):?(\d{2}))$")

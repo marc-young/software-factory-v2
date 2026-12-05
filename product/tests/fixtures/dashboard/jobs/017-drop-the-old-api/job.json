@@ -1,0 +1,30 @@
+{
+  "id": "017-drop-the-old-api",
+  "issue": 17,
+  "title": "Drop the old API",
+  "issue_url": "https://forge.example/acme/widgets/issues/17",
+  "pr": 23,
+  "pr_url": "https://forge.example/acme/widgets/pull/23",
+  "stage": "rejected",
+  "round": 1,
+  "round_limit": 3,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "medium", "surfaces": []},
+  "routed": {"code": {"tier": "medium"}},
+  "gate": "PASS",
+  "reviews": {"code": "CHANGES"},
+  "cost_usd": "n/a",
+  "metrics": {
+    "groups": [
+      {
+        "name": "Tests",
+        "metrics": {"tests added": 1, "coverage": [500, 800], "lint warnings": [2, 10]},
+        "card": ["tests added", "lint warnings"],
+        "breakdown": {"unit": 1}
+      }
+    ]
+  },
+  "metrics_error": "agent runs: the host provides no run records",
+  "started_at": "2026-12-02T08:00:00Z",
+  "ended_at": "2026-12-02T10:00:00Z",
+  "next": {"running": [], "live": [], "resumed": [], "cause": ""}
+}

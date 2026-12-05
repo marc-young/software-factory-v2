@@ -1,0 +1,52 @@
+{
+  "id": "015-speed-up-the-build",
+  "issue": 15,
+  "title": "Speed up the build",
+  "issue_url": "https://forge.example/acme/widgets/issues/15",
+  "pr": 21,
+  "pr_url": "https://forge.example/acme/widgets/pull/21",
+  "stage": "merged",
+  "round": 2,
+  "round_limit": 3,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "medium", "surfaces": []},
+  "routed": {"code": {"tier": "medium"}},
+  "gate": "PASS",
+  "reviews": {"code": "PASS"},
+  "cost_usd": 3.4,
+  "metrics": {
+    "groups": [
+      {
+        "name": "Tests",
+        "metrics": {"tests added": 5, "coverage": [700, 1000], "lint warnings": 3},
+        "card": ["tests added", "coverage"],
+        "breakdown": {"unit": 4, "integration": 1}
+      },
+      {
+        "name": "Factory",
+        "metrics": {
+          "no-result": [1, 5],
+          "recovered": [1, 1],
+          "abnormal ends": 0,
+          "changes asked": [1, 2],
+          "verdict mismatch": 0,
+          "denials": 1,
+          "tool errors": 2,
+          "looked at nothing": 0,
+          "gate fails": [1, 2],
+          "flaky passes": 2,
+          "escapes": 0
+        },
+        "card": ["no-result"],
+        "breakdown": {
+          "flaky tests.test_build.BuildTest.test_cache": 2,
+          "tool error builder/large": 2,
+          "denial builder/large": 1,
+          "no-result builder/large": 1
+        }
+      }
+    ]
+  },
+  "started_at": "2026-11-23T09:00:00Z",
+  "ended_at": "2026-11-24T15:30:00Z",
+  "next": {"running": [], "live": [], "resumed": [], "cause": ""}
+}
