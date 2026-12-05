@@ -147,7 +147,27 @@ for this run, print its summary and the end-of-run report.
    `<name> returned again without <path> after its one resume` in one line,
    and go on.
 4. Never write a diagnosis yourself. When every diagnostician has returned,
-   end by listing the diagnosis paths that were written, one per line.
+   read only the header lines of each written diagnosis, up to its first
+   blank line, and handle it by its `FIX` and `SCOPE` lines (a missing
+   `SCOPE` means factory):
+   - `FIX: none`: report its path; there is nothing to file.
+   - `SCOPE: project`: run
+     `python3 -B factory/bin/factory_diagnosis.py mode <path>`. When it prints
+     `APPLY`, report the command
+     `python3 -B factory/bin/factory_diagnosis.py apply <path>` for a human to
+     run. When it prints `MANUAL`, report a fix for a human to make by hand,
+     as the `## Fix` section of `<path>` describes. When it fails, relay its
+     error line and the path.
+   - Otherwise (`FIX: yes`, factory scope): run
+     `python3 -B factory/bin/factory_diagnosis.py propose <path>`, and relay
+     its line or its error line. When the line names the `propose-upstream`
+     command, tell the user they may file the fix upstream themselves with
+     that command.
+5. End with one line per pattern: what was filed, which fix waits for a
+   human to apply, which waits for a human to make by hand, or why nothing
+   was (FIX: none, a refusal, a `SKIP` line, or a missing file).
+6. Never add a label, and never run `apply` or `propose-upstream` yourself:
+   only a human does.
 
 ## Next actions
 
@@ -236,7 +256,8 @@ notes below say how. You write no job file and no job record yourself.
 - Never poll or sleep while agents run. End your turn with a one-line status;
   the host wakes you when an agent finishes.
 - Read agents' files only by their first line, except when answering a
-  user's question (`/factory <anything>`).
+  user's question (`/factory <anything>`). In `/factory diagnose`, read a
+  diagnosis's header lines too, up to its first blank line.
 - Never paste issue text into a prompt.
 - Never add the queue label to a proposal, and never run the human-only
   commands `apply` or `propose upstream`.
