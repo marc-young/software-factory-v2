@@ -28,8 +28,9 @@ system where `python3` doesn't start Python, use `python` instead.
 - `/factory run`: drain the queue. This also resumes jobs that a lost session
   left running.
 - `/factory run <n>`: start only issue `<n>`, now.
-- `/factory eval reviewers [<reviewer>]` and `/factory diagnose`: say in one
-  line that this command is not available yet, and do nothing more.
+- `/factory diagnose`: diagnose the patterns health flagged (019).
+- `/factory eval reviewers [<reviewer>]`: say in one line that this command is
+  not available yet, and do nothing more.
 - Any other words: see `/factory <anything>`.
 
 ## Steps that later specs build
@@ -127,6 +128,26 @@ Start only issue `<n>`. When the issue has no job yet, create it with
 next-action start call, `python3 -B factory/bin/factory_ledger.py next <job>`,
 and carry out what it prints. There is no update check. When that job finishes
 for this run, print its summary and the end-of-run report.
+
+## `/factory diagnose`
+
+1. Run `python3 -B factory/bin/factory_health.py --diagnose`. Relay
+   `HEALTH: OK`, each `SKIP` line and any failure line, each in one line.
+2. For each `DIAGNOSE <name> <path>` line, spawn, in the background, an agent
+   of type `diagnostician` with model `-`, so its own tier applies, named
+   `<name>`, with the next line as the prompt, verbatim. Carry it out as the
+   line `SPAWN diagnostician - <name>` with that prompt line. Spawn them all in
+   one message, then end the turn.
+3. When a diagnostician returns, check that its `<path>` exists, without
+   reading past its first line. When the file is missing, give it the single
+   resume: on a host that can message a live agent, send `<name>` the message
+   `Your file <path> is missing. It is required: write it, then reply.`, as
+   the line `RESUME <name>` with that message line; otherwise spawn it again with ` You are resuming: ` plus that message
+   appended to the prompt. If the file is still missing after that, report
+   `<name> returned again without <path> after its one resume` in one line,
+   and go on.
+4. Never write a diagnosis yourself. When every diagnostician has returned,
+   end by listing the diagnosis paths that were written, one per line.
 
 ## Next actions
 

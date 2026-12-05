@@ -1,10 +1,12 @@
 """The shared agent contract and the check that every agent carries it (spec 010).
 
 The contract is an ordered list of rules. Each rule has a stable id, its
-canonical instruction text and the tool class it needs to apply (None for
-every agent). `{name}` in a text stands for the definition's name. Every agent
-definition in factory/agents/ states each rule that applies to it, verbatim up
-to whitespace; the orchestrator (`factory`) is exempt.
+canonical instruction text, the tool class it needs to apply (None for every
+agent) and the names of the agents it doesn't apply to. `{name}` in a text
+stands for the definition's name. Every agent definition in factory/agents/
+states each rule that applies to it, verbatim up to whitespace; the
+orchestrator (`factory`) is exempt. The diagnostician works on no job, so the
+job-header and absolute-paths rules don't apply to it (ADR 0049).
 
     python3 -B factory_contract.py
 """
@@ -23,7 +25,8 @@ import factory_render
 
 TOOL = "factory_contract"
 
-Rule = namedtuple("Rule", "id text tool_class")
+Rule = namedtuple("Rule", "id text tool_class exempt", defaults=(frozenset(),))
+NO_JOB = frozenset({"diagnostician"})
 
 RULES = (
     Rule(
@@ -50,6 +53,7 @@ RULES = (
         "<branch>. Base: origin/<base>. Issue: #<n>.` Take the job id, the paths, the "
         "branch and the issue from that line. Step-specific text follows it.",
         None,
+        NO_JOB,
     ),
     Rule(
         "absolute-paths",
@@ -57,6 +61,7 @@ RULES = (
         "in the job header), or under the job folder for your required file. Never rely "
         "on the shell's current directory.",
         None,
+        NO_JOB,
     ),
     Rule(
         "shell-workspace",
@@ -100,7 +105,9 @@ def rule_text(rule, name):
     return rule.text.replace("{name}", name)
 
 
-def applies(rule, tools):
+def applies(rule, tools, name=None):
+    if name in rule.exempt:
+        return False
     return rule.tool_class is None or rule.tool_class in tools
 
 
@@ -111,7 +118,7 @@ def missing_rules(fields, instructions):
     body = normalize(instructions)
     return [
         rule.id for rule in RULES
-        if applies(rule, fields["tools"]) and normalize(rule_text(rule, fields["name"])) not in body
+        if applies(rule, fields["tools"], fields["name"]) and normalize(rule_text(rule, fields["name"])) not in body
     ]
 
 
