@@ -29,6 +29,11 @@ The Ledger's merge (spec 007) merges a PR with the command-line client's PR
 merge, with the configured method's flag (--merge, --squash or --rebase) and
 a match-head-commit guard set to the gated commit, so the forge refuses to
 merge any other head. It never asks the client to delete the branch.
+
+The updater (spec 021 User Story 3) lists the issues in a state, open, closed
+or all, with their bodies, to the last page and without pull requests. It
+creates an issue with no label and opens a PR that is not a draft, each with
+its body on stdin.
 """
 
 import json
@@ -38,6 +43,8 @@ from urllib.parse import quote
 
 FORGE_CLI = "gh"
 PR_URL = re.compile(r"/pull/(\d+)\s*$")
+ISSUE_URL = re.compile(r"/issues/(\d+)\s*$")
+ISSUE_STATES = ("open", "closed", "all")
 # The first line of every comment the factory posts (spec 003 FR-008).
 MARKER = "<!-- factory -->"
 REPO = "repos/{owner}/{repo}"
@@ -113,18 +120,35 @@ class Forge:
 
     def create_draft_pr(self, cwd, base, head, title, body):
         """Open a draft PR from head to base; return {number, url}."""
+        return self._create_pr(cwd, base, head, title, body, ["--draft"])
+
+    def create_pr(self, cwd, base, head, title, body):
+        """Open a PR, not a draft, from head to base; return {number, url}."""
+        return self._create_pr(cwd, base, head, title, body, [])
+
+    def _create_pr(self, cwd, base, head, title, body, flags):
         stdout = self._run(
-            ["pr", "create", "--draft", "--base", base, "--head", head,
-             "--title", title, "--body-file", "-"],
+            ["pr", "create"] + flags + ["--base", base, "--head", head,
+                                        "--title", title, "--body-file", "-"],
             cwd,
             stdin=body,
         )
+        return self._created(stdout, PR_URL, "pr create", "PR")
+
+    def create_issue(self, cwd, title, body):
+        """Open an issue, with no label; return {number, url}."""
+        stdout = self._run(["issue", "create", "--title", title, "--body-file", "-"], cwd,
+                           stdin=body)
+        return self._created(stdout, ISSUE_URL, "issue create", "issue")
+
+    def _created(self, stdout, pattern, command, what):
+        """{number, url} from the URL the client prints last."""
         lines = stdout.strip().splitlines()
         url = lines[-1].strip() if lines else ""
-        match = PR_URL.search(url)
+        match = pattern.search(url)
         if not match:
             raise ForgeError(
-                one_line(f"{FORGE_CLI} pr create printed no PR URL: {stdout}")
+                one_line(f"{FORGE_CLI} {command} printed no {what} URL: {stdout}")
             )
         return {"number": int(match.group(1)), "url": url}
 
@@ -210,6 +234,42 @@ class Forge:
                             and isinstance(item["title"], str)
                             and isinstance(item["state"], str)
                             and all(isinstance(name, str) for name in item["labels"])):
+                        raise TypeError("unexpected item")
+                    item["state"] = item["state"].lower()
+                    issues.append(item)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise self._unexpected(endpoint, stdout) from None
+        return issues
+
+    def issues(self, cwd, state):
+        """Every issue in state (open, closed or all), from every page, without pull requests.
+
+        A list of {number, title, state, body}.
+        """
+        if state not in ISSUE_STATES:
+            raise ForgeError(one_line(f"unknown issue state {json.dumps(state)}"))
+        endpoint = f"{REPO}/issues?state={state}&per_page=100"
+        stdout = self._run(["api", endpoint, "--paginate"], cwd)
+        issues = []
+        try:
+            for page in json_pages(stdout):
+                if not isinstance(page, list):
+                    raise TypeError("not a list")
+                for data in page:
+                    if not isinstance(data, dict):
+                        raise TypeError("not an object")
+                    if "pull_request" in data:
+                        continue
+                    item = {
+                        "number": data["number"],
+                        "title": data["title"],
+                        "state": data["state"],
+                        "body": data.get("body") or "",
+                    }
+                    if not (isinstance(item["number"], int)
+                            and not isinstance(item["number"], bool)
+                            and all(isinstance(item[key], str)
+                                    for key in ("title", "state", "body"))):
                         raise TypeError("unexpected item")
                     item["state"] = item["state"].lower()
                     issues.append(item)
