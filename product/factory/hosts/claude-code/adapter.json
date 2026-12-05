@@ -1,6 +1,13 @@
 {
   "name": "claude-code",
   "capabilities": ["H1", "H2", "H3", "H4", "H5", "H6", "H7", "H8", "H9", "H10", "H11", "H12", "H13"],
+  "guide_files": ["AGENTS.md", "CLAUDE.md"],
+  "host_terms": [
+    "Anthropic", "Claude",
+    "haiku", "sonnet", "opus", "fable",
+    "SendMessage", "NotebookEdit", "SubagentHandback", "TaskStop", "CronCreate", "CronList", "CronDelete"
+  ],
+  "max_concurrent_subagents": 10,
   "short_name": "^claude-([^-]+)",
   "usage_categories":["input", "output", "cache_write_5m", "cache_write_1h", "cache_read"],
   "tool_classes": {

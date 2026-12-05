@@ -188,6 +188,23 @@ class DeclarationsTest(unittest.TestCase):
                 self.assertNotIn("permission", word.lower())
                 self.assertNotIn("skip", word.lower())
 
+    def test_fr004_guide_files_and_concurrent_subagent_limit(self):
+        self.assertEqual(ADAPTER.declarations["guide_files"], ["AGENTS.md", "CLAUDE.md"])
+        self.assertEqual(ADAPTER.declarations["max_concurrent_subagents"], 10)
+
+    def test_fr004_host_terms_hold_the_vendor_host_models_and_host_tools(self):
+        # 024 US5.2: the host-terms check reads these; plain words like Read or Bash stay out.
+        terms = {term.casefold() for term in ADAPTER.declarations["host_terms"]}
+        config = json.loads((ADAPTER_DIR.parent.parent / "config.json").read_text(encoding="utf-8"))
+        families = {factory_hosts.short_name(ADAPTER, model_id) for model_id in config["prices_usd_per_mtok"]}
+        for term in ({"anthropic", "claude", "sendmessage", "notebookedit", "subagenthandback", "croncreate",
+                      "cronlist", "crondelete"} | set(config["models"].values()) | families):
+            with self.subTest(term=term):
+                self.assertIn(term.casefold(), terms)
+        for word in ("read", "write", "edit", "glob", "grep", "task", "agent", "bash"):
+            with self.subTest(word=word):
+                self.assertNotIn(word, terms)
+
     def test_denial_phrases_are_a_non_empty_list_of_non_empty_strings(self):
         phrases = ADAPTER.declarations["denial_phrases"]
         self.assertIsInstance(phrases, list)
