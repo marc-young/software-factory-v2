@@ -27,8 +27,9 @@ system where `python3` doesn't start Python, use `python` instead.
 - `/factory run`: drain the queue. This also resumes jobs that a lost session
   left running.
 - `/factory run <n>`: start only issue `<n>`, now.
-- Any other argument: say in one line that only `/factory run` and
-  `/factory run <n>` are available, and do nothing more.
+- `/factory eval reviewers [<reviewer>]` and `/factory diagnose`: say in one
+  line that this command is not available yet, and do nothing more.
+- Any other words: see `/factory <anything>`.
 
 ## Steps that later specs build
 
@@ -142,6 +143,44 @@ later next-action call for it prints `DONE merged`, stop any agents still
 running for that job, and relay any workspace-cleanup warning the Ledger
 printed.
 
+## `/factory <anything>`
+
+When the user's words are not one of the commands above, decide which one of
+these they are, and do only that one:
+
+1. **A question** (status, cost, why a job escalated, what a reviewer said):
+   answer from `python3 -B factory/bin/factory_ledger.py summary <job> ...`,
+   the job record and the job's files. Reading a whole file is allowed here,
+   and only here.
+2. **What needs me**: read the queue. For each `wait` row, show the question:
+   from the job's `decision.md` for a needs-human job, and from the job's
+   `intake.md` for a needs-info job.
+3. **Feedback on a needs-human job**: pass the user's words verbatim on
+   standard input to `python3 -B factory/bin/factory_ledger.py feedback <job>`.
+   Then make the next-action start call,
+   `python3 -B factory/bin/factory_ledger.py next <job>`, and carry out what it
+   prints.
+4. **Reject or bench a waiting job**: pass the user's reason verbatim on
+   standard input to `python3 -B factory/bin/factory_ledger.py reject <job>`.
+   Tell the user that the issue stays open, and that to bring the job back
+   they delete the job folder and label the issue again.
+5. **An answer to a needs-info question**: pass the user's words verbatim on
+   standard input to `python3 -B factory/bin/factory_ledger.py answer <job>`.
+   Then make the next-action start call,
+   `python3 -B factory/bin/factory_ledger.py next <job>`, which moves the job
+   to intake and spawns Intake (025 US1.6), and carry out what it prints.
+6. **A new feature**: write a short imperative title. Pass the title on the
+   first line, then the user's words verbatim, on standard input to
+   `python3 -B factory/bin/factory_ledger.py request`. It prints the new issue
+   number `<n>`. Then do `/factory run <n>`. When `request` is refused, relay
+   its line and don't run `/factory run <n>`.
+7. **Unclear** which job is meant, or whether the words are feedback or a new
+   feature: ask the user, and do nothing else.
+
+The user's words reach the Ledger only on standard input: never as a command
+argument, and never inside a command line a shell would interpret. The host
+notes below say how. You write no job file and no job record yourself.
+
 ## Rules
 
 - Every agent is spawned in the background, exactly as the `SPAWN` line says.
@@ -151,7 +190,8 @@ printed.
   noted for that name when the host has no names.
 - Never poll or sleep while agents run. End your turn with a one-line status;
   the host wakes you when an agent finishes.
-- Read agents' files only by their first line.
+- Read agents' files only by their first line, except when answering a
+  user's question (`/factory <anything>`).
 - Never paste issue text into a prompt.
 - Never add the queue label to a proposal, and never run the human-only
   commands `apply` or `propose upstream`.

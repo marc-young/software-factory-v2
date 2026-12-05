@@ -139,6 +139,24 @@ class RenderTest(TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
 
+    def test_us3_orchestrator_gets_the_standard_input_notes(self):
+        # Spec 016 US3: how this host puts the user's words on a tool's standard input.
+        _, _, target = self.render()
+        text = (target / "skills" / "factory" / "SKILL.md").read_text(encoding="utf-8")
+        notes = (ADAPTER_DIR / "notes" / "factory.md").read_text(encoding="utf-8")
+        self.assertTrue(text.endswith("\n\n" + notes))
+        for phrase in ("## Host notes: passing the user's words on standard input",
+                       "Call the `Write` tool to write the text",
+                       "a new file outside the checkout",
+                       "Call the `Bash` tool to run the Ledger command with standard input\n"
+                       "   redirected from that file",
+                       "Never put the words in the command text, a heredoc or an `echo`."):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+        rendered = (PRODUCT_DIR / "claude" / "skills" / "factory" / "SKILL.md")
+        self.assertIn("## Host notes: passing the user's words on standard input",
+                      rendered.read_text(encoding="utf-8"))
+
     def test_us4_4_render_copies_the_permission_settings(self):
         _, _, target = self.render()
         self.assertEqual((target / "settings.json").read_bytes(), (ADAPTER_DIR / "settings.json").read_bytes())
