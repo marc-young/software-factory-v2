@@ -32,7 +32,8 @@ knows which jobs "this run touched" and which it is "already running".
 3. **Other arguments get one line.** `/factory <anything>` (US3), `eval` and
    `diagnose` are not built. The orchestrator says in one line that only
    `/factory run` and `/factory run <n>` are available, and does nothing more,
-   rather than guessing at US3.
+   rather than guessing at US3. ADR 0045 replaces this decision for
+   `/factory <anything>`.
 4. **Host terms live in the host notes.** The portable definition says what to
    do in neutral terms (spawn in the background, send a message, stop an
    agent, a usage-limit end). The adapter's `notes/factory.md` gains a section

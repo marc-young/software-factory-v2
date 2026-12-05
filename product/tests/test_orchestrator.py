@@ -1,4 +1,4 @@
-"""Core tests for the orchestrator definition (spec 016 US1 and US2).
+"""Core tests for the orchestrator definition (spec 016 US1, US2 and US3).
 
 They read the real portable definition and assert that its instructions state
 each rule of spec 016 that the orchestrator carries out. Phrases are compared
@@ -105,10 +105,81 @@ class OrchestratorTest(unittest.TestCase):
             "There is no update check.",
         )
 
-    def test_other_arguments_get_one_line(self):
+    def test_eval_and_diagnose_get_one_line(self):
         self.assert_states(
-            "Any other argument: say in one line that only `/factory run` and "
-            "`/factory run <n>` are available, and do nothing more."
+            "`/factory eval reviewers [<reviewer>]` and `/factory diagnose`: say in one line "
+            "that this command is not available yet, and do nothing more.",
+            "Any other words: see `/factory <anything>`.",
+        )
+        self.assertNotIn("only `/factory run` and `/factory run <n>` are available", self.text)
+
+    def test_us3_classifies_into_exactly_one_behaviour(self):
+        self.assert_states(
+            "## `/factory <anything>`",
+            "When the user's words are not one of the commands above, decide which one of "
+            "these they are, and do only that one:",
+        )
+
+    def test_us3_1_question(self):
+        self.assert_states(
+            "**A question** (status, cost, why a job escalated, what a reviewer said): "
+            f"answer from `{LEDGER} summary <job> ...`, the job record and the job's files.",
+            "Reading a whole file is allowed here, and only here.",
+        )
+
+    def test_us3_2_what_needs_me(self):
+        self.assert_in_order(
+            "**What needs me**: read the queue.",
+            "For each `wait` row, show the question:",
+            "from the job's `decision.md` for a needs-human job,",
+            "and from the job's `intake.md` for a needs-info job.",
+        )
+
+    def test_us3_3_feedback(self):
+        self.assert_in_order(
+            "**Feedback on a needs-human job**: pass the user's words verbatim on standard "
+            f"input to `{LEDGER} feedback <job>`.",
+            f"Then make the next-action start call, `{LEDGER} next <job>`, and carry out what "
+            "it prints.",
+        )
+
+    def test_us3_4_reject(self):
+        self.assert_in_order(
+            "**Reject or bench a waiting job**: pass the user's reason verbatim on standard "
+            f"input to `{LEDGER} reject <job>`.",
+            "Tell the user that the issue stays open, and that to bring the job back they "
+            "delete the job folder and label the issue again.",
+        )
+
+    def test_us3_5_answer(self):
+        self.assert_in_order(
+            "**An answer to a needs-info question**: pass the user's words verbatim on "
+            f"standard input to `{LEDGER} answer <job>`.",
+            f"Then make the next-action start call, `{LEDGER} next <job>`, which moves the "
+            "job to intake and spawns Intake (025 US1.6), and carry out what it prints.",
+        )
+
+    def test_us3_6_new_feature(self):
+        self.assert_in_order(
+            "**A new feature**: write a short imperative title.",
+            "Pass the title on the first line, then the user's words verbatim, on standard "
+            f"input to `{LEDGER} request`.",
+            "It prints the new issue number `<n>`.",
+            "Then do `/factory run <n>`.",
+            "When `request` is refused, relay its line and don't run `/factory run <n>`.",
+        )
+
+    def test_us3_7_unclear(self):
+        self.assert_states(
+            "**Unclear** which job is meant, or whether the words are feedback or a new "
+            "feature: ask the user, and do nothing else."
+        )
+
+    def test_us3_words_are_data(self):
+        self.assert_states(
+            "The user's words reach the Ledger only on standard input: never as a command "
+            "argument, and never inside a command line a shell would interpret.",
+            "You write no job file and no job record yourself.",
         )
 
     def test_us2_1_carries_out_every_action(self):
@@ -180,7 +251,10 @@ class OrchestratorTest(unittest.TestCase):
         )
 
     def test_fr006_first_line_only(self):
-        self.assert_states("Read agents' files only by their first line.")
+        self.assert_states(
+            "Read agents' files only by their first line, except when answering a user's "
+            "question (`/factory <anything>`)."
+        )
 
     def test_fr007_no_issue_text_in_prompts(self):
         self.assert_states("Never paste issue text into a prompt.")
