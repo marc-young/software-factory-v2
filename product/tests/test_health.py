@@ -339,6 +339,17 @@ class HealthTest(unittest.TestCase):
         self.make_job("002-job", started_at=t(2), rows=[row(start=t(2))])
         self.assertEqual(self.counts(self.rows(), "job/-", "escapes"), (2, 1))
 
+    def test_us1_4_every_reported_kind_is_in_kinds(self):
+        self.assertEqual(factory_health.KINDS, (
+            "no-result", "abnormal-end", "verdict-mismatch", "denials", "tool-errors",
+            "looked-at-nothing", "gate-fail", "escapes"))
+        files = {"round-1/review-code.md": "VERDICT: PASS\n\nfine\n"}
+        self.make_job("001-job", started_at=t(1), files=files, gates={1: "FAIL"}, feedback=True,
+                      rows=[row("reviewer-code", start=t(1, 0), required_file="round-1/review-code.md",
+                                reply_verdict="CHANGES", denials=1, tool_errors=1),
+                            row("reviewer-ux", start=t(1, 1), looked_at="nothing")])
+        self.assertEqual({kind for _, kind in self.rows()}, set(factory_health.KINDS))
+
     # ---- US1.5: clean failures -------------------------------------------
 
     def assert_fails(self, argv, code, *names):

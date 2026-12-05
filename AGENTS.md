@@ -73,12 +73,14 @@ by its installed path (`.claude/...`, `factory/...`). Its test,
 not listed, a never-shipped file is listed or an entry is unsafe.
 
 The dashboard is one static page, `product/factory/dashboard.html`. To view
-the board with the fixture jobs, copy `product/factory/dashboard.html` and
-`product/tests/fixtures/dashboard/jobs/` into one temporary folder, run
+the board with the fixture jobs, copy `product/factory/dashboard.html`,
+`product/tests/fixtures/dashboard/jobs/` and
+`product/tests/fixtures/dashboard/limits.json` into one temporary folder, run
 `python3 -m http.server <port> --directory <that folder>` and open
 `/dashboard.html`. A click on a card (or Enter or Space on a focused card)
 opens the job's drawer; the fixture jobs include job and round files for
-checking it.
+checking it. The limits panel and the totals strip are on the board; the
+Trends view is at `/dashboard.html#trends`.
 
 The Job Ledger moves jobs: `python3 -B product/factory/bin/factory_ledger.py move <job> <stage>`.
 After a move is saved, moves post factory comments and set labels on the forge's issue and PR.
@@ -86,6 +88,8 @@ It refreshes a job's derived fields, its cost and its agent-run log (from the ho
 It saves a review with `python3 -B product/factory/bin/factory_ledger.py review <job> <reviewer>`, the review text on standard input.
 It saves feedback on a needs-human job and moves it back to build with `python3 -B product/factory/bin/factory_ledger.py feedback <job>`, the feedback text on standard input.
 It rejects a needs-info or needs-human job with `python3 -B product/factory/bin/factory_ledger.py reject <job>`, the reason on standard input.
+It posts the operator's answer on a needs-info job's issue, unchanged and without the factory marker, with `python3 -B product/factory/bin/factory_ledger.py answer <job>`, the answer text on standard input.
+It creates a queue-labeled issue and prints its number with `python3 -B product/factory/bin/factory_ledger.py request`, the title line and then the body on standard input.
 It prints a table of jobs with `python3 -B product/factory/bin/factory_ledger.py summary [job ...]`.
 It creates a job from an issue with `python3 -B product/factory/bin/factory_ledger.py create <issue>`.
 It removes the worktree and local branch of every terminal job with `python3 -B product/factory/bin/factory_ledger.py cleanup`.
@@ -99,11 +103,13 @@ Health flags failures that repeat across the last jobs' agent-run logs and round
 The diagnostician (`product/factory/agents/diagnostician.md`) writes one diagnosis per flagged pattern to `factory/health/diagnoses/`, and `/factory diagnose` spawns it per flagged pattern.
 The finish nudge runs the checks fast for a builder about to finish with `python3 -B product/factory/bin/factory_nudge.py <job> [--again]`.
 The limits recorder merges neutral usage-limit windows (JSON on standard input) into `product/factory/limits.json` and prints the status line: `python3 -B product/factory/bin/factory_limits.py < windows.json`.
+The resume planner reads that snapshot and prints when the orchestrator should book its next `/factory run` (`<cron>\t<local time>\t<reason>`: a long window at 95% or more resets, else the short window resets, plus 3 minutes, else now plus 5 hours), with `python3 -B product/factory/bin/factory_resume.py`.
 The adapter's finish hook, `product/factory/hosts/claude-code/finish_hook.py`, is what the rendered builder's finish hook runs: it reads the host's hook input on standard input, takes the job id from the builder's first prompt and calls the finish nudge.
 The adapter's limits recorder translates the host's status-line JSON (standard input) into neutral windows for the limits recorder and prints its status line: `python3 -B product/factory/hosts/claude-code/limits_status.py < status.json`.
 The render also copies the adapter's permission settings (`product/factory/hosts/claude-code/settings.json`) to `<target>/settings.json`, so `product/claude/settings.json` is rendered too.
 The updater merges a newer upstream factory into the project on a local branch `factory-update/<short>`, one status line per shipped file, makes the applied steps of the upstream changelog's new entries in the same commit and prints their manual steps and local-rule reminders, with `python3 -B product/factory/bin/factory_update.py [--ref REF] [--from URL] [--base SHA] [--check [--force]] [--pr]`; it first fetches `base_branch` from `origin` and refuses ("pull first") when HEAD is behind it. `--pr` then pushes the branch and opens a PR to the branch it started on. `--check` changes no file: it files the issue `Update the factory from software-factory` (no label) when upstream is newer than the pin committed on `origin/<base_branch>` and no such issue is open or closed for the same new commit, and skips when `factory/update.off` exists unless `--force`.
 The changelog parser `product/factory/bin/factory_changelog.py` turns changelog text into entries (PR number, manual steps, applied steps, malformed applied-step lines) for the updater; it does no I/O.
+The unattended runner, which the OS scheduler starts, runs one headless `/factory run` through the active adapter's declared headless command (H13) under the lock `factory/logs/unattended.lock`, logging to a new `factory/logs/unattended-<YYYYMMDD-HHMMSS>.log`; it exits 0 without a run when the restart off-switch `factory/resume.off` exists, pulls `base_branch` fast-forward only first, and `FACTORY_HOST_CLI` replaces the host CLI program (the test seam), with `python3 -B product/factory/bin/factory_unattended.py`.
 
 ## Conventions
 

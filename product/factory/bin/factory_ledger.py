@@ -132,6 +132,17 @@ the issue, removes the queue label and the waiting stage's label and, when the
 record has a PR, closes it and deletes the remote branch factory/<id>. The
 issue stays open.
 
+The orchestrator talks to the forge for a human with two more commands (spec
+016 User Story 3), each reading the text from standard input as data, UTF-8
+with CRLF and CR made LF. The answer command needs a needs-info job and a text
+that is not empty and whose first line is not the marker: it posts the text
+unchanged, without the marker, on the job's issue, so it counts as a reply
+(spec 003 FR-005), and prints "<id>: answered issue #<n>". It changes no job
+file and makes no move. The request command takes the first line, stripped,
+as a title and the rest as the body, both needed: it creates the issue, adds
+the queue label and prints the issue number. A failed label write after the
+issue exists is refused with the issue number, to be labeled by hand.
+
 The merge command (spec 007) is the only way the factory merges a job's PR.
 It needs a job in approve or merging with an integer pr, a merge_method of
 merge, squash or rebase (merge when absent), the needs-human label configured
@@ -161,6 +172,8 @@ refuses -> merging and merging -> needs-human: they need merge's evidence.
     python3 -B factory_ledger.py review <job> <reviewer>  < review text
     python3 -B factory_ledger.py feedback <job>  < feedback text
     python3 -B factory_ledger.py reject <job>  < reason
+    python3 -B factory_ledger.py answer <job>  < answer text
+    python3 -B factory_ledger.py request  < title line, then body
     python3 -B factory_ledger.py summary [job ...]
     python3 -B factory_ledger.py create <issue>
     python3 -B factory_ledger.py cleanup
@@ -170,7 +183,8 @@ refuses -> merging and merging -> needs-human: they need merge's evidence.
 
 <job> is a job id or an issue number; <issue> is an issue number. Exit codes:
 0 moved, synced, saved, summarized, created, cleaned up or queue printed
-(feedback and reject included; merge reaching merged or needs-human), 1 refused, 2 usage
+(feedback, reject, answer and request included; merge reaching merged or
+needs-human), 1 refused, 2 usage
 error (an unknown job or a non-numeric issue included). cleanup exits 0 even
 with warnings. next exits 0 whenever it printed an action, STOP included, 1
 when the configuration or the host adapter can't be loaded, and 2 for a usage
@@ -1241,6 +1255,76 @@ def operator_move(jobs_dir, job, to, data, config, forge, project_root=None):
         failed = step.make_effects()
     warning = cleanup(project_root, job_dir.name) if record["stage"] in TERMINAL else None
     return job_dir.name, name, record, failed, warning
+
+
+def answer(jobs_dir, job, data, forge, project_root=None):
+    """The answer command (spec 016 US3.5): post the operator's words on the issue.
+
+    The job must be in needs-info. The words are posted unchanged, without the
+    marker, so they count as a reply (spec 003 FR-005); words whose first line
+    is the marker are refused. Nothing in the job folder changes. Return the
+    job id and the issue number, or raise Refusal.
+    """
+    jobs_dir = Path(jobs_dir)
+    project_root = jobs_dir.parent.parent if project_root is None else project_root
+    job_dir = find_job(jobs_dir, job)
+    prefix = f"{job_dir.name}: "
+    record = read_record(job_dir)
+    stage = record.get("stage")
+    if stage != "needs-info":
+        raise Refusal(one_line(f"{prefix}the job is in {stage}; answer needs the job in "
+                               f"needs-info"))
+    issue = record.get("issue")
+    if not is_int(issue):
+        raise Refusal(one_line(f"{prefix}the record has no issue number (found "
+                               f"{json.dumps(issue)})"))
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Refusal(f"{prefix}the answer is not UTF-8") from None
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if not text.strip():
+        raise Refusal(f"{prefix}the answer is empty")
+    if text.split("\n", 1)[0].strip() == factory_forge.MARKER:
+        raise Refusal(f"{prefix}the answer's first line is the factory marker "
+                      f"{factory_forge.MARKER}; an answer must not start with it")
+    try:
+        forge.reply(project_root, issue, text)
+    except factory_forge.ForgeError as e:
+        raise Refusal(one_line(f"{prefix}{e}")) from None
+    return job_dir.name, issue
+
+
+def request(jobs_dir, data, config, forge, project_root=None):
+    """The request command (spec 016 US3.6): create a queue-labeled issue.
+
+    The text's first line, stripped, is the title; everything after the first
+    LF is the body, unchanged. Return the new issue number, or raise Refusal.
+    """
+    jobs_dir = Path(jobs_dir)
+    project_root = jobs_dir.parent.parent if project_root is None else project_root
+    queue_label = config_label(config, "queue")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Refusal("the request is not UTF-8") from None
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    title, _, body = text.partition("\n")
+    title = title.lstrip("﻿").strip()
+    if not title:
+        raise Refusal("the request has no title on its first line")
+    if not body.strip():
+        raise Refusal("the request has no body after its title line")
+    try:
+        number = forge.create_issue(project_root, title, body)["number"]
+    except factory_forge.ForgeError as e:
+        raise Refusal(str(e)) from None
+    try:
+        forge.add_label(project_root, number, queue_label)
+    except factory_forge.ForgeError as e:
+        raise Refusal(one_line(f"created issue #{number}, but could not add the label "
+                               f"{queue_label}: {e}; add the label by hand")) from None
+    return number
 
 
 # ---- cleanup ---------------------------------------------------------------
@@ -3053,6 +3137,20 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         out=out, err=err,
     )
     reject_parser.add_argument("job", help="a job id or an issue number")
+    answer_parser = commands.add_parser(
+        "answer", help="answer a needs-info job's question, read from standard input",
+        description="Post the operator's answer, read from standard input, unchanged and "
+                    "without the factory marker, on the needs-info job's issue. Changes no "
+                    "job file.",
+        out=out, err=err,
+    )
+    answer_parser.add_argument("job", help="a job id or an issue number")
+    commands.add_parser(
+        "request", help="file a new queue-labeled issue, read from standard input",
+        description="Create an issue from standard input: the first line is its title, "
+                    "the rest its body. Then add the queue label and print the issue number.",
+        out=out, err=err,
+    )
     summary_parser = commands.add_parser(
         "summary", help="print a table of jobs",
         description="Print a table of jobs and their total cost; saves nothing.",
@@ -3148,6 +3246,13 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
             to = "build" if args.command == "feedback" else "rejected"
             job_id, name, record, failed, warning = operator_move(
                 JOBS_DIR if jobs_dir is None else jobs_dir, args.job, to, data, config, forge)
+        elif args.command == "answer":
+            data = (sys.stdin.buffer if inp is None else inp).read()
+            job_id, issue = answer(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, data,
+                                   forge)
+        elif args.command == "request":
+            data = (sys.stdin.buffer if inp is None else inp).read()
+            issue = request(JOBS_DIR if jobs_dir is None else jobs_dir, data, config, forge)
         else:
             job_id, record, failed, warning = move(JOBS_DIR if jobs_dir is None else jobs_dir,
                                                    args.job, args.stage, config, forge)
@@ -3166,6 +3271,12 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
     if args.command == "queue":
         for row in rows:
             print("\t".join(row), file=out)
+        return 0
+    if args.command == "answer":
+        print(f"{job_id}: answered issue #{issue}", file=out)
+        return 0
+    if args.command == "request":
+        print(issue, file=out)
         return 0
     if args.command == "feedback":
         print(f"{job_id}: {name}, round {record['round']}", file=out)

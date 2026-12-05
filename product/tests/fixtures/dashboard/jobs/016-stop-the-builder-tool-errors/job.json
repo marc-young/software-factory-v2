@@ -1,0 +1,44 @@
+{
+  "id": "016-stop-the-builder-tool-errors",
+  "issue": 16,
+  "title": "Stop the builder's tool errors",
+  "issue_url": "https://forge.example/acme/widgets/issues/16",
+  "pr": 22,
+  "pr_url": "https://forge.example/acme/widgets/pull/22",
+  "stage": "merged",
+  "round": 1,
+  "round_limit": 3,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "low", "surfaces": []},
+  "routed": {"code": {"tier": "small"}},
+  "gate": "PASS",
+  "reviews": {"code": "PASS"},
+  "cost_usd": 2.1,
+  "metrics": {
+    "groups": [
+      {
+        "name": "Factory",
+        "metrics": {
+          "no-result": [0, 3],
+          "recovered": [0, 0],
+          "abnormal ends": 0,
+          "changes asked": [0, 1],
+          "verdict mismatch": 0,
+          "denials": 0,
+          "tool errors": 1,
+          "looked at nothing": 0,
+          "gate fails": [0, 1],
+          "flaky passes": 1,
+          "escapes": 0
+        },
+        "card": ["no-result"],
+        "breakdown": {
+          "flaky tests.test_build.BuildTest.test_cache": 1,
+          "tool error builder/large": 1
+        }
+      }
+    ]
+  },
+  "started_at": "2026-12-01T08:30:00Z",
+  "ended_at": "2026-12-01T09:45:00Z",
+  "next": {"running": [], "live": [], "resumed": [], "cause": ""}
+}

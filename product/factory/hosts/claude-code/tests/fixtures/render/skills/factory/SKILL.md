@@ -51,3 +51,17 @@ run: "Automatic restart is unavailable: this host can't schedule a prompt."
   error result about the usage limit (for example "You've hit your limit" or
   "usage limit reached", often with a reset time) instead of its one reply
   line. Treat it as a usage-limit end, not a failure.
+
+## Host notes: passing the user's words on standard input
+
+For `feedback`, `reject`, `answer` and `request`, get the user's words onto
+the Ledger command's standard input without a shell reading them:
+
+1. Call the `Write` tool to write the text, exactly as the Ledger command
+   should read it, to a new file outside the checkout: a new name in the
+   session's scratchpad or temporary folder, never a file in the project.
+2. Call the `Bash` tool to run the Ledger command with standard input
+   redirected from that file, for example
+   `python3 -B factory/bin/factory_ledger.py answer <job> < <file>`.
+
+Never put the words in the command text, a heredoc or an `echo`.

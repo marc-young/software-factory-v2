@@ -29,23 +29,44 @@ system where `python3` doesn't start Python, use `python` instead.
   left running.
 - `/factory run <n>`: start only issue `<n>`, now.
 - `/factory diagnose`: diagnose the patterns health flagged (019).
-- Any other argument: say in one line that only `/factory run`,
-  `/factory run <n>` and `/factory diagnose` are available, and do nothing
-  more.
+- `/factory eval reviewers [<reviewer>]`: say in one line that this command is
+  not available yet, and do nothing more.
+- Any other words: see `/factory <anything>`.
 
 ## Steps that later specs build
 
-Three steps belong to tools that later specs build: the update check (021), the
-resume-booking refresh (018) and the rules report (020). When the factory has
-no tool for a step yet, print one line saying the
-step is unavailable, and go on. The host notes below say how this host books
-and deletes the restart; when the factory has no resume planner, book nothing.
+Two steps belong to tools that later specs build: the update check (021) and
+the rules report (020). When the factory has no tool for a step yet, print one
+line saying the step is unavailable, and go on.
+
+## Resume booking
+
+The resume-booking refresh (018) keeps one one-shot `/factory run` booking for
+just after a usage limit resets. Every step that refreshes the resume booking
+does this:
+
+- When the restart off-switch file `factory/resume.off` exists, delete every
+  `/factory run` booking and book nothing.
+- Otherwise, run the resume planner: `python3 -B factory/bin/factory_resume.py`.
+  It prints one line, `<cron>\t<local time>\t<reason>`. Keep exactly one
+  one-shot `/factory run` booking at its `<cron>`, as the host notes below say.
+  Leave an identical booking alone. Otherwise delete every `/factory run`
+  booking and book the new one.
+- When the host can't schedule a prompt, book nothing, and say once per run
+  that automatic restart is unavailable.
+- When the planner fails, report the failure in one line, and the run goes on.
+
+A booked `/factory run` that fires is an ordinary `/factory run`: it starts
+only the `resume` and `new` rows not already running, and then books again.
+
+The booking lives only in this session: closing the session means nothing
+restarts. The unattended runner (026) covers that case: its next scheduled
+start restarts the factory. A booking made in a headless run dies with that
+run.
 
 ## `/factory run`
 
-1. **Resume booking.** Refresh the resume booking (018). When the factory has
-   no resume-booking tool yet, print one line saying the resume-booking
-   refresh is unavailable, and go on.
+1. **Resume booking.** Refresh the resume booking (018).
 2. **Update check.** Run the update check (021) once, unless the update
    off-switch file `factory/update.off` exists:
    `python3 -B factory/bin/factory_update.py --check`. Relay its result in one
@@ -94,6 +115,8 @@ When nothing is queued or running, print, in this order:
 
 When health printed a `PATTERN` line, offer `/factory diagnose` in one line.
 Never run it unasked.
+
+The queue has drained, so delete every `/factory run` booking.
 
 A headless run started by the unattended runner (026) behaves the same, and
 ends when nothing is queued or running.
@@ -165,6 +188,44 @@ later next-action call for it prints `DONE merged`, stop any agents still
 running for that job, and relay any workspace-cleanup warning the Ledger
 printed.
 
+## `/factory <anything>`
+
+When the user's words are not one of the commands above, decide which one of
+these they are, and do only that one:
+
+1. **A question** (status, cost, why a job escalated, what a reviewer said):
+   answer from `python3 -B factory/bin/factory_ledger.py summary <job> ...`,
+   the job record and the job's files. Reading a whole file is allowed here,
+   and only here.
+2. **What needs me**: read the queue. For each `wait` row, show the question:
+   from the job's `decision.md` for a needs-human job, and from the job's
+   `intake.md` for a needs-info job.
+3. **Feedback on a needs-human job**: pass the user's words verbatim on
+   standard input to `python3 -B factory/bin/factory_ledger.py feedback <job>`.
+   Then make the next-action start call,
+   `python3 -B factory/bin/factory_ledger.py next <job>`, and carry out what it
+   prints.
+4. **Reject or bench a waiting job**: pass the user's reason verbatim on
+   standard input to `python3 -B factory/bin/factory_ledger.py reject <job>`.
+   Tell the user that the issue stays open, and that to bring the job back
+   they delete the job folder and label the issue again.
+5. **An answer to a needs-info question**: pass the user's words verbatim on
+   standard input to `python3 -B factory/bin/factory_ledger.py answer <job>`.
+   Then make the next-action start call,
+   `python3 -B factory/bin/factory_ledger.py next <job>`, which moves the job
+   to intake and spawns Intake (025 US1.6), and carry out what it prints.
+6. **A new feature**: write a short imperative title. Pass the title on the
+   first line, then the user's words verbatim, on standard input to
+   `python3 -B factory/bin/factory_ledger.py request`. It prints the new issue
+   number `<n>`. Then do `/factory run <n>`. When `request` is refused, relay
+   its line and don't run `/factory run <n>`.
+7. **Unclear** which job is meant, or whether the words are feedback or a new
+   feature: ask the user, and do nothing else.
+
+The user's words reach the Ledger only on standard input: never as a command
+argument, and never inside a command line a shell would interpret. The host
+notes below say how. You write no job file and no job record yourself.
+
 ## Rules
 
 - Every agent is spawned in the background, exactly as the `SPAWN` line says.
@@ -174,7 +235,8 @@ printed.
   noted for that name when the host has no names.
 - Never poll or sleep while agents run. End your turn with a one-line status;
   the host wakes you when an agent finishes.
-- Read agents' files only by their first line.
+- Read agents' files only by their first line, except when answering a
+  user's question (`/factory <anything>`).
 - Never paste issue text into a prompt.
 - Never add the queue label to a proposal, and never run the human-only
   commands `apply` or `propose upstream`.
@@ -222,3 +284,17 @@ run: "Automatic restart is unavailable: this host can't schedule a prompt."
   error result about the usage limit (for example "You've hit your limit" or
   "usage limit reached", often with a reset time) instead of its one reply
   line. Treat it as a usage-limit end, not a failure.
+
+## Host notes: passing the user's words on standard input
+
+For `feedback`, `reject`, `answer` and `request`, get the user's words onto
+the Ledger command's standard input without a shell reading them:
+
+1. Call the `Write` tool to write the text, exactly as the Ledger command
+   should read it, to a new file outside the checkout: a new name in the
+   session's scratchpad or temporary folder, never a file in the project.
+2. Call the `Bash` tool to run the Ledger command with standard input
+   redirected from that file, for example
+   `python3 -B factory/bin/factory_ledger.py answer <job> < <file>`.
+
+Never put the words in the command text, a heredoc or an `echo`.

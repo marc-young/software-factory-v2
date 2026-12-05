@@ -1,4 +1,4 @@
-"""Core tests for the orchestrator definition (spec 016 US1 and US2).
+"""Core tests for the orchestrator definition (spec 016 US1, US2 and US3).
 
 They read the real portable definition and assert that its instructions state
 each rule of spec 016 that the orchestrator carries out. Phrases are compared
@@ -105,16 +105,19 @@ class OrchestratorTest(unittest.TestCase):
             "There is no update check.",
         )
 
-    def test_other_arguments_get_one_line(self):
+    def test_eval_gets_one_line(self):
         self.assert_states(
-            "Any other argument: say in one line that only `/factory run`, "
-            "`/factory run <n>` and `/factory diagnose` are available, and do nothing more."
+            "`/factory eval reviewers [<reviewer>]`: say in one line that this command is "
+            "not available yet, and do nothing more.",
+            "Any other words: see `/factory <anything>`.",
         )
+        self.assertNotIn("only `/factory run` and `/factory run <n>` are available", self.text)
+        self.assertNotIn("`/factory diagnose`: say in one line", self.text)
 
     def test_diagnose_is_a_command(self):
         commands = self.section("## Commands")
         self.assertIn("`/factory diagnose`: diagnose the patterns health flagged (019).", commands)
-        self.assertLess(commands.index("`/factory diagnose`:"), commands.index("Any other argument"))
+        self.assertLess(commands.index("`/factory diagnose`:"), commands.index("Any other words"))
 
     def section(self, heading):
         """The normalized text from heading to the next ## heading."""
@@ -163,6 +166,68 @@ class OrchestratorTest(unittest.TestCase):
             "Never add the queue label to a proposal, and never run the human-only "
             "commands `apply` or `propose upstream`.",
             "Never run it unasked.",
+        )
+
+    def test_us3_1_question(self):
+        self.assert_states(
+            "**A question** (status, cost, why a job escalated, what a reviewer said): "
+            f"answer from `{LEDGER} summary <job> ...`, the job record and the job's files.",
+            "Reading a whole file is allowed here, and only here.",
+        )
+
+    def test_us3_2_what_needs_me(self):
+        self.assert_in_order(
+            "**What needs me**: read the queue.",
+            "For each `wait` row, show the question:",
+            "from the job's `decision.md` for a needs-human job,",
+            "and from the job's `intake.md` for a needs-info job.",
+        )
+
+    def test_us3_3_feedback(self):
+        self.assert_in_order(
+            "**Feedback on a needs-human job**: pass the user's words verbatim on standard "
+            f"input to `{LEDGER} feedback <job>`.",
+            f"Then make the next-action start call, `{LEDGER} next <job>`, and carry out what "
+            "it prints.",
+        )
+
+    def test_us3_4_reject(self):
+        self.assert_in_order(
+            "**Reject or bench a waiting job**: pass the user's reason verbatim on standard "
+            f"input to `{LEDGER} reject <job>`.",
+            "Tell the user that the issue stays open, and that to bring the job back they "
+            "delete the job folder and label the issue again.",
+        )
+
+    def test_us3_5_answer(self):
+        self.assert_in_order(
+            "**An answer to a needs-info question**: pass the user's words verbatim on "
+            f"standard input to `{LEDGER} answer <job>`.",
+            f"Then make the next-action start call, `{LEDGER} next <job>`, which moves the "
+            "job to intake and spawns Intake (025 US1.6), and carry out what it prints.",
+        )
+
+    def test_us3_6_new_feature(self):
+        self.assert_in_order(
+            "**A new feature**: write a short imperative title.",
+            "Pass the title on the first line, then the user's words verbatim, on standard "
+            f"input to `{LEDGER} request`.",
+            "It prints the new issue number `<n>`.",
+            "Then do `/factory run <n>`.",
+            "When `request` is refused, relay its line and don't run `/factory run <n>`.",
+        )
+
+    def test_us3_7_unclear(self):
+        self.assert_states(
+            "**Unclear** which job is meant, or whether the words are feedback or a new "
+            "feature: ask the user, and do nothing else."
+        )
+
+    def test_us3_words_are_data(self):
+        self.assert_states(
+            "The user's words reach the Ledger only on standard input: never as a command "
+            "argument, and never inside a command line a shell would interpret.",
+            "You write no job file and no job record yourself.",
         )
 
     def test_us2_1_carries_out_every_action(self):
@@ -234,7 +299,10 @@ class OrchestratorTest(unittest.TestCase):
         )
 
     def test_fr006_first_line_only(self):
-        self.assert_states("Read agents' files only by their first line.")
+        self.assert_states(
+            "Read agents' files only by their first line, except when answering a user's "
+            "question (`/factory <anything>`)."
+        )
 
     def test_fr007_no_issue_text_in_prompts(self):
         self.assert_states("Never paste issue text into a prompt.")
@@ -261,6 +329,59 @@ class OrchestratorTest(unittest.TestCase):
             "After every next-action call that printed a `MOVED` line, refresh the "
             "resume booking (018)."
         )
+        self.assertNotIn("no resume-booking tool yet", self.text)
+        self.assertNotIn("no resume planner", self.text)
+
+    def test_018_us2_5_keeps_one_booking_at_the_planners_cron(self):
+        self.assert_in_order(
+            "## Resume booking",
+            "Every step that refreshes the resume booking does this:",
+            "run the resume planner: `python3 -B factory/bin/factory_resume.py`.",
+            "It prints one line, `<cron>\\t<local time>\\t<reason>`.",
+            "Keep exactly one one-shot `/factory run` booking at its `<cron>`, as the host "
+            "notes below say.",
+            "Leave an identical booking alone.",
+            "Otherwise delete every `/factory run` booking and book the new one.",
+        )
+
+    def test_018_us2_6_end_of_run_deletes_the_booking(self):
+        end = self.text.index(factory_contract.normalize("## End of run"))
+        after = self.text.index(factory_contract.normalize("## `/factory run <n>`"))
+        self.assertIn(factory_contract.normalize(
+            "The queue has drained, so delete every `/factory run` booking."),
+            self.text[end:after])
+
+    def test_018_us2_7_off_switch_books_nothing(self):
+        self.assert_states(
+            "When the restart off-switch file `factory/resume.off` exists, delete every "
+            "`/factory run` booking and book nothing."
+        )
+
+    def test_018_us2_8_a_fired_booking_is_an_ordinary_run(self):
+        self.assert_states(
+            "A booked `/factory run` that fires is an ordinary `/factory run`: it starts "
+            "only the `resume` and `new` rows not already running, and then books again."
+        )
+
+    def test_018_us2_9_host_without_scheduled_prompts(self):
+        self.assert_states(
+            "When the host can't schedule a prompt, book nothing, and say once per run "
+            "that automatic restart is unavailable."
+        )
+
+    def test_018_planner_failure_is_one_line(self):
+        self.assert_states(
+            "When the planner fails, report the failure in one line, and the run goes on."
+        )
+
+    def test_018_fr004_booking_lives_only_in_this_session(self):
+        self.assert_states(
+            "The booking lives only in this session: closing the session means nothing "
+            "restarts.",
+            "The unattended runner (026) covers that case: its next scheduled start "
+            "restarts the factory.",
+            "A booking made in a headless run dies with that run.",
+        )
 
     def test_overview_rules(self):
         self.assert_states(
@@ -275,8 +396,6 @@ class OrchestratorTest(unittest.TestCase):
             "is unavailable, and go on.",
             "When the factory has no update-check tool yet (the updater has no `--check`), "
             + UNAVAILABLE.format("update check"),
-            "When the factory has no resume-booking tool yet, "
-            + UNAVAILABLE.format("resume-booking refresh"),
             "When the factory has no rules-report tool yet, "
             + UNAVAILABLE.format("rules report"),
         )

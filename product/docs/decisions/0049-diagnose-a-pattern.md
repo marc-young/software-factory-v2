@@ -76,3 +76,6 @@ mode) is a later issue.
   diagnosed; a new diagnosis of the same pattern waits for the next day, or a
   human removes the old file.
 - No changelog entry: the repository has no changelog yet (ADR 0042).
+- This record replaces ADR 0045 decision 6 for `/factory diagnose`: it is now
+  a command, and only `/factory eval reviewers` keeps the one-line "not
+  available yet" reply. Other words still go to `/factory <anything>`.
