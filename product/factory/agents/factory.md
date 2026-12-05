@@ -33,17 +33,38 @@ system where `python3` doesn't start Python, use `python` instead.
 
 ## Steps that later specs build
 
-Three steps belong to tools that later specs build: the update check (021), the
-resume-booking refresh (018) and the rules report (020). When the factory has
-no tool for a step yet, print one line saying the
-step is unavailable, and go on. The host notes below say how this host books
-and deletes the restart; when the factory has no resume planner, book nothing.
+Two steps belong to tools that later specs build: the update check (021) and
+the rules report (020). When the factory has no tool for a step yet, print one
+line saying the step is unavailable, and go on.
+
+## Resume booking
+
+The resume-booking refresh (018) keeps one one-shot `/factory run` booking for
+just after a usage limit resets. Every step that refreshes the resume booking
+does this:
+
+- When the restart off-switch file `factory/resume.off` exists, delete every
+  `/factory run` booking and book nothing.
+- Otherwise, run the resume planner: `python3 -B factory/bin/factory_resume.py`.
+  It prints one line, `<cron>\t<local time>\t<reason>`. Keep exactly one
+  one-shot `/factory run` booking at its `<cron>`, as the host notes below say.
+  Leave an identical booking alone. Otherwise delete every `/factory run`
+  booking and book the new one.
+- When the host can't schedule a prompt, book nothing, and say once per run
+  that automatic restart is unavailable.
+- When the planner fails, report the failure in one line, and the run goes on.
+
+A booked `/factory run` that fires is an ordinary `/factory run`: it starts
+only the `resume` and `new` rows not already running, and then books again.
+
+The booking lives only in this session: closing the session means nothing
+restarts. The unattended runner (026) covers that case: its next scheduled
+start restarts the factory. A booking made in a headless run dies with that
+run.
 
 ## `/factory run`
 
-1. **Resume booking.** Refresh the resume booking (018). When the factory has
-   no resume-booking tool yet, print one line saying the resume-booking
-   refresh is unavailable, and go on.
+1. **Resume booking.** Refresh the resume booking (018).
 2. **Update check.** Run the update check (021) once, unless the update
    off-switch file `factory/update.off` exists:
    `python3 -B factory/bin/factory_update.py --check`. Relay its result in one
@@ -92,6 +113,8 @@ When nothing is queued or running, print, in this order:
 
 When health printed a `PATTERN` line, offer `/factory diagnose` in one line.
 Never run it unasked.
+
+The queue has drained, so delete every `/factory run` booking.
 
 A headless run started by the unattended runner (026) behaves the same, and
 ends when nothing is queued or running.
