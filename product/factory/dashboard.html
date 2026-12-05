@@ -383,8 +383,10 @@ const METRICS = "metrics";
 const KINDS = JSON.parse(document.getElementById("pattern-kinds").textContent);
 // US3.4: the ledger's cost when the host adapter provides no run records (024 H8).
 const NOT_MEASURED = "n/a";
-// US3.3: a quoted pattern marker line, as health writes and finds it (019 US1.6).
-const MARKER = /^> <!-- factory-pattern: (.+) (\S+) -->$/;
+// US3.3: a quoted pattern marker line, as health writes and finds it (019 US1.6): who and kind
+// are single tokens, as in factory_health.MARKER_LINE. "\x3C" is "<", so this script never opens
+// an HTML comment for the HTML parser or an editor to trip on.
+const MARKER = /^> \x3C!-- factory-pattern: (\S+) (\S+) -->$/;
 const BODY = "## Body";
 const COMMENTS = "## Comments";
 const TRENDS = "#trends";

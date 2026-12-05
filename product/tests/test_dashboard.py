@@ -54,7 +54,10 @@ DRAWER_BLOCK = re.compile(
 KINDS_BLOCK = re.compile(
     r'<script type="application/json" id="pattern-kinds">(.*?)</script>', re.S)
 # US3.3: a quoted pattern marker line, as factory_health.marker writes it.
-MARKER_LINE = re.compile(r"^> <!-- factory-pattern: (.+) (\S+) -->$")
+MARKER_LINE = re.compile(r"^> <!-- factory-pattern: (\S+) (\S+) -->$")
+# The page's own marker pattern and its main script, to check them against health.
+PAGE_MARKER = re.compile(r"^const MARKER = /(.*)/;$", re.M)
+MAIN_SCRIPT = re.compile(r"<script>(.*?)</script>", re.S)
 LIMITS_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 HAZARD = re.compile(r"<[a-z]+[^>]*>", re.I)
 
@@ -351,6 +354,27 @@ class DashboardTest(unittest.TestCase):
         match = KINDS_BLOCK.search(self.page)
         self.assertIsNotNone(match, "no pattern-kinds JSON block")
         self.assertEqual(json.loads(match.group(1)), list(factory_health.KINDS))
+
+    def test_page_marker_matches_what_health_matches(self):
+        # The page's pattern uses only syntax JS and Python read alike (^ $ \x3C \S groups).
+        match = PAGE_MARKER.search(self.page)
+        self.assertIsNotNone(match, "no MARKER pattern in the page")
+        page_marker = re.compile(match.group(1))
+        line = "> " + factory_health.marker("builder/large", "tool-errors")
+        self.assertEqual(page_marker.match(line).groups(), ("builder/large", "tool-errors"))
+        # A who with a space: health never writes or finds it, so the page must not either.
+        spaced = "<!-- factory-pattern: two words tool-errors -->"
+        self.assertIsNone(factory_health.MARKER_LINE.fullmatch(spaced))
+        self.assertIsNone(page_marker.match("> " + spaced))
+        # Health looks for the marker quoted in the issue snapshot, so an unquoted line is no marker.
+        self.assertIsNone(page_marker.match(factory_health.marker("builder/large", "tool-errors")))
+
+    def test_main_script_holds_no_html_comment_opener(self):
+        # "<!--" in an inline script switches the HTML parser's script state and
+        # confuses editors; write "<" as "\x3C" in a pattern instead.
+        scripts = MAIN_SCRIPT.findall(self.page)
+        self.assertEqual(len(scripts), 1)
+        self.assertNotIn("<!--", scripts[0])
 
     def test_page_fetches_limits_json_by_a_relative_path(self):
         self.assertRegex(self.page, r"""\bfetchText\(\s*["'`]limits\.json["'`]\s*\)""")
