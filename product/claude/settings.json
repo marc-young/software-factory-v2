@@ -21,6 +21,8 @@
       "Bash(python -B factory/bin/factory_hosts.py:*)",
       "Bash(python3 -B factory/bin/factory_health.py:*)",
       "Bash(python -B factory/bin/factory_health.py:*)",
+      "Bash(python3 -B factory/bin/factory_install.py:*)",
+      "Bash(python -B factory/bin/factory_install.py:*)",
       "Bash(python3 -B factory/bin/factory_ledger.py:*)",
       "Bash(python -B factory/bin/factory_ledger.py:*)",
       "Bash(python3 -B factory/bin/factory_limits.py:*)",
