@@ -108,7 +108,9 @@ the board with the fixture jobs, copy `factory/dashboard.html`,
 `/dashboard.html`. A click on a card (or Enter or Space on a focused card)
 opens the job's drawer; the fixture jobs include job and round files for
 checking it. The limits panel and the totals strip are on the board; the
-Trends view is at `/dashboard.html#trends`.
+Trends view is at `/dashboard.html#trends`. The header's Theme control picks
+System (the default, which follows the browser's light or dark preference),
+Light or Dark, and the browser remembers the choice.
 
 The Job Ledger moves jobs: `python3 -B factory/bin/factory_ledger.py move <job> <stage>`.
 After a move is saved, moves post factory comments and set labels on the forge's issue and PR.
