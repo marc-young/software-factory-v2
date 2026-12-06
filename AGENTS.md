@@ -37,7 +37,7 @@ and a project the factory builds itself. Read these before any change:
 - Tests: `unittest`, run from the repository root (tests import as `tests.<module>`):
   - All: `python3 -B -m unittest discover -s tests -t .`
   - One module: `python3 -B -m unittest tests.test_ledger`
-  - One test: `python3 -B -m unittest tests.test_ledger.LedgerTest.test_refuses_illegal_move`
+  - One test: `python3 -B -m unittest tests.test_ledger.LedgerTest.test_intake_to_build_is_not_a_legal_transition`
 - Lint / format: no installed linter. `factory/checks.sh` compiles every
   Python file in memory, so a syntax error fails the gate. Format
   as PEP 8, 4-space indent. `ruff check factory tests evals` is fine locally, but it is
