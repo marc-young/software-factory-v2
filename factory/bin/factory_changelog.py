@@ -1,87 +1,90 @@
-"""Upstream's CHANGELOG.md: its `## #<PR>` entries, their manual steps and their applied steps.
+"""The changelog parser (spec 021 FR-008, FR-009).
 
-It parses text it is given and does no I/O, so factory/bin/update (which applies
-the steps) and factory/bin/gate (which allows exactly what update applies) parse
-the file the same way.
+The one parser of the factory's changelog, for the updater and for the
+Gate's applied-step allowance (005 US6). It takes text and does no I/O.
 
-An entry's `### Manual steps` bullets are free text for a human; a bullet's
-continuation lines are indented two spaces. Its `### Applied steps` bullets are
-one line each, in one of two forms:
+An entry starts at a line `## #<digits>`, followed by `:` or the end of the
+line. Any other level-one or level-two heading, `## #PRNUM:` included, starts
+no entry and ends the current one, so its steps are never read. Inside an
+entry, `### Manual steps` and `### Applied steps` sections run until the next
+line that starts with `#`.
 
-  - allow `<entry>`        add <entry> to permissions.allow in .claude/settings.json
-  - gitignore `<line>`     add <line> as a line of .gitignore
-
-The value is non-empty, has no backtick, no leading or trailing whitespace and
-no control character. Any other non-blank line in an entry's `### Applied steps`
-section is an error, recorded on the entry.
+    manual    a bullet starts with `- `; a line indented exactly two spaces
+              continues the previous bullet, joined with one space
+    applied   each non-blank line is exactly ``- allow `<value>` `` or
+              ``- gitignore `<value>` ``; the value is non-empty and has no
+              backtick, no leading or trailing whitespace and no control
+              character. Every other non-blank line is malformed.
 """
+
+import sys
+
+sys.dont_write_bytecode = True
 
 import re
 import unicodedata
+from dataclasses import dataclass, field
 
-APPLIED = re.compile(r"- (allow|gitignore) `([^`]+)`")
+ENTRY = re.compile(r"## #([0-9]+)(?::|$)")
+TOP_HEADING = re.compile(r"#{1,2}(?:\s|$)")
+MANUAL = "### Manual steps"
+APPLIED = "### Applied steps"
+APPLIED_STEP = re.compile(r"- (allow|gitignore) `([^`]*)`")
 
 
+@dataclass
 class Entry:
-    def __init__(self, number):
-        self.number = number
-        self.manual = []  # [step text]
-        self.applied = []  # [(kind, value)]
-        self.errors = []  # [malformed line in ### Applied steps]
-
-
-class ChangelogError(ValueError):
-    pass
+    """One changelog entry: applied steps are (kind, value), malformed the raw lines."""
+    pr: int
+    manual: list = field(default_factory=list)
+    applied: list = field(default_factory=list)
+    malformed: list = field(default_factory=list)
 
 
 def valid_value(value):
-    return value == value.strip() and not any(unicodedata.category(c) == "Cc" for c in value)
+    return (value != "" and value == value.strip() and "`" not in value
+            and not any(unicodedata.category(c) == "Cc" for c in value))
 
 
 def parse(text):
-    """The entries of CHANGELOG.md `text`, in file order: [Entry]."""
-    entries, entry, section, bullet = [], None, None, False
-    for line in text.splitlines():
-        heading = re.match(r"## #(\d+)\b", line)
-        if heading:
-            entry = Entry(int(heading.group(1)))
-            entries.append(entry)
-            section, bullet = None, False
-        elif line.startswith("## "):
-            entry, section, bullet = None, None, False
-        elif line.startswith("###"):
-            title = line.strip()
-            section = title if entry is not None and title in ("### Manual steps", "### Applied steps") else None
-            bullet = False
-        elif section is None or not line.strip():
+    """The entries of a changelog's text, in file order."""
+    entries = []
+    entry = None
+    section = None
+    for line in text.split("\n"):
+        if line.endswith("\r"):
+            line = line[:-1]
+        if line.startswith("#"):
+            section = None
+            match = ENTRY.match(line)
+            if match:
+                entry = Entry(int(match.group(1)))
+                entries.append(entry)
+            elif TOP_HEADING.match(line):
+                entry = None
+            elif entry is not None and line.rstrip() == MANUAL:
+                section = "manual"
+            elif entry is not None and line.rstrip() == APPLIED:
+                section = "applied"
             continue
-        elif section == "### Applied steps":
-            step = APPLIED.fullmatch(line)
-            if step and valid_value(step.group(2)):
-                entry.applied.append((step.group(1), step.group(2)))
+        if section == "manual":
+            if line.startswith("- "):
+                entry.manual.append(line[2:].strip())
+            elif (line.startswith("  ") and not line.startswith("   ")
+                  and line.strip() and entry.manual):
+                entry.manual[-1] = f"{entry.manual[-1]} {line.strip()}"
+        elif section == "applied" and line.strip():
+            match = APPLIED_STEP.fullmatch(line)
+            if match and valid_value(match.group(2)):
+                entry.applied.append((match.group(1), match.group(2)))
             else:
-                entry.errors.append(line)
-        elif line.startswith("- "):
-            entry.manual.append(line[2:].strip())
-            bullet = True
-        elif bullet and line.startswith("  "):
-            entry.manual[-1] += " " + line.strip()
-        else:
-            bullet = False
+                entry.malformed.append(line)
     return entries
 
 
-def new_entries(old_text, new_text):
-    """The entries of `new_text` whose PR number `old_text` lacks, in the new file's order. None counts as empty."""
-    old = {entry.number for entry in parse(old_text or "")}
-    return [entry for entry in parse(new_text or "") if entry.number not in old]
-
-
-def applied_steps(entries):
-    """[(PR number, kind, value)] of `entries`, oldest entry first (the file is newest first), in bullet order.
-
-    Raises ChangelogError naming the PR number and the line of the first malformed step."""
-    for entry in entries:
-        if entry.errors:
-            raise ChangelogError(f"malformed applied step in #{entry.number}: {entry.errors[0]!r}")
-    return [(entry.number, kind, value) for entry in reversed(entries) for kind, value in entry.applied]
+def new_entries(entries, base_entries):
+    """The entries whose PR number the base's entries lack; a base of None has none."""
+    if base_entries is None:
+        return list(entries)
+    known = {entry.pr for entry in base_entries}
+    return [entry for entry in entries if entry.pr not in known]

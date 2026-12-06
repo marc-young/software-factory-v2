@@ -1,31 +1,30 @@
 # AGENTS.md
 
-This repository rebuilds the software factory from its specifications. Read
-these before any change:
+This repository is the software factory: the source that projects install,
+and a project the factory builds itself. Read these before any change:
 
 1. [`.specify/memory/constitution.md`](.specify/memory/constitution.md): the
    principles. They override everything else.
 2. [`specs/README.md`](specs/README.md): the index, the glossary and the build
    order.
 3. The spec and user story your issue names.
-4. [`REBUILD.md`](REBUILD.md): why the product lives in `product/`.
 
 ## Layout
 
-- `specs/`, `.specify/`, `REBUILD.md`, `bootstrap/`: the specification. Jobs
-  don't change these unless an issue asks for a spec change.
-- `product/`: the new factory, built by jobs. Its host-loaded files (agent
-  definitions, the `/factory` skill, permission settings) go in
-  `product/claude/`, **not** `product/.claude/`, until promotion. Once the host
-  adapter exists (spec 024), they are rendered from the portable definitions
-  into `product/claude/`, never edited by hand.
-- Root `.claude/` and `factory/`: the **scaffold**, the factory doing the
-  building. Never change it in a job, and never use it as a source for
-  product code.
+- `specs/`, `.specify/`: the specification. Jobs don't change these unless an
+  issue asks for a spec change. `REBUILD.md` and `bootstrap/` record how the
+  factory was rebuilt from the specs; they are history, not instructions.
+- `factory/`: the shipped factory (tools in `factory/bin/`, portable agent
+  definitions in `factory/agents/`, host adapters in `factory/hosts/`, the
+  dashboard, the shipped config and the manifest), plus this project's own
+  files (`factory/checks.sh`, `factory/config.local.json`, `factory/local/`).
+- `.claude/`: host-loaded files (agent definitions, the `/factory` skill,
+  permission settings), rendered from the portable definitions by the host
+  adapter (spec 024). Never edit them by hand: edit the definition and render.
+- `tests/`, `evals/`, `docs/decisions/`: the tests, the reviewer evals and the
+  decision records. None of them ship.
 
 ## Stack
-
-<!-- Filled in by a human before the first job (REBUILD.md step 0). -->
 
 - Language and minimum version: Python 3.10, standard library only. No
   third-party packages, at run time or in tests. Shell glue is POSIX sh (Git
@@ -35,13 +34,13 @@ these before any change:
 - No bytecode (constitution XII): every Python entry point sets
   `sys.dont_write_bytecode = True` before its first local import, and every
   command below runs Python with `-B`.
-- Tests: `unittest`, run from `product/` (tests import as `tests.<module>`):
-  - All: `cd product && python3 -B -m unittest discover -s tests -t .`
-  - One module: `cd product && python3 -B -m unittest tests.test_ledger`
-  - One test: `cd product && python3 -B -m unittest tests.test_ledger.LedgerTest.test_refuses_illegal_move`
+- Tests: `unittest`, run from the repository root (tests import as `tests.<module>`):
+  - All: `python3 -B -m unittest discover -s tests -t .`
+  - One module: `python3 -B -m unittest tests.test_ledger`
+  - One test: `python3 -B -m unittest tests.test_ledger.LedgerTest.test_refuses_illegal_move`
 - Lint / format: no installed linter. `factory/checks.sh` compiles every
-  `product/` Python file in memory, so a syntax error fails the gate. Format
-  as PEP 8, 4-space indent. `ruff check product` is fine locally, but it is
+  Python file in memory, so a syntax error fails the gate. Format
+  as PEP 8, 4-space indent. `ruff check factory tests evals` is fine locally, but it is
   never a check, because the gate needs nothing beyond the runtime.
 - Dashboard: served as static files, for example
   `python3 -m http.server <port> --directory <dir>`
@@ -53,94 +52,94 @@ Nothing to install. You need Python 3.10 or later, git and `gh` on `PATH`.
 ## Validation
 
 `bash factory/checks.sh`: the same checks the gate runs. They run
-`product/`'s tests and the product's definition checks.
+the tests, which include the definition checks.
 
 Host-loaded files are rendered from the portable definitions with
-`python3 -B product/factory/bin/factory_render.py --target product/claude`;
-the freshness check (`--check`) runs in the product tests.
+`python3 -B factory/bin/factory_render.py` (into `.claude/`);
+the freshness check (`--check`) runs in the tests.
 
 The host adapter conformance suite checks every adapter in
-`product/factory/hosts/` and the test-only fixture adapter in
-`product/tests/fixtures/hosts/` (declarations, render, run log, limits), with
-`cd product && python3 -B -m unittest tests.test_host_conformance`; a new
+`factory/hosts/` and the test-only fixture adapter in
+`tests/fixtures/hosts/` (declarations, render, run log, limits), with
+`python3 -B -m unittest tests.test_host_conformance`; a new
 adapter must pass it.
 The host-terms check fails on any host term of the active adapter in a core
-file (everything under `product/factory/bin/`, `product/factory/agents/` and
-`product/tests/`, plus `product/factory/dashboard.html`; never the adapters,
+file (everything under `factory/bin/`, `factory/agents/` and
+`tests/`, plus `factory/dashboard.html`; never the adapters,
 the rendered files, the shipped config, the manifest, docs or evals), with
-`cd product && python3 -B -m unittest tests.test_host_terms`.
+`python3 -B -m unittest tests.test_host_terms`.
 
-The product tests also check every portable agent definition against the agent
-contract in `product/factory/bin/factory_contract.py`. Run that check on its
-own with `python3 -B product/factory/bin/factory_contract.py`.
+The tests also check every portable agent definition against the agent
+contract in `factory/bin/factory_contract.py`. Run that check on its
+own with `python3 -B factory/bin/factory_contract.py`.
 
-The orchestrator's portable definition is `product/factory/agents/factory.md`,
-rendered to `product/claude/skills/factory/SKILL.md`; its rules are checked by
+The orchestrator's portable definition is `factory/agents/factory.md`,
+rendered to `.claude/skills/factory/SKILL.md`; its rules are checked by
 `tests.test_orchestrator`.
 
-The shipping manifest `product/factory/manifest.txt` lists every shipped file
-by its installed path (`.claude/...`, `factory/...`). Its test,
+The shipping manifest `factory/manifest.txt` lists every shipped file by its
+installed path (`.claude/...`, `factory/...`), which is also its path here. Its test,
 `tests.test_manifest`, fails when a listed file is missing, a shipped file is
 not listed, a never-shipped file is listed or an entry is unsafe.
 
-Reviewer eval cases (never shipped) live in `product/evals/reviewers/`, one
-folder per case; the author guide is `product/evals/README.md`. The validator
-`product/evals/bin/eval_cases.py` checks every case's `case.json` and that its
+Reviewer eval cases (never shipped) live in `evals/reviewers/`, one
+folder per case; the author guide is `evals/README.md`. The validator
+`evals/bin/eval_cases.py` checks every case's `case.json` and that its
 patch applies at its base, with
-`cd product && python3 -B -m unittest tests.test_eval_cases`.
-The eval tool `python3 -B product/evals/bin/eval_prepare.py <case> [<reviewer>] | --list | --clean`
+`python3 -B -m unittest tests.test_eval_cases`.
+The eval tool `python3 -B evals/bin/eval_prepare.py <case> [<reviewer>] | --list | --clean`
 prepares a case for the reviewers in a fake main checkout under an eval root in
 the system temp folder, lists the cases or removes every prepared case; its
-tests are `cd product && python3 -B -m unittest tests.test_eval_prepare`.
+tests are `python3 -B -m unittest tests.test_eval_prepare`.
 
-The grading tool `python3 -B product/evals/bin/eval_grade.py [--save]` grades
+The grading tool `python3 -B evals/bin/eval_grade.py [--save]` grades
 the saved reviews of the prepared cases by keyword matching only (no model
 call), prints one row per case and reviewer and one summary row per reviewer
 and model with cost from the host adapter's run log, compares each summary
-row with the baseline `product/evals/reviewers/baseline.json`, and with
+row with the baseline `evals/reviewers/baseline.json`, and with
 `--save` rewrites that baseline; its tests are
-`cd product && python3 -B -m unittest tests.test_eval_grade`.
+`python3 -B -m unittest tests.test_eval_grade`.
 
-The dashboard is one static page, `product/factory/dashboard.html`. To view
-the board with the fixture jobs, copy `product/factory/dashboard.html`,
-`product/tests/fixtures/dashboard/jobs/` and
-`product/tests/fixtures/dashboard/limits.json` into one temporary folder, run
+The dashboard is one static page, `factory/dashboard.html`. To view
+the board with the fixture jobs, copy `factory/dashboard.html`,
+`tests/fixtures/dashboard/jobs/` and
+`tests/fixtures/dashboard/limits.json` into one temporary folder, run
 `python3 -m http.server <port> --directory <that folder>` and open
 `/dashboard.html`. A click on a card (or Enter or Space on a focused card)
 opens the job's drawer; the fixture jobs include job and round files for
 checking it. The limits panel and the totals strip are on the board; the
 Trends view is at `/dashboard.html#trends`.
 
-The Job Ledger moves jobs: `python3 -B product/factory/bin/factory_ledger.py move <job> <stage>`.
+The Job Ledger moves jobs: `python3 -B factory/bin/factory_ledger.py move <job> <stage>`.
 After a move is saved, moves post factory comments and set labels on the forge's issue and PR.
-It refreshes a job's derived fields, its cost and its agent-run log (from the host's run records) and its Factory metrics group, and runs the project's metrics script (`factory/metrics.sh`, which must never execute, source or evaluate the job folder's agent-written files) for the project's groups, with `python3 -B product/factory/bin/factory_ledger.py sync <job>`.
-It saves a review with `python3 -B product/factory/bin/factory_ledger.py review <job> <reviewer>`, the review text on standard input.
-It saves feedback on a needs-human job and moves it back to build with `python3 -B product/factory/bin/factory_ledger.py feedback <job>`, the feedback text on standard input.
-It rejects a needs-info or needs-human job with `python3 -B product/factory/bin/factory_ledger.py reject <job>`, the reason on standard input.
-It posts the operator's answer on a needs-info job's issue, unchanged and without the factory marker, with `python3 -B product/factory/bin/factory_ledger.py answer <job>`, the answer text on standard input.
-It creates a queue-labeled issue and prints its number with `python3 -B product/factory/bin/factory_ledger.py request`, the title line and then the body on standard input.
-It prints a table of jobs with `python3 -B product/factory/bin/factory_ledger.py summary [job ...]`.
-It creates a job from an issue with `python3 -B product/factory/bin/factory_ledger.py create <issue>`.
-It removes the worktree and local branch of every terminal job with `python3 -B product/factory/bin/factory_ledger.py cleanup`.
-It prints the queue with `python3 -B product/factory/bin/factory_ledger.py queue`.
-It merges an approved job with `python3 -B product/factory/bin/factory_ledger.py merge <job>`.
-It prints a job's next action with `python3 -B product/factory/bin/factory_ledger.py next <job> [<name> [--limit]]`.
-The Router records a job's reviewers: `python3 -B product/factory/bin/factory_route.py <job>`.
-The Gate decides a round with `python3 -B product/factory/bin/factory_gate.py <job>`, and lets an update branch append upstream's `allow` applied steps to the permission settings (spec 005 US6).
+It refreshes a job's derived fields, its cost and its agent-run log (from the host's run records) and its Factory metrics group, and runs the project's metrics script (`factory/metrics.sh`, which must never execute, source or evaluate the job folder's agent-written files) for the project's groups, with `python3 -B factory/bin/factory_ledger.py sync <job>`.
+It saves a review with `python3 -B factory/bin/factory_ledger.py review <job> <reviewer>`, the review text on standard input.
+It saves feedback on a needs-human job and moves it back to build with `python3 -B factory/bin/factory_ledger.py feedback <job>`, the feedback text on standard input.
+It rejects a needs-info or needs-human job with `python3 -B factory/bin/factory_ledger.py reject <job>`, the reason on standard input.
+It posts the operator's answer on a needs-info job's issue, unchanged and without the factory marker, with `python3 -B factory/bin/factory_ledger.py answer <job>`, the answer text on standard input.
+It creates a queue-labeled issue and prints its number with `python3 -B factory/bin/factory_ledger.py request`, the title line and then the body on standard input.
+It prints a table of jobs with `python3 -B factory/bin/factory_ledger.py summary [job ...]`.
+It creates a job from an issue with `python3 -B factory/bin/factory_ledger.py create <issue>`.
+It removes the worktree and local branch of every terminal job with `python3 -B factory/bin/factory_ledger.py cleanup`.
+It prints the queue with `python3 -B factory/bin/factory_ledger.py queue`.
+It merges an approved job with `python3 -B factory/bin/factory_ledger.py merge <job>`.
+It prints a job's next action with `python3 -B factory/bin/factory_ledger.py next <job> [<name> [--limit]]`.
+The Router records a job's reviewers: `python3 -B factory/bin/factory_route.py <job>`.
+The Gate decides a round with `python3 -B factory/bin/factory_gate.py <job>`, and lets an update branch append upstream's `allow` applied steps to the permission settings (spec 005 US6).
 The Gate reruns failing tests the checks name through the main checkout's `factory/rerun.sh` (spec 005 US5).
-Health flags failures that repeat across the last jobs' agent-run logs and round files (a `PATTERN` line per flagged who and kind, else `HEALTH: OK`; `--last N` sets the window, `--json` prints every row, `--all` ignores merged fixes; `--diagnose` prints, per flagged row, a `DIAGNOSE <name> <path>` line and the diagnostician's prompt line, or a `SKIP` line, and skips rows with an open proposal and rows past the free proposal slots), reading files only, except that `--diagnose` reads the forge's open proposals for that, with `python3 -B product/factory/bin/factory_health.py [--last N] [--json | --diagnose] [--all]`.
-The diagnostician (`product/factory/agents/diagnostician.md`) writes one diagnosis per flagged pattern to `factory/health/diagnoses/`, and `/factory diagnose` spawns it per flagged pattern.
-The diagnosis tool checks a diagnosis and files or applies its fix, and checks applied local rules against their predictions, with `python3 -B product/factory/bin/factory_diagnosis.py proposals | propose <diagnosis> | propose-upstream <diagnosis> | apply <diagnosis> [--yes] | mode <diagnosis> | rules`: `proposals` lists the open `factory:proposed` issues and the free slots (`health.max_open_proposals`); `propose` files a factory-scope fix as an issue labeled only `factory:proposed`, with the pattern marker as the body's last line; `propose-upstream` (a human only, in an install) files the Root cause, Fix and Prediction upstream after confirmation; `apply` (a human only) writes a project-scope local change to `factory/config.local.json` or `factory/local/<name>.md` after a diff and confirmation, and commits it; `mode` prints `APPLY` or `MANUAL` for a project-scope diagnosis, reading only the diagnosis; `rules` (the rules report, spec 020) takes no arguments and, for each distinct `<!-- factory-rule: <id> -->` id in `factory/local/*.md`, sorted, counts its diagnosis's predicted who and kind over every job with an agent-run log, only activity later than the committer time of the oldest commit that added the marker under `factory/local/`, and prints `RULE  <id>  <who> <kind>  <before> -> <now> (<failures>/<runs>)  target <t>  <status>` (`ok`, `missed` or `too-few-runs`; `-` as `<now>` with no runs), or `RULE  <id>  no-diagnosis`, `no-prediction` or `uncommitted`, or `RULES: none` with no marker, reading files and running git only, never the forge. Factory-scope fixes (filed issues) aren't checked by the rules report yet.
-The finish nudge runs the checks fast for a builder about to finish with `python3 -B product/factory/bin/factory_nudge.py <job> [--again]`.
-The limits recorder merges neutral usage-limit windows (JSON on standard input) into `product/factory/limits.json` and prints the status line: `python3 -B product/factory/bin/factory_limits.py < windows.json`.
-The resume planner reads that snapshot and prints when the orchestrator should book its next `/factory run` (`<cron>\t<local time>\t<reason>`: a long window at 95% or more resets, else the short window resets, plus 3 minutes, else now plus 5 hours), with `python3 -B product/factory/bin/factory_resume.py`.
-The adapter's finish hook, `product/factory/hosts/claude-code/finish_hook.py`, is what the rendered builder's finish hook runs: it reads the host's hook input on standard input, takes the job id from the builder's first prompt and calls the finish nudge.
-The adapter's limits recorder translates the host's status-line JSON (standard input) into neutral windows for the limits recorder and prints its status line: `python3 -B product/factory/hosts/claude-code/limits_status.py < status.json`.
-The render also copies the adapter's permission settings (`product/factory/hosts/claude-code/settings.json`) to `<target>/settings.json`, so `product/claude/settings.json` is rendered too.
-The updater merges a newer upstream factory into the project on a local branch `factory-update/<short>`, one status line per shipped file, makes the applied steps of the upstream changelog's new entries in the same commit and prints their manual steps and local-rule reminders, with `python3 -B product/factory/bin/factory_update.py [--ref REF] [--from URL] [--base SHA] [--check [--force]] [--pr]`; it first fetches `base_branch` from `origin` and refuses ("pull first") when HEAD is behind it. `--pr` then pushes the branch and opens a PR to the branch it started on. `--check` changes no file: it files the issue `Update the factory from software-factory` (no label) when upstream is newer than the pin committed on `origin/<base_branch>` and no such issue is open or closed for the same new commit, and skips when `factory/update.off` exists unless `--force`.
-The install guide `product/factory/INSTALL.md` (installed as `factory/INSTALL.md`) walks an installing agent through Check, Copy, Adapt, Verify and Hand over, and carries the shipped/project-owned rules and the checks, rerun and changelog contracts; the adapter's host-specific steps are in `product/factory/hosts/claude-code/install.md`. Its Copy step is the install tool, which fetches one upstream commit into the project, copies every manifest path from it unchanged (staged with its mode), merges the shipped allowlist into an existing permission settings file, adds a failing placeholder `factory/checks.sh` and writes the pin `factory/UPSTREAM` last; it prints `clash <path>` and exits 1 when a shipped path, the checks script or the pin exists, and refuses unsafe entries with exit 2, writing nothing either way: run `python3 -B product/factory/bin/factory_install.py [--from URL] [--ref REF]` from the project root.
-The changelog parser `product/factory/bin/factory_changelog.py` turns changelog text into entries (PR number, manual steps, applied steps, malformed applied-step lines) for the updater; it does no I/O.
-The unattended runner, which the OS scheduler starts, runs one headless `/factory run` through the active adapter's declared headless command (H13) under the lock `factory/logs/unattended.lock`, logging to a new `factory/logs/unattended-<YYYYMMDD-HHMMSS>.log`; it exits 0 without a run when the restart off-switch `factory/resume.off` exists, pulls `base_branch` fast-forward only first, and `FACTORY_HOST_CLI` replaces the host CLI program (the test seam), with `python3 -B product/factory/bin/factory_unattended.py`.
+Health flags failures that repeat across the last jobs' agent-run logs and round files (a `PATTERN` line per flagged who and kind, else `HEALTH: OK`; `--last N` sets the window, `--json` prints every row, `--all` ignores merged fixes; `--diagnose` prints, per flagged row, a `DIAGNOSE <name> <path>` line and the diagnostician's prompt line, or a `SKIP` line, and skips rows with an open proposal and rows past the free proposal slots), reading files only, except that `--diagnose` reads the forge's open proposals for that, with `python3 -B factory/bin/factory_health.py [--last N] [--json | --diagnose] [--all]`.
+The diagnostician (`factory/agents/diagnostician.md`) writes one diagnosis per flagged pattern to `factory/health/diagnoses/`, and `/factory diagnose` spawns it per flagged pattern.
+The diagnosis tool checks a diagnosis and files or applies its fix, and checks applied local rules against their predictions, with `python3 -B factory/bin/factory_diagnosis.py proposals | propose <diagnosis> | propose-upstream <diagnosis> | apply <diagnosis> [--yes] | mode <diagnosis> | rules`: `proposals` lists the open `factory:proposed` issues and the free slots (`health.max_open_proposals`); `propose` files a factory-scope fix as an issue labeled only `factory:proposed`, with the pattern marker as the body's last line; `propose-upstream` (a human only, in an install) files the Root cause, Fix and Prediction upstream after confirmation; `apply` (a human only) writes a project-scope local change to `factory/config.local.json` or `factory/local/<name>.md` after a diff and confirmation, and commits it; `mode` prints `APPLY` or `MANUAL` for a project-scope diagnosis, reading only the diagnosis; `rules` (the rules report, spec 020) takes no arguments and, for each distinct `<!-- factory-rule: <id> -->` id in `factory/local/*.md`, sorted, counts its diagnosis's predicted who and kind over every job with an agent-run log, only activity later than the committer time of the oldest commit that added the marker under `factory/local/`, and prints `RULE  <id>  <who> <kind>  <before> -> <now> (<failures>/<runs>)  target <t>  <status>` (`ok`, `missed` or `too-few-runs`; `-` as `<now>` with no runs), or `RULE  <id>  no-diagnosis`, `no-prediction` or `uncommitted`, or `RULES: none` with no marker, reading files and running git only, never the forge. Factory-scope fixes (filed issues) aren't checked by the rules report yet.
+The finish nudge runs the checks fast for a builder about to finish with `python3 -B factory/bin/factory_nudge.py <job> [--again]`.
+The limits recorder merges neutral usage-limit windows (JSON on standard input) into `factory/limits.json` and prints the status line: `python3 -B factory/bin/factory_limits.py < windows.json`.
+The resume planner reads that snapshot and prints when the orchestrator should book its next `/factory run` (`<cron>\t<local time>\t<reason>`: a long window at 95% or more resets, else the short window resets, plus 3 minutes, else now plus 5 hours), with `python3 -B factory/bin/factory_resume.py`.
+The adapter's finish hook, `factory/hosts/claude-code/finish_hook.py`, is what the rendered builder's finish hook runs: it reads the host's hook input on standard input, takes the job id from the builder's first prompt and calls the finish nudge.
+The adapter's limits recorder translates the host's status-line JSON (standard input) into neutral windows for the limits recorder and prints its status line: `python3 -B factory/hosts/claude-code/limits_status.py < status.json`.
+The render also copies the adapter's permission settings (`factory/hosts/claude-code/settings.json`) to `<target>/settings.json`, so `.claude/settings.json` is rendered too.
+The updater merges a newer upstream factory into the project on a local branch `factory-update/<short>`, one status line per shipped file, makes the applied steps of the upstream changelog's new entries in the same commit and prints their manual steps and local-rule reminders, with `python3 -B factory/bin/factory_update.py [--ref REF] [--from URL] [--base SHA] [--check [--force]] [--pr]`; it first fetches `base_branch` from `origin` and refuses ("pull first") when HEAD is behind it. `--pr` then pushes the branch and opens a PR to the branch it started on. `--check` changes no file: it files the issue `Update the factory from software-factory` (no label) when upstream is newer than the pin committed on `origin/<base_branch>` and no such issue is open or closed for the same new commit, and skips when `factory/update.off` exists unless `--force`.
+The install guide `factory/INSTALL.md` (shipped at the same path) walks an installing agent through Check, Copy, Adapt, Verify and Hand over, and carries the shipped/project-owned rules and the checks, rerun and changelog contracts; the adapter's host-specific steps are in `factory/hosts/claude-code/install.md`. Its Copy step is the install tool, which fetches one upstream commit into the project, copies every manifest path from it unchanged (staged with its mode), merges the shipped allowlist into an existing permission settings file, adds a failing placeholder `factory/checks.sh` and writes the pin `factory/UPSTREAM` last; it prints `clash <path>` and exits 1 when a shipped path, the checks script or the pin exists, and refuses unsafe entries with exit 2, writing nothing either way: run `python3 -B factory/bin/factory_install.py [--from URL] [--ref REF]` from the project root.
+The changelog parser `factory/bin/factory_changelog.py` turns changelog text into entries (PR number, manual steps, applied steps, malformed applied-step lines) for the updater; it does no I/O.
+The unattended runner, which the OS scheduler starts, runs one headless `/factory run` through the active adapter's declared headless command (H13) under the lock `factory/logs/unattended.lock`, logging to a new `factory/logs/unattended-<YYYYMMDD-HHMMSS>.log`; it exits 0 without a run when the restart off-switch `factory/resume.off` exists, pulls `base_branch` fast-forward only first, and `FACTORY_HOST_CLI` replaces the host CLI program (the test seam), with `python3 -B factory/bin/factory_unattended.py`.
 
 ## Conventions
 
@@ -164,7 +163,7 @@ The unattended runner, which the OS scheduler starts, runs one headless `/factor
   anything else. Head a new entry `## #PRNUM: <title>`; the factory numbers it
   when it opens the PR (spec 021 FR-009).
 - When an implementation decision isn't settled by the specs or this file,
-  record it in `product/docs/decisions/NNNN-<slug>.md` (context, decision,
+  record it in `docs/decisions/NNNN-<slug>.md` (context, decision,
   consequences), and list it in your build report. `NNNN` is the number of
   the issue your job builds, padded to four digits (issue #7 →
   `0007-<slug>.md`), never "the next free number": jobs run side by side, so
@@ -175,7 +174,8 @@ The unattended runner, which the OS scheduler starts, runs one headless `/factor
 
 `/factory run` builds every open GitHub issue labeled `factory` through
 intake → spec → build → gate → review → approve, one PR per issue. State is in
-`factory/jobs/` (gitignored), and `factory/bin/job` is its only writer. Checks:
+`factory/jobs/` (gitignored), and the Job Ledger
+(`factory/bin/factory_ledger.py`) is its only writer. Checks:
 `factory/checks.sh`. Dashboard: `cd factory && python3 -m http.server`, then
 open http://localhost:8000/dashboard.html.
 

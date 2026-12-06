@@ -1,5 +1,9 @@
 # Rebuilding the factory from its specs
 
+> **Status: promoted.** Steps 0 to 6 are done: `product/` is now the repo
+> root, and this file is history. What remains is the smoke test (step 6.4)
+> and the parity check (step 7).
+
 How to have the current software factory build a new factory from the
 specifications in [`specs/`](specs/README.md), one issue at a time, and then
 hand over to it.
