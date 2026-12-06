@@ -61,7 +61,7 @@ class InstallGuideTest(unittest.TestCase):
         self.assertEqual(list(STEPS), titles)
 
     def test_points_to_the_adapter_install_notes(self):
-        self.assertIn("factory/hosts/<host>/notes/install.md", self.text)
+        self.assertIn("factory/hosts/<host>/install.md", self.text)
 
     def test_us1_1_check_names_each_prerequisite(self):
         self.assert_names(

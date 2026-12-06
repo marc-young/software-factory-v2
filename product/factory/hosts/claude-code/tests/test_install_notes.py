@@ -1,6 +1,6 @@
 """Conformance tests for the Claude Code install notes (spec 022 US1.5, 024 FR-009).
 
-notes/install.md holds this adapter's specifics for the install guide
+install.md holds this adapter's specifics for the install guide
 factory/INSTALL.md. The tests only read the notes, the adapter's declarations
 and its limits recorder's file name.
 """
@@ -15,7 +15,7 @@ from pathlib import Path
 
 ADAPTER_DIR = Path(__file__).resolve().parent.parent
 DECLARATIONS = json.loads((ADAPTER_DIR / "adapter.json").read_text(encoding="utf-8"))
-NOTES = ADAPTER_DIR / "notes" / "install.md"
+NOTES = ADAPTER_DIR / "install.md"
 RENDER = DECLARATIONS["render"]
 PERMISSIONS = f"{RENDER['host_folder']}/{RENDER['permissions_path']}"
 SKIP_FLAGS = ("--dangerously-skip-permissions", "--permission-mode", "bypassPermissions",

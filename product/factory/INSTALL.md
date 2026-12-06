@@ -6,7 +6,7 @@ agent follows the five steps below in order: Check, Copy, Adapt, Verify and
 Hand over. Stop and ask the user whenever a step says so.
 
 The steps that depend on the host are in the active host adapter's install
-notes, `factory/hosts/<host>/notes/install.md`, where `<host>` is the `host`
+notes, `factory/hosts/<host>/install.md`, where `<host>` is the `host`
 named in `factory/config.json`. Follow them alongside this guide.
 
 ## Check
