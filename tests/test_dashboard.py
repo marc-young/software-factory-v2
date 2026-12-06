@@ -88,6 +88,47 @@ EXTERNAL_REFS = [
     re.compile(r"<link\b", re.I),
 ]
 
+# Dark mode (issue #125): the light palette as it was before dark mode, plus the
+# three colors that moved into it, and the dark palette's blocks.
+LIGHT_PALETTE = {
+    "--bg": "#f4f5f7",
+    "--panel": "#e9ebef",
+    "--card": "#ffffff",
+    "--text": "#1d2330",
+    "--muted": "#5b6475",
+    "--line": "#d3d7de",
+    "--accent": "#2457c5",
+    "--pass": "#1e7b3a",
+    "--pass-bg": "#e3f4e8",
+    "--fail": "#b3261e",
+    "--fail-bg": "#fbe5e3",
+    "--changes": "#8a5a00",
+    "--changes-bg": "#fdf0d5",
+    "--pending": "#1f5fa8",
+    "--pending-bg": "#e2edfa",
+    "--waiting": "#4f5663",
+    "--waiting-bg": "#eceef1",
+    "--invalid": "#6b2d8f",
+    "--invalid-bg": "#f1e6f8",
+}
+MOVED_COLORS = {
+    "--on-fail": "#fff",
+    "--backdrop": "rgba(29, 35, 48, 0.45)",
+    "--shadow": "rgba(0, 0, 0, 0.2)",
+}
+STYLE = re.compile(r"<style>(.*?)</style>", re.S)
+LIGHT_ROOT = re.compile(r":root\s*\{([^}]*)\}")
+DARK_ROOT = re.compile(r':root\[data-theme="dark"\]\s*\{([^}]*)\}')
+SYSTEM_DARK_ROOT = re.compile(r':root:not\(\[data-theme="light"\]\)\s*\{([^}]*)\}')
+DECLARATION = re.compile(r"([\w-]+)\s*:\s*([^;]+);")
+COLOR = re.compile(r"#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(", re.I)
+# WCAG AA for normal text: each (foreground, background) pair in the dark palette.
+CONTRAST_PAIRS = (
+    [(name, name + "-bg") for name in ("pass", "fail", "changes", "pending", "waiting", "invalid")]
+    + [(fore, back) for fore in ("text", "muted") for back in ("bg", "panel", "card")]
+    + [("accent", "bg"), ("accent", "card"), ("on-fail", "fail")]
+)
+
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
@@ -149,6 +190,27 @@ def media_block(page, query):
         if depth == 0:
             return page[match.end():i]
     return None
+
+
+def declarations(block):
+    """{property: value} of a CSS declaration block's text."""
+    return {name: value.strip() for name, value in DECLARATION.findall(block)}
+
+
+def luminance(color):
+    """The WCAG 2.x relative luminance of an opaque #rrggbb or #rgb color."""
+    digits = color.lstrip("#")
+    if len(digits) == 3:
+        digits = "".join(d * 2 for d in digits)
+    channels = [int(digits[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    r, g, b = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(first, second):
+    """The WCAG 2.x contrast ratio of two opaque hex colors."""
+    light, dark = sorted((luminance(first), luminance(second)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
 
 
 class DashboardTest(unittest.TestCase):
@@ -456,6 +518,78 @@ class DashboardTest(unittest.TestCase):
         self.assertTrue(any(HAZARD.search(key) for g in groups for key in g.get("breakdown", {})))
         self.assertTrue(any(HAZARD.search(who) and kind in factory_health.KINDS
                             for _, who, kind in fixture_markers()))
+
+    # Dark mode (issue #125).
+
+    def style(self):
+        match = STYLE.search(self.page)
+        self.assertIsNotNone(match, "no <style> element")
+        return match.group(1)
+
+    def palettes(self):
+        """The light :root block, the dark block and the system-dark block, as match objects."""
+        style = self.style()
+        light = LIGHT_ROOT.search(style)
+        dark = DARK_ROOT.search(style)
+        media = media_block(style, r"prefers-color-scheme:\s*dark")
+        self.assertIsNotNone(light, "no light :root block")
+        self.assertIsNotNone(dark, "no :root[data-theme=\"dark\"] block")
+        self.assertIsNotNone(media, "no prefers-color-scheme: dark media query")
+        system = SYSTEM_DARK_ROOT.search(media)
+        self.assertIsNotNone(system, "no :root:not([data-theme=\"light\"]) block in the media query")
+        return light, dark, media, system
+
+    def test_light_palette_keeps_its_values_and_holds_the_moved_colors(self):
+        light, _, _, _ = self.palettes()
+        found = declarations(light.group(1))
+        self.assertEqual(found.pop("color-scheme"), "light")
+        self.assertIn(found.pop("--on-fail"), ("#fff", "#ffffff"))
+        expected = dict(LIGHT_PALETTE, **MOVED_COLORS)
+        del expected["--on-fail"]
+        self.assertEqual(found, expected)
+
+    def test_dark_palette_is_applied_twice_with_the_same_variables(self):
+        light, dark, _, system = self.palettes()
+        dark_found = declarations(dark.group(1))
+        self.assertEqual(dark_found, declarations(system.group(1)))
+        self.assertEqual(dark_found.pop("color-scheme"), "dark")
+        light_names = set(declarations(light.group(1))) - {"color-scheme"}
+        self.assertEqual(set(dark_found), light_names)
+
+    def test_dark_palette_pairs_meet_aa_contrast(self):
+        _, dark, _, _ = self.palettes()
+        found = declarations(dark.group(1))
+        for fore, back in CONTRAST_PAIRS:
+            first, second = found[f"--{fore}"], found[f"--{back}"]
+            for color in (first, second):
+                self.assertRegex(color, r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$", f"{fore} on {back}")
+            self.assertGreaterEqual(contrast(first, second), 4.5, f"{fore} on {back}")
+
+    def test_style_has_no_color_outside_the_palettes(self):
+        style = self.style()
+        light, dark, media, _ = self.palettes()
+        for text in (light.group(0), dark.group(0), media):
+            style = style.replace(text, "", 1)
+        found = COLOR.search(style)
+        self.assertIsNone(found, found and found.group(0))
+
+    def test_header_has_a_labeled_theme_select(self):
+        header = re.search(r'<header class="top" id="top">(.*?)</header>', self.page, re.S)
+        self.assertIsNotNone(header, "no header")
+        self.assertRegex(header.group(1), r'<label for="theme">Theme</label>')
+        select = re.search(r'<select id="theme">(.*?)</select>', header.group(1), re.S)
+        self.assertIsNotNone(select, "no theme select in the header")
+        options = re.findall(r'<option value="([^"]*)">([^<]*)</option>', select.group(1))
+        self.assertEqual(options, [("system", "System"), ("light", "Light"), ("dark", "Dark")])
+
+    def test_main_script_applies_and_stores_the_theme(self):
+        script = MAIN_SCRIPT.search(self.page).group(1)
+        self.assertIn('"factory-dashboard-theme"', script)
+        self.assertRegex(script, r"\blocalStorage\.getItem\(")
+        self.assertRegex(script, r"\blocalStorage\.setItem\(")
+        self.assertRegex(script, r"\btry\s*\{")
+        self.assertRegex(script, r"\.dataset\.theme\b|setAttribute\(\s*[\"']data-theme[\"']")
+        self.assertRegex(script, r"removeAttribute\(\s*[\"']data-theme[\"']|delete [\w.]+\.dataset\.theme")
 
 
 if __name__ == "__main__":
