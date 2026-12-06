@@ -24,10 +24,11 @@ two new allowlist entries need a changelog entry.
    folder (`product/factory/INSTALL.md`).
 3. **Host-specific steps go in the adapter.** AGENTS.md and constitution XIII
    forbid host names outside the adapter folder, so the guide points to
-   `factory/hosts/<host>/notes/install.md`. This adapter's notes name the
+   `factory/hosts/<host>/install.md`. This adapter's notes name the
    permission settings file, the agent guide files, the status line and the
-   headless command. Notes are only rendered for roles with a definition, and
-   there is no `install` role, so the file is never rendered.
+   headless command. They sit beside `adapter.json`, not in `notes/`: the
+   conformance suite (024 US5) requires every file in the notes folder to be
+   a render note for a portable definition, and there is no `install` role.
 4. **Only the shipped config is read.** The tool takes the host folder and the
    permission settings path from the adapter that the `config.json` next to
    it names. It never reads a `config.local.json` in the source clone, which
