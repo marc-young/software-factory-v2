@@ -5,7 +5,7 @@
 > and the parity check (step 7).
 >
 > The `bootstrap/` folder this file links to has been removed. Restore it from
-> git history with `git checkout 31fedaa -- bootstrap` to follow these steps.
+> git history with `git checkout 1827307 -- bootstrap` to follow these steps.
 
 How to have the current software factory build a new factory from the
 specifications in [`specs/`](specs/README.md), one issue at a time, and then
