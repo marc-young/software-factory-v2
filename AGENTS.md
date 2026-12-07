@@ -12,8 +12,8 @@ and a project the factory builds itself. Read these before any change:
 ## Layout
 
 - `specs/`, `.specify/`: the specification. Jobs don't change these unless an
-  issue asks for a spec change. `REBUILD.md` and `bootstrap/` record how the
-  factory was rebuilt from the specs; they are history, not instructions.
+  issue asks for a spec change. `REBUILD.md` records how the factory was
+  rebuilt from the specs; it is history, not instructions.
 - `factory/`: the shipped factory (tools in `factory/bin/`, portable agent
   definitions in `factory/agents/`, host adapters in `factory/hosts/`, the
   dashboard, the shipped config and the manifest), plus this project's own
