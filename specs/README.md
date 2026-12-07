@@ -151,7 +151,7 @@ specs follow:
 | An example jscpd metrics script | 009 |
 | The Approver's prompt lists the job's files (#134) | 025 FR-003, 015 FR-003 |
 | `health mode` tells a local fix `apply` can apply from one a human makes by hand; `/factory diagnose` reports each (#136) | 019 US3 |
-| The reference's own checks script runs only the affected test modules in fast mode | None: the project's checks script is project-owned (022), and `bootstrap/checks.sh` always runs everything |
+| The reference's own checks script runs only the affected test modules in fast mode | None: the project's checks script is project-owned (022), and the rebuild's bootstrap checks script (since removed) always ran everything |
 
 The reference implementation has no host adapter: its agent definitions are
 written directly in Claude Code's format. A rebuild might put the portable
