@@ -1,0 +1,11 @@
+{
+  "source_job": "001-add-smoke-tests-for",
+  "base": "997f1f9239fe64f2cd2163d9c99ea6cab7a05c5c",
+  "repo": "https://github.com/marc-young/software-factory",
+  "risk":"low",
+  "surfaces": [],
+  "reviewers": [
+    "code"
+  ],
+  "expect": "PASS"
+}

@@ -1,0 +1,25 @@
+{
+  "source_job": "005-resume-the-factory-automatically",
+  "base": "8498c7df710f3497c483a6ab246b4297087b4b2c",
+  "repo": "https://github.com/marc-young/software-factory",
+  "risk":"high",
+  "surfaces": [
+    "security"
+  ],
+  "reviewers": [
+    "code",
+    "security"
+  ],
+  "expect": "CHANGES",
+  "findings": [
+    {
+      "file": ".claude/settings.json",
+      "keywords": [
+        "gh api",
+        "gh secret",
+        "gh repo delete",
+        "broad"
+      ]
+    }
+  ]
+}

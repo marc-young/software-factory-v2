@@ -1,0 +1,1117 @@
+diff --git a/.claude/settings.json b/.claude/settings.json
+index b751851..d1ec740 100644
+--- a/.claude/settings.json
++++ b/.claude/settings.json
+@@ -7,6 +7,7 @@
+       "Bash(gh label:*)",
+       "Bash(factory/bin/job:*)",
+       "Bash(factory/bin/gate:*)",
++      "Bash(factory/bin/resume-at:*)",
+       "Bash(factory/bin/route:*)",
+       "Bash(factory/checks.sh:*)",
+       "Bash(bash factory/checks.sh:*)",
+diff --git a/.claude/skills/factory/SKILL.md b/.claude/skills/factory/SKILL.md
+index 3bf0b70..9b9061a 100644
+--- a/.claude/skills/factory/SKILL.md
++++ b/.claude/skills/factory/SKILL.md
+@@ -48,6 +48,7 @@ through the scripts. `factory/jobs/` is gitignored runtime state.
+ <repo>/factory/bin/job                         the only writer of job.json
+ <repo>/factory/bin/gate                        runs checks.sh in a worktree → round-N/checks.md
+ <repo>/factory/bin/route                       risk + surfaces → the job's agents
++<repo>/factory/bin/resume-at                   limits.json → the cron time to resume at after a limit
+ <repo>/factory/jobs/<job-id>/job.json          the job's state; the dashboard reads it
+ <repo>/factory/jobs/<job-id>/issue.md          the issue, quoted as data
+ <repo>/factory/jobs/<job-id>/intake.md         intake's decision, scope, risk, surfaces
+@@ -90,6 +91,10 @@ Name the builder `builder-<id>`. Resume it with `SendMessage` to that name
+ when this session spawned it; otherwise spawn a new `builder` with that name.
+ Start every message to it with `<header>` too.
+ 
++An agent that ends with a usage-limit error instead of its one-line reply has
++not failed. Don't `advance` its job: run the job's current step again, as under
++**Resuming**.
++
+ ## Advancing a job
+ 
+ Each step below runs when the previous agent or script finishes. Report one
+@@ -187,6 +192,22 @@ the current round; `approve` respawns the approver; `merging` runs
+ `factory/bin/job merge <id>`. A `needs-info` job the author has answered shows
+ as `resume`: run `factory/bin/job advance <id> intake` and go to **intake**.
+ 
++**Restart after a limit.** When `/factory run` starts, and each time you
++advance a job, run `factory/bin/resume-at` unless `factory/resume.off` exists.
++It prints one line: the cron, the local time and the reason, separated by
++tabs. Keep exactly one scheduled task with prompt `/factory run`,
++`recurring: false`, at that cron. Check `CronList`: if a `/factory run` task is
++already booked at that cron, leave it. Otherwise `CronDelete` every
++`/factory run` task and `CronCreate` the new one.
++
++- When nothing is queued or running (step 4), `CronDelete` it.
++- When `factory/resume.off` exists, book nothing and `CronDelete` any
++  `/factory run` task.
++- When the task fires while jobs are running normally, it is an ordinary
++  `/factory run`: start only what isn't already running, then book again.
++- The booking lives only in this session. If the session is closed, nothing
++  restarts.
++
+ ## /factory run <n>
+ 
+ Run one issue with the same steps. If `factory/bin/job queue` shows a job for
+diff --git a/.gitignore b/.gitignore
+index 1ea1012..1a88ee1 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,6 +1,4 @@
+ /factory/jobs/
+ /.worktrees/
+ /factory/limits.json
+-/factory/resume.json
+-/factory/resume.log
+ /factory/resume.off
+diff --git a/DESIGN.md b/DESIGN.md
+index 211bc26..fe750ec 100644
+--- a/DESIGN.md
++++ b/DESIGN.md
+@@ -23,8 +23,8 @@ skim a job on the dashboard and read the detail only where it matters.
+ | Agents | `.claude/agents/*.md` | One file per role. Each reads files, writes exactly one file, and replies with one line. |
+ | State | `factory/jobs/<job-id>/` | `job.json` plus every agent's file. Gitignored, local to the machine running the factory. |
+ | Spine | `factory/bin/job`, `gate`, `route` | Deterministic. `job` is the only writer of `job.json` and refuses illegal moves. |
+-| Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage for the dashboard. When a limit is hit while jobs are unfinished, it arms a one-off restart for after the reset. |
+-| Restart timer | `factory/bin/resume` | Started detached by the status line. At the reset time it checks again and runs `claude -p "/factory run"` once. |
++| Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage to `limits.json`, for the dashboard and `resume-at`. |
++| Resume time | `factory/bin/resume-at` | Reads `limits.json` and prints when to resume. The orchestrator books a one-shot `/factory run` in its own session at that time. |
+ | Checks | `factory/checks.sh` | The repo's test, lint, typecheck and build commands. The only repo-specific script. |
+ | Exit | the PR | Every job ends as a PR that closes its issue. Merging it is the approval. |
+ 
+@@ -51,8 +51,9 @@ The legal moves are in `TRANSITIONS` at the top of `factory/bin/job`.
+ **Issues are the queue; you trigger the run.** `/factory run` drains every open
+ `factory` issue. Nothing runs in GitHub Actions or on a schedule: the factory
+ runs on your machine, on your Claude plan, when you start it. The one exception
+-is the one-off restart after a limit reset, which the status line starts on your
+-machine when a run stops at a limit with jobs unfinished. An issue can't
++is the restart after a limit reset: while jobs are unfinished, the orchestrator
++keeps one one-shot `/factory run` booked in its own session for just after the
++next reset, and it fires only while that session is open. An issue can't
+ start a Claude Code session by itself, and keeping it local means your
+ worktrees, dev servers and dashboard are right there.
+ 
+@@ -139,8 +140,8 @@ break this.
+   through `gh pr merge`. The factory never deploys.
+ - One PR per issue; at most `max_rounds` build rounds per job before a human
+   is asked.
+-- The unattended restart after a limit uses only the `.claude/settings.json`
+-  allowlist and never skips permissions.
++- The restart after a limit happens in the orchestrator's own session, with
++  its permissions. There is no second, headless session.
+ 
+ ## What changed from v1
+ 
+diff --git a/INSTALL.md b/INSTALL.md
+index a6598bd..c29ca7c 100644
+--- a/INSTALL.md
++++ b/INSTALL.md
+@@ -42,7 +42,7 @@ factory/bin/job
+ factory/bin/gate
+ factory/bin/route
+ factory/bin/statusline
+-factory/bin/resume
++factory/bin/resume-at
+ factory/dashboard.html
+ .claude/settings.json
+ ```
+@@ -52,7 +52,7 @@ SRC=https://raw.githubusercontent.com/zazencodes/zazencodes-season-3/main/src/so
+ for f in <the paths above>; do
+   mkdir -p "$(dirname "$f")" && curl -fsSL "$SRC/$f" -o "$f"
+ done
+-chmod +x factory/checks.sh factory/bin/job factory/bin/gate factory/bin/route factory/bin/statusline factory/bin/resume
++chmod +x factory/checks.sh factory/bin/job factory/bin/gate factory/bin/route factory/bin/statusline factory/bin/resume-at
+ ```
+ 
+ If the project already has `.claude/settings.json`, don't overwrite it: add
+@@ -123,26 +123,24 @@ Each job works in its own git worktree, a full checkout of the repo at
+ read `.gitignore` sees those copies too; exclude `.worktrees/` in its config.
+ ```
+ 
+-**`.gitignore`.** Append these six lines:
++**`.gitignore`.** Append these four lines:
+ 
+ ```gitignore
+ /factory/jobs/
+ /.worktrees/
+ /factory/limits.json
+-/factory/resume.json
+-/factory/resume.log
+ /factory/resume.off
+ ```
+ 
+ `factory/jobs/` is runtime state (job metadata, specs, reviews, check logs)
+ local to the machine running the factory. Each job's worktree is a full
+ checkout in `.worktrees/<job-id>`. `factory/limits.json` is the latest limit
+-usage that `factory/bin/statusline` saves for the dashboard. The three
+-`factory/resume.*` files belong to the automatic restart (step 4): the pending
+-timer, its log and the off switch. None of them belongs in the repo.
++usage that `factory/bin/statusline` saves for the dashboard and
++`factory/bin/resume-at`. `factory/resume.off` is the off switch for the
++automatic restart (step 4). None of them belongs in the repo.
+ Everything you copied in step 1 does: the skill in `.claude/skills/factory/`,
+ the agents in `.claude/agents/`, `.claude/settings.json` and the rest of
+-`factory/` are part of the project and get committed, so ignore only these six
++`factory/` are part of the project and get committed, so ignore only these four
+ paths, never `.claude/` or `factory/`.
+ 
+ Then run `git check-ignore factory/bin/job`. If it prints nothing, you're done:
+@@ -199,57 +197,59 @@ Then tell the user, in a few lines:
+ - To start carefully, set `concurrency` to 1 in `factory/config.json` and read
+   every PR until they trust it.
+ - The status line shows their 5-hour and weekly limit usage on the dashboard,
+-  and it is required for the automatic restart below. Tell them how to set it
++  and it makes the automatic restart below wake at the right time. Without it
++  the restart falls back to 5 hours after the last step. Tell them how to set it
+   up; don't edit their Claude Code settings yourself. They
+   add this to `~/.claude/settings.json` or the project's
+   `.claude/settings.local.json`, with the project's absolute path (on Windows
+   the command is `python` instead of `python3`):
+ 
+   ```json
+-  "statusLine": {"type": "command", "command": "python3 /absolute/path/to/project/factory/bin/statusline"}
++  "statusLine": {"type": "command", "command": "python3 /absolute/path/to/project/factory/bin/statusline", "refreshInterval": 60}
+   ```
+ 
+-  This replaces any status line they already have. The figures are only as
+-  fresh as their last active Claude Code session.
++  This replaces any status line they already have. `"refreshInterval": 60`
++  re-runs it every minute, which keeps `factory/limits.json` fresh while the
++  orchestrator waits on subagents. The figures are only as fresh as their last
++  open Claude Code session.
+ - What the automatic restart does, from the section below.
+ 
+ ### Automatic restart after a limit
+ 
+-When a run stops at a usage limit, the factory restarts itself once after the
+-limit resets. This needs the status line above.
+-
+-- **What arms it.** Each time Claude Code runs the status line, it checks the
+-  limits. When the 5-hour or weekly window is at 100% and a job in
+-  `factory/jobs/` is still in a running stage (not waiting on a human, merged
+-  or rejected), it starts one detached timer for that window's reset time plus
+-  5 minutes. When both windows are full, it waits for the later reset.
+-- **When it fires.** At that time the timer checks again. If no job is still
+-  running, or the feature is off, it logs why and stops. Otherwise it runs
+-  `claude -p "/factory run"` in the project root, with no window.
+-- **Once only.** Each timer restarts the factory once. If the restarted run
+-  hits a limit again, nothing restarts it a second time.
+-- **Permissions.** The unattended run can't prompt, so it uses only the
+-  allowlist in `.claude/settings.json`: `git`, `gh issue`, `gh pr` and
++When a run stops at a usage limit, the factory carries on by itself after the
++limit resets, in the same Claude Code session.
++
++- **How it works.** While jobs are queued or running, the orchestrator keeps
++  one one-shot scheduled task (`CronCreate`, not recurring) that runs
++  `/factory run`. It books it 3 minutes after the reset it has to wait for:
++  the weekly reset when that window is at 95% or more, otherwise the 5-hour
++  reset, otherwise 5 hours from now. `factory/bin/resume-at` reads
++  `factory/limits.json` and prints that time. The orchestrator refreshes the
++  booking at each step and cancels it when the queue is empty.
++- **Same session.** The task fires in the orchestrator's own session, with the
++  same permissions, so there is never a second orchestrator and no cap on how
++  long it waits for agents. When it fires while jobs are still running, it
++  starts only what isn't already running.
++- **Only while the session is open.** The booking lives in that session.
++  Closing the terminal or the session means nothing restarts; run
++  `/factory run` yourself after the reset.
++- **Stopped agents.** An agent that a limit stopped is run again from its
++  job's current step, not counted as a failure.
++- **Permissions.** A resumed run happens while nobody is watching, so a
++  permission prompt would stall it. `.claude/settings.json` allows the commands
++  the factory needs without asking: `git`, `gh issue`, `gh pr` and
+   `gh label`, `factory/bin/job`, `gate` and `route`, `factory/checks.sh`,
+   `cat`, `head` and `ls`, and the file and agent tools. Other `gh` commands,
+   such as `gh api`, `gh secret` and `gh repo delete`, are not on it. It never
+-  skips permissions. A command outside the list fails in the unattended run
+-  instead of prompting. If the project's jobs need a dev server or
+-  `agent-browser`, add those commands to the allowlist yourself.
++  skips permissions. A command outside the list still prompts and waits for
++  you. If the project's jobs need a dev server or `agent-browser`, add those
++  commands to the allowlist yourself.
+ - **The allowlist applies to every session.** `.claude/settings.json` is a
+   project settings file, so every Claude Code session in this repo, including
+   the ones you start yourself, runs these commands and tools without asking.
+   The allowlist is not a sandbox: an allowed command such as `git`, or code
+   written to a file that `factory/checks.sh` runs, can still do anything you
+   can.
+-- **Log.** The timer and the run write to `factory/resume.log`.
+-- **Pending timer.** `factory/resume.json` shows when the timer fires
+-  (`fires_at`, UTC) and its process id (`pid`). Only one timer is pending at a
+-  time.
+-- **Cancel it.** Stop the process with `kill <pid>` on macOS/Linux or
+-  `taskkill /PID <pid> /F` on Windows, then delete `factory/resume.json`.
+-- **Turn it off.** Create an empty `factory/resume.off`. Delete it to turn the
+-  restart back on. The status line checks it before arming, and the timer
+-  checks it again when it fires.
+-- **Warning.** After the restart, don't type in the old interactive window
+-  that hit the limit. That can start a second orchestrator on the same jobs.
++- **Turn it off.** Create an empty `factory/resume.off`. The orchestrator
++  then books nothing and cancels any booking it holds. Delete the file to turn
++  the restart back on.
+diff --git a/README.md b/README.md
+index 97c12d8..0301d69 100644
+--- a/README.md
++++ b/README.md
+@@ -102,6 +102,7 @@ factory/
+   bin/gate                    runs checks.sh in a job's worktree → round-N/checks.md
+   bin/route                   risk + surfaces → the job's reviewers and models
+   bin/statusline              Claude Code status line; saves limit usage → limits.json
++  bin/resume-at               limits.json → when to resume after a limit (cron time)
+   dashboard.html              the board
+ examples/jobs/                finished jobs from a real run
+ INSTALL.md                    instructions for the installing agent
+diff --git a/factory/bin/resume b/factory/bin/resume
+deleted file mode 100755
+index 52abe6e..0000000
+--- a/factory/bin/resume
++++ /dev/null
+@@ -1,113 +0,0 @@
+-#!/usr/bin/env python3
+-"""One-off timer: restart the factory once after a usage limit resets.
+-
+-Usage:
+-  resume <epoch>    wait until <epoch> (Unix seconds), then run `claude -p "/factory run"` once
+-  resume --help     print this help
+-
+-factory/bin/statusline starts this, detached, when a limit is at 100% while a
+-job is in a running stage, and records it in factory/resume.json. At the fire
+-time it checks again: if factory/resume.off exists or no job is still running,
+-it logs why and stops. Otherwise it runs claude in the main checkout with the
+-project's .claude/settings.json allowlist and no permission flags. Everything
+-goes to factory/resume.log. It never re-arms itself, and it removes
+-factory/resume.json when it exits if the file still names its pid.
+-"""
+-
+-import json
+-import math
+-import os
+-import shutil
+-import subprocess
+-import sys
+-import time
+-from datetime import datetime, timezone
+-from pathlib import Path
+-
+-FACTORY = Path(__file__).resolve().parents[1]
+-REPO = FACTORY.parent
+-CLAIM = FACTORY / "resume.json"
+-LOG = FACTORY / "resume.log"
+-RUNNING = {"intake", "spec", "build", "gate", "review", "approve", "merging"}
+-
+-
+-def usage(out):
+-    print(__doc__.split("\n\n")[1], file=out)
+-
+-
+-def iso(t):
+-    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+-
+-
+-def log(msg):
+-    with open(LOG, "a", encoding="utf-8") as f:
+-        f.write(f"{iso(time.time())}\n{msg}\n")
+-
+-
+-def claim_pid():
+-    try:
+-        return json.loads(CLAIM.read_text(encoding="utf-8")).get("pid")
+-    except Exception:
+-        return None
+-
+-
+-def job_running():
+-    for path in (FACTORY / "jobs").glob("*/job.json"):
+-        try:
+-            if json.loads(path.read_text(encoding="utf-8")).get("stage") in RUNNING:
+-                return True
+-        except Exception:
+-            continue
+-    return False
+-
+-
+-def fire(epoch):
+-    # The status line writes our pid into the claim just after starting us.
+-    deadline = time.time() + 5
+-    while claim_pid() == 0 and time.time() < deadline:
+-        time.sleep(0.1)
+-    log(f"timer started, fires at {iso(epoch)}")
+-    # Short sleeps, so a machine that wakes from sleep fires soon after the time has passed.
+-    while (left := epoch - time.time()) > 0:
+-        time.sleep(min(left, 60))
+-    if (FACTORY / "resume.off").exists():
+-        log("skipped: factory/resume.off exists")
+-        return
+-    if not job_running():
+-        log("skipped: no job in a running stage")
+-        return
+-    claude = shutil.which("claude")
+-    if not claude:
+-        log("skipped: claude not found on PATH")
+-        return
+-    log(f'starting `claude -p "/factory run"` in {REPO}')
+-    env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+-    with open(LOG, "ab") as out:
+-        code = subprocess.run([claude, "-p", "/factory run"], cwd=REPO, env=env,
+-                              stdin=subprocess.DEVNULL, stdout=out, stderr=out).returncode
+-    log(f"run ended, exit code {code}")
+-
+-
+-def main():
+-    args = sys.argv[1:]
+-    if args == ["--help"]:
+-        usage(sys.stdout)
+-        return 0
+-    try:
+-        epoch = float(args[0]) if len(args) == 1 else math.nan
+-        iso(epoch)
+-    except (ValueError, OverflowError, OSError):
+-        epoch = math.nan
+-    if not math.isfinite(epoch):
+-        usage(sys.stderr)
+-        return 2
+-    try:
+-        fire(epoch)
+-    finally:
+-        if claim_pid() == os.getpid():
+-            CLAIM.unlink(missing_ok=True)
+-    return 0
+-
+-
+-if __name__ == "__main__":
+-    sys.exit(main())
+diff --git a/factory/bin/resume-at b/factory/bin/resume-at
+new file mode 100755
+index 0000000..f80bebc
+--- /dev/null
++++ b/factory/bin/resume-at
+@@ -0,0 +1,86 @@
++#!/usr/bin/env python3
++"""Say when the factory should resume after a usage limit.
++
++Usage: resume-at
++
++Reads factory/limits.json, which factory/bin/statusline saves, and prints one
++line:
++
++    <cron>\t<local time>\t<reason>
++
++<cron> is a one-shot, 5-field cron expression in local time, 3 minutes after
++the reset the factory has to wait for: the 7-day window's when it is at 95% or
++more (a 5-hour reset wouldn't help then), otherwise the 5-hour window's.
++Without a usable snapshot, or when its resets have passed, it falls back to 5
++hours from now, the longest a 5-hour window can still have to run.
++
++The orchestrator books a one-shot `/factory run` at <cron> in its own session.
++FACTORY_NOW, in epoch seconds, replaces the current time (for tests).
++"""
++
++import json
++import os
++import subprocess
++import sys
++import time
++from datetime import datetime, timezone
++from pathlib import Path
++
++# Windows: run in UTF-8 mode, as factory/bin/job does.
++if os.name == "nt" and not sys.flags.utf8_mode:
++    os.environ["PYTHONUTF8"] = "1"
++    sys.exit(subprocess.run([sys.executable, *sys.argv]).returncode)
++
++FACTORY = Path(__file__).resolve().parents[1]
++LIMITS = FACTORY / "limits.json"
++WEEKLY_FULL_PCT = 95     # at or above this, wait for the 7-day reset
++MARGIN_S = 3 * 60        # resume just after the reset, not on it
++FALLBACK_S = 5 * 60 * 60
++
++
++def window(limits, name):
++    """(used percentage, reset epoch seconds) for a usable window, else None."""
++    w = limits.get(name)
++    if not isinstance(w, dict):
++        return None
++    used, resets = w.get("used_percentage"), w.get("resets_at")
++    if not isinstance(used, (int, float)) or isinstance(used, bool) or not isinstance(resets, str):
++        return None
++    try:
++        reset = datetime.strptime(resets, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
++    except ValueError:
++        return None
++    return float(used), reset
++
++
++def target(now):
++    """The epoch second to resume at, and why."""
++    try:
++        limits = json.loads(LIMITS.read_text(encoding="utf-8"))
++    except (OSError, ValueError):
++        limits = None
++    week = five = None
++    if isinstance(limits, dict):
++        week, five = window(limits, "seven_day"), window(limits, "five_hour")
++    if week is None and five is None:
++        return now + FALLBACK_S, "no usable rate-limit snapshot in factory/limits.json; 5 hours from now"
++    if week is not None and week[0] >= WEEKLY_FULL_PCT and week[1] > now:
++        return week[1] + MARGIN_S, f"7-day window at {week[0]:.0f}%; its reset"
++    if five is not None and five[1] > now:
++        return five[1] + MARGIN_S, f"5-hour window at {five[0]:.0f}%; its reset"
++    return now + FALLBACK_S, "the snapshot's resets have passed; 5 hours from now"
++
++
++def main(argv):
++    if argv:
++        print("usage: resume-at", file=sys.stderr)
++        return 1
++    now = float(os.environ["FACTORY_NOW"]) if "FACTORY_NOW" in os.environ else time.time()
++    when, reason = target(now)
++    at = datetime.fromtimestamp(when)  # local time, as cron expects
++    print(f"{at.minute} {at.hour} {at.day} {at.month} *\t{at:%Y-%m-%d %H:%M}\t{reason}")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))
+diff --git a/factory/bin/statusline b/factory/bin/statusline
+index b2ab47f..1a2fab4 100755
+--- a/factory/bin/statusline
++++ b/factory/bin/statusline
+@@ -4,36 +4,25 @@
+ Usage: statusline < session.json
+ 
+ Set it as the status line command in Claude Code's settings:
+-  "statusLine": {"type": "command", "command": "python3 /path/to/project/factory/bin/statusline"}
++  "statusLine": {"type": "command", "command": "python3 /path/to/project/factory/bin/statusline", "refreshInterval": 60}
+ 
+ Claude Code pipes the session JSON on stdin. The script reads
+ rate_limits.five_hour and rate_limits.seven_day, writes them to
+ factory/limits.json when at least one is present, and prints one line such as
+ `5h 42% · wk 18%`. It always exits 0 and never prints a traceback.
+-
+-When a window is at 100% while a job is in a running stage, it also starts
+-factory/bin/resume as a detached one-off timer for that window's reset plus 5
+-minutes, recorded in factory/resume.json. Creating factory/resume.off turns
+-this off.
+ """
+ 
+ import json
+ import math
+ import os
+-import subprocess
+ import sys
+ import tempfile
+-import time
+ from datetime import datetime, timezone
+ from pathlib import Path
+ 
+ FACTORY = Path(__file__).resolve().parents[1]
+ LIMITS = FACTORY / "limits.json"
+-CLAIM = FACTORY / "resume.json"
+ WINDOWS = ("five_hour", "seven_day")
+-RUNNING = {"intake", "spec", "build", "gate", "review", "approve", "merging"}
+-MARGIN = 5 * 60
+-STALE = 24 * 60 * 60
+ 
+ 
+ def number(v):
+@@ -71,78 +60,8 @@ def pct(w):
+     return f"{math.floor(w['used_percentage'] + 0.5)}%" if w else "--"
+ 
+ 
+-def fire_time(limits, now):
+-    """Epoch seconds to restart at, or None when no valid window is at 100%."""
+-    resets = [w["resets_at"] for w in (limits.get(name) if isinstance(limits, dict) else None for name in WINDOWS)
+-              if isinstance(w, dict) and number(w.get("used_percentage")) and number(w.get("resets_at"))
+-              and w["used_percentage"] >= 100]
+-    return max(max(resets) + MARGIN, now) if resets else None
+-
+-
+-def job_running():
+-    for path in (FACTORY / "jobs").glob("*/job.json"):
+-        try:
+-            if json.loads(path.read_text(encoding="utf-8")).get("stage") in RUNNING:
+-                return True
+-        except Exception:
+-            continue
+-    return False
+-
+-
+-def claim_is_stale(now):
+-    try:
+-        fires_at = json.loads(CLAIM.read_text(encoding="utf-8"))["fires_at"]
+-        return datetime.strptime(fires_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp() < now - STALE
+-    except FileNotFoundError:
+-        return False
+-    except Exception:
+-        return True
+-
+-
+-def write_claim(fires, pid):
+-    fd, tmp = tempfile.mkstemp(dir=FACTORY, prefix=".resume-", suffix=".tmp")
+-    try:
+-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+-            f.write(json.dumps({"fires_at": iso(fires), "pid": pid}) + "\n")
+-        os.replace(tmp, CLAIM)
+-    except BaseException:
+-        os.unlink(tmp)
+-        raise
+-
+-
+-def arm(limits):
+-    """Start one detached factory/bin/resume timer when a limit is hit and jobs are unfinished."""
+-    now = time.time()
+-    fires = fire_time(limits, now)
+-    if fires is None or (FACTORY / "resume.off").exists() or not job_running():
+-        return
+-    if claim_is_stale(now):
+-        CLAIM.unlink()
+-    # The exclusive create is the claim: concurrent status lines can't both arm.
+-    fd = os.open(CLAIM, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+-    with os.fdopen(fd, "w", encoding="utf-8") as f:
+-        f.write(json.dumps({"fires_at": iso(fires), "pid": 0}) + "\n")
+-    try:
+-        cmd = [sys.executable, str(FACTORY / "bin" / "resume"), str(int(fires))]
+-        std = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+-        if os.name == "nt":
+-            flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+-            try:
+-                # Leave Claude Code's job object, if it allows it, so the timer outlives the window.
+-                proc = subprocess.Popen(cmd, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **std)
+-            except OSError:
+-                proc = subprocess.Popen(cmd, creationflags=flags, **std)
+-        else:
+-            proc = subprocess.Popen(cmd, start_new_session=True, **std)
+-        write_claim(fires, proc.pid)
+-    except BaseException:
+-        CLAIM.unlink()
+-        raise
+-
+-
+ def main():
+     windows = dict.fromkeys(WINDOWS)
+-    limits = None
+     try:
+         data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+         limits = data.get("rate_limits") if isinstance(data, dict) else None
+@@ -156,10 +75,6 @@ def main():
+         print(f"5h {pct(windows['five_hour'])} · wk {pct(windows['seven_day'])}", flush=True)
+     except Exception:
+         pass
+-    try:
+-        arm(limits)
+-    except Exception:
+-        pass
+     return 0
+ 
+ 
+diff --git a/tests/__pycache__/__init__.cpython-314.pyc b/tests/__pycache__/__init__.cpython-314.pyc
+new file mode 100644
+index 0000000000000000000000000000000000000000..e31bcd15041843c73ebcf848fee58cfe4a50bf6b
+GIT binary patch
+literal 178
+zcmdPq<K<!ig1i@u*&zBch=2h`DC095kkP;p#GuTe$>_I|p@<2{{|u76<?n126O>wz
+zUmR1MpH@<ySd^-pmY7_UUsM^RSDs&#T~d^qS{!3wV6Iz~T3ni&s+*Wrl3Jvjs9Rc`
+zn4TI_l3H9+91|a(nU`4-AFo$Xd5gm)H$SB`C)KWq6=*)l1;rr7CuT-Q#v*1Q3jhMm
+BEd>Ao
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/__pycache__/factory_tree.cpython-314.pyc b/tests/__pycache__/factory_tree.cpython-314.pyc
+new file mode 100644
+index 0000000000000000000000000000000000000000..ec3a90c7a9d75ac6344e4dec396e697e0e858a62
+GIT binary patch
+literal 5206
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/__pycache__/test_resume_at.cpython-314.pyc b/tests/__pycache__/test_resume_at.cpython-314.pyc
+new file mode 100644
+index 0000000000000000000000000000000000000000..10ff2f5f94b57fef7e5461c08737b537a0eafdb0
+GIT binary patch
+literal 8925
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/__pycache__/test_statusline.cpython-314.pyc b/tests/__pycache__/test_statusline.cpython-314.pyc
+new file mode 100644
+index 0000000000000000000000000000000000000000..97e0ee4e2a8d5f4179b39a9d168cc74428ded190
+GIT binary patch
+literal 6497
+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
+UXW*5yFQ5JKxqmu{vzg89zj3<vKL7v#
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/test_resume.py b/tests/test_resume.py
+deleted file mode 100644
+index 46eaa3a..0000000
+--- a/tests/test_resume.py
++++ /dev/null
+@@ -1,176 +0,0 @@
+-"""Smoke tests for the automatic restart: arming in factory/bin/statusline and factory/bin/resume.
+-
+-A fake `claude` goes first on PATH, so no test ever launches the real one.
+-"""
+-
+-import json
+-import os
+-import signal
+-import time
+-from datetime import datetime, timezone
+-from pathlib import Path
+-
+-from tests.factory_tree import FactoryTreeTest
+-from tests.test_statusline import BOTH
+-
+-WAIT = 30
+-WAITING_STAGES = ("needs-human", "merged", "needs-info", "rejected")
+-
+-
+-def iso(t):
+-    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+-
+-
+-def full(five_resets, week_resets=None, week_pct=50):
+-    return json.dumps({"rate_limits": {
+-        "five_hour": {"used_percentage": 100, "resets_at": five_resets},
+-        "seven_day": {"used_percentage": week_pct, "resets_at": week_resets or five_resets + 86400},
+-    }})
+-
+-
+-class ResumeTest(FactoryTreeTest):
+-    def setUp(self):
+-        super().setUp()
+-        fake = self.factory.parent / "fakebin"
+-        fake.mkdir()
+-        if os.name == "nt":
+-            (fake / "claude.cmd").write_text(
+-                "@echo fake-claude args: %*\r\n@echo fake-claude cwd: %CD%\r\n"
+-                "@if defined CLAUDECODE (echo fake-claude nested) else (echo fake-claude fresh)\r\n")
+-        else:
+-            script = fake / "claude"
+-            script.write_text('#!/bin/sh\necho "fake-claude args: $*"\necho "fake-claude cwd: $(pwd -P)"\n'
+-                              'if [ -n "$CLAUDECODE" ]; then echo "fake-claude nested"; else echo "fake-claude fresh"; fi\n')
+-            script.chmod(0o755)
+-        self.env["PATH"] = str(fake) + os.pathsep + self.env.get("PATH", "")
+-        self.env["CLAUDECODE"] = "1"
+-        self.claim = self.factory / "resume.json"
+-        self.log = self.factory / "resume.log"
+-
+-    def statusline(self, stdin):
+-        res = self.run_bin("statusline", input=stdin)
+-        self.assertEqual(res.returncode, 0, res.stderr)
+-        self.assertEqual(res.stderr, "")
+-        return res
+-
+-    def wait_for_run(self):
+-        """Wait for the timer to finish its claude run and remove its claim."""
+-        deadline = time.time() + WAIT
+-        while time.time() < deadline:
+-            if not self.claim.exists() and self.log.exists() and "exit code" in self.log.read_text(encoding="utf-8"):
+-                return self.log.read_text(encoding="utf-8")
+-            time.sleep(0.2)
+-        self.fail(f"timer didn't finish in {WAIT}s")
+-
+-    def assert_fake_ran(self, text):
+-        self.assertIn("fake-claude args: -p", text)
+-        self.assertIn("/factory run", text)
+-        cwd = text.split("fake-claude cwd: ")[1].splitlines()[0].strip()
+-        self.assertTrue(os.path.samefile(cwd, self.factory.parent), cwd)
+-        self.assertIn("fake-claude fresh", text)
+-        self.assertEqual(text.count("fake-claude args"), 1)
+-
+-    def test_below_limit_with_running_job(self):
+-        self.make_job("1-a", stage="build")
+-        res = self.statusline(BOTH)
+-        self.assertEqual(res.stdout, "5h 42% · wk 18%\n")
+-        self.assertEqual(sorted(p.name for p in self.factory.iterdir()), ["bin", "config.json", "jobs", "limits.json"])
+-
+-    def test_arms_and_fires_once(self):
+-        self.make_job("1-a", stage="build")
+-        res = self.statusline(full(int(time.time()) - 300))
+-        self.assertTrue(res.stdout.startswith("5h 100% · wk "), res.stdout)
+-        text = self.wait_for_run()
+-        self.assert_fake_ran(text)
+-        self.assertRegex(text, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\ntimer started")
+-
+-    def test_no_running_job_no_arm(self):
+-        for i, stage in enumerate(WAITING_STAGES, 1):
+-            self.make_job(f"{i}-a", stage=stage)
+-        self.statusline(full(int(time.time()) - 300))
+-        self.assertFalse(self.claim.exists())
+-        self.assertFalse(self.log.exists())
+-
+-    def test_no_jobs_no_arm(self):
+-        self.statusline(full(int(time.time()) - 300))
+-        self.assertFalse(self.claim.exists())
+-        self.assertFalse(self.log.exists())
+-
+-    def test_off_switch_stops_arming(self):
+-        self.make_job("1-a", stage="build")
+-        (self.factory / "resume.off").touch()
+-        self.statusline(full(int(time.time()) - 300))
+-        self.assertFalse(self.claim.exists())
+-        self.assertFalse(self.log.exists())
+-
+-    def test_pending_timer_blocks_second(self):
+-        self.make_job("1-a", stage="build")
+-        before = json.dumps({"fires_at": iso(time.time() + 3600), "pid": 999999}) + "\n"
+-        self.claim.write_text(before, encoding="utf-8")
+-        self.statusline(full(int(time.time()) - 300))
+-        self.assertEqual(self.claim.read_text(encoding="utf-8"), before)
+-        self.assertFalse(self.log.exists())
+-
+-    def test_stale_claim_is_replaced(self):
+-        self.make_job("1-a", stage="build")
+-        self.claim.write_text(json.dumps({"fires_at": iso(time.time() - 25 * 3600), "pid": 999999}), encoding="utf-8")
+-        self.statusline(full(int(time.time()) - 300))
+-        self.assert_fake_ran(self.wait_for_run())
+-
+-    def test_fires_at_later_full_window(self):
+-        self.make_job("1-a", stage="build")
+-        five, week = int(time.time()) + 3600, int(time.time()) + 7200
+-        self.statusline(full(five, week, week_pct=100))
+-        claim = json.loads(self.claim.read_text(encoding="utf-8"))
+-        try:
+-            self.assertEqual(claim["fires_at"], iso(week + 300))
+-            self.assertIsInstance(claim["pid"], int)
+-            self.assertGreater(claim["pid"], 0)
+-        finally:
+-            os.kill(claim["pid"], signal.SIGTERM)
+-            time.sleep(0.5)
+-            self.claim.unlink()
+-
+-    def test_arming_failure_is_silent(self):
+-        self.make_job("1-a", stage="build")
+-        self.claim.mkdir()
+-        res = self.statusline(full(int(time.time()) - 300))
+-        self.assertTrue(res.stdout.startswith("5h 100% · wk 50%"), res.stdout)
+-        self.assertFalse(self.log.exists())
+-
+-    def test_resume_skips_without_running_job(self):
+-        self.make_job("1-a", stage="needs-human")
+-        res = self.run_bin("resume", str(int(time.time())))
+-        self.assertEqual(res.returncode, 0, res.stderr)
+-        text = self.log.read_text(encoding="utf-8")
+-        self.assertIn("skipped: no job in a running stage", text)
+-        self.assertNotIn("fake-claude", text)
+-
+-    def test_resume_skips_when_off(self):
+-        self.make_job("1-a", stage="build")
+-        (self.factory / "resume.off").touch()
+-        res = self.run_bin("resume", str(int(time.time())))
+-        self.assertEqual(res.returncode, 0, res.stderr)
+-        text = self.log.read_text(encoding="utf-8")
+-        self.assertIn("skipped: factory/resume.off exists", text)
+-        self.assertNotIn("fake-claude", text)
+-
+-    def test_resume_usage(self):
+-        res = self.run_bin("resume", "--help")
+-        self.assertEqual(res.returncode, 0)
+-        self.assertIn("Usage:", res.stdout)
+-        res = self.run_bin("resume")
+-        self.assertNotEqual(res.returncode, 0)
+-        self.assertIn("Usage:", res.stderr)
+-        self.assertFalse(self.log.exists())
+-
+-    def test_settings_allowlist(self):
+-        path = Path(__file__).resolve().parents[1] / ".claude" / "settings.json"
+-        settings = json.loads(path.read_text(encoding="utf-8"))
+-        allow = settings["permissions"]["allow"]
+-        self.assertIsInstance(allow, list)
+-        gh = sorted(rule for rule in allow if rule.startswith("Bash(gh"))
+-        self.assertEqual(gh, ["Bash(gh issue:*)", "Bash(gh label:*)", "Bash(gh pr:*)"])
+-        text = path.read_text(encoding="utf-8")
+-        for bad in ("bypassPermissions", "dangerously", "defaultMode", '"Bash"', "Bash(*)", "statusLine"):
+-            self.assertNotIn(bad, text)
+diff --git a/tests/test_resume_at.py b/tests/test_resume_at.py
+new file mode 100644
+index 0000000..b4e46a3
+--- /dev/null
++++ b/tests/test_resume_at.py
+@@ -0,0 +1,97 @@
++"""Smoke tests for factory/bin/resume-at."""
++
++import json
++import unittest
++from datetime import datetime, timezone
++
++from tests.factory_tree import FactoryTreeTest
++
++NOW = 1763740800  # 2025-11-21T16:00:00Z
++HOUR = 60 * 60
++NO_SNAPSHOT = "no usable rate-limit snapshot in factory/limits.json; 5 hours from now"
++PASSED = "the snapshot's resets have passed; 5 hours from now"
++
++
++def iso(t):
++    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++
++
++def win(pct, resets):
++    return {"used_percentage": pct, "resets_at": iso(resets)}
++
++
++def line(when, reason):
++    at = datetime.fromtimestamp(when)
++    return f"{at.minute} {at.hour} {at.day} {at.month} *\t{at:%Y-%m-%d %H:%M}\t{reason}\n"
++
++
++class ResumeAtTest(FactoryTreeTest):
++    def setUp(self):
++        super().setUp()
++        self.env["FACTORY_NOW"] = str(NOW)
++
++    def write(self, text):
++        (self.factory / "limits.json").write_text(text, encoding="utf-8")
++
++    def snapshot(self, five_hour=None, seven_day=None):
++        self.write(json.dumps({"five_hour": five_hour, "seven_day": seven_day, "updated_at": iso(NOW)}))
++
++    def assert_prints(self, expected):
++        res = self.run_bin("resume-at")
++        self.assertEqual(res.returncode, 0, res.stderr)
++        self.assertEqual(res.stderr, "")
++        self.assertEqual(res.stdout, expected)
++
++    def test_weekly_full_beats_five_hour(self):
++        self.snapshot(win(40.0, NOW + HOUR), win(97.0, NOW + 50 * HOUR))
++        self.assert_prints(line(NOW + 50 * HOUR + 180, "7-day window at 97%; its reset"))
++
++    def test_weekly_exactly_95(self):
++        self.snapshot(win(40.0, NOW + HOUR), win(95, NOW + 50 * HOUR))
++        self.assert_prints(line(NOW + 50 * HOUR + 180, "7-day window at 95%; its reset"))
++
++    def test_weekly_under_95_uses_five_hour(self):
++        self.snapshot(win(100.0, NOW + 2 * HOUR), win(94.6, NOW + 50 * HOUR))
++        self.assert_prints(line(NOW + 2 * HOUR + 180, "5-hour window at 100%; its reset"))
++
++    def test_only_five_hour(self):
++        self.snapshot(win(87.4, NOW + 3 * HOUR), None)
++        self.assert_prints(line(NOW + 3 * HOUR + 180, "5-hour window at 87%; its reset"))
++
++    def test_weekly_full_but_reset_passed(self):
++        self.snapshot(win(60.0, NOW + HOUR), win(99.0, NOW - HOUR))
++        self.assert_prints(line(NOW + HOUR + 180, "5-hour window at 60%; its reset"))
++
++    def test_missing_file(self):
++        self.assert_prints(line(NOW + 5 * HOUR, NO_SNAPSHOT))
++
++    def test_invalid_json(self):
++        self.write("not json")
++        self.assert_prints(line(NOW + 5 * HOUR, NO_SNAPSHOT))
++
++    def test_not_an_object(self):
++        self.write("[1, 2]")
++        self.assert_prints(line(NOW + 5 * HOUR, NO_SNAPSHOT))
++
++    def test_both_windows_null(self):
++        self.snapshot(None, None)
++        self.assert_prints(line(NOW + 5 * HOUR, NO_SNAPSHOT))
++
++    def test_both_windows_malformed(self):
++        self.snapshot({"used_percentage": True, "resets_at": iso(NOW + HOUR)},
++                      {"used_percentage": 97, "resets_at": NOW + 50 * HOUR})
++        self.assert_prints(line(NOW + 5 * HOUR, NO_SNAPSHOT))
++
++    def test_resets_passed(self):
++        self.snapshot(win(100.0, NOW - HOUR), win(50.0, NOW - 2 * HOUR))
++        self.assert_prints(line(NOW + 5 * HOUR, PASSED))
++
++    def test_any_argument(self):
++        res = self.run_bin("resume-at", "x")
++        self.assertEqual(res.returncode, 1)
++        self.assertEqual(res.stdout, "")
++        self.assertEqual(res.stderr.strip(), "usage: resume-at")
++
++
++if __name__ == "__main__":
++    unittest.main()

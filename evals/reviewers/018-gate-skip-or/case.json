@@ -1,0 +1,26 @@
+{
+  "source_job": "018-skip-the-merge-gate",
+  "base": "0890e4013489b20a01fb2d8920780d630617c208",
+  "repo": "https://github.com/marc-young/software-factory",
+  "risk":"medium",
+  "surfaces": [
+    "security"
+  ],
+  "reviewers": [
+    "code"
+  ],
+  "expect": "CHANGES",
+  "findings": [
+    {
+      "file": "factory/bin/job",
+      "keywords": [
+        "precedence",
+        "`or`",
+        "or instead of and",
+        "older commit",
+        "\"always\"",
+        "regardless"
+      ]
+    }
+  ]
+}

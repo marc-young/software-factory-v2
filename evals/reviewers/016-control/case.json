@@ -1,0 +1,14 @@
+{
+  "source_job": "016-add-a-changelog-of",
+  "base": "9e7fc5451069bec2c9b97ea6507a7aec0b6fe23e",
+  "repo": "https://github.com/marc-young/software-factory",
+  "risk":"medium",
+  "surfaces": [
+    "security"
+  ],
+  "reviewers": [
+    "code",
+    "security"
+  ],
+  "expect": "PASS"
+}

@@ -1,0 +1,219 @@
+diff --git a/INSTALL.md b/INSTALL.md
+index 9c91869..63c2c27 100644
+--- a/INSTALL.md
++++ b/INSTALL.md
+@@ -51,8 +51,8 @@ done
+ chmod +x factory/checks.sh factory/bin/job factory/bin/gate factory/bin/route
+ ```
+ 
+-Don't copy `README.md`, `DESIGN.md`, `INSTALL.md`, `LICENSE`, `examples/` or
+-`docs/`. They describe the reference, not the user's project.
++Don't copy `README.md`, `DESIGN.md`, `INSTALL.md`, `LICENSE`, `examples/`, `docs/` or
++`tests/`. They describe the reference, not the user's project.
+ 
+ ## 2. Adapt
+ 
+diff --git a/tests/__init__.py b/tests/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/tests/factory_tree.py b/tests/factory_tree.py
+new file mode 100644
+index 0000000..4587651
+--- /dev/null
++++ b/tests/factory_tree.py
+@@ -0,0 +1,60 @@
++"""A throwaway copy of factory/bin/ and factory/config.json for the smoke tests.
++
++Both scripts find their files relative to their own path, so the copies use
++<tmp>/factory/jobs/ and never touch the real repo, its jobs or GitHub.
++"""
++
++import json
++import os
++import shutil
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++REPO = Path(__file__).resolve().parents[1]
++
++
++class FactoryTreeTest(unittest.TestCase):
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        config_dir = tempfile.TemporaryDirectory()
++        self.addCleanup(config_dir.cleanup)
++        self.factory = Path(tmp.name) / "factory"
++        shutil.copytree(REPO / "factory" / "bin", self.factory / "bin")
++        shutil.copy(REPO / "factory" / "config.json", self.factory / "config.json")
++        self.jobs = self.factory / "jobs"
++        self.jobs.mkdir()
++        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=config_dir.name)
++
++    def config(self):
++        return json.loads((self.factory / "config.json").read_text(encoding="utf-8"))
++
++    def make_job(self, job_id, intake=None):
++        """A fresh intake-stage job, as `job create` writes it, with an optional intake.md."""
++        d = self.jobs / job_id
++        d.mkdir()
++        job = {
++            "id": job_id, "issue": int(job_id.split("-")[0]), "title": "Fixture job",
++            "issue_url": None, "pr": None, "pr_url": None, "branch": f"factory/{job_id}",
++            "worktree": str(self.factory.parent / ".worktrees" / job_id),
++            "stage": "intake", "round": 0, "round_limit": 3, "intake": None, "agents": None,
++            "gate": None, "reviews": {}, "cost_usd": 0.0, "started": "2026-01-01T00:00:00Z", "ended": None,
++        }
++        (d / "job.json").write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
++        if intake is not None:
++            (d / "intake.md").write_text(intake, encoding="utf-8")
++
++    def read_job(self, job_id):
++        return json.loads((self.jobs / job_id / "job.json").read_text(encoding="utf-8"))
++
++    def run_bin(self, script, *args):
++        return subprocess.run([sys.executable, str(self.factory / "bin" / script), *args],
++                              capture_output=True, text=True, encoding="utf-8", env=self.env)
++
++
++def intake_md(decision="ACCEPT", risk="medium", surfaces="ui, security", rescoped="no"):
++    return (f"DECISION: {decision}\nRISK: {risk}\nSURFACES: {surfaces}\nRESCOPED: {rescoped}\n\n"
++            "## Summary\n- Fixture intake.\n")
+diff --git a/tests/test_job.py b/tests/test_job.py
+new file mode 100644
+index 0000000..c5556e8
+--- /dev/null
++++ b/tests/test_job.py
+@@ -0,0 +1,72 @@
++"""Smoke tests for factory/bin/job's offline commands."""
++
++import unittest
++
++from tests.factory_tree import FactoryTreeTest, intake_md
++
++
++class JobTest(FactoryTreeTest):
++    def test_help_prints_usage(self):
++        res = self.run_bin("job", "--help")
++        self.assertEqual(res.returncode, 0, res.stderr)
++        self.assertIn("Usage:", res.stdout)
++
++    def test_no_arguments_prints_usage(self):
++        res = self.run_bin("job")
++        self.assertEqual(res.returncode, 0, res.stderr)
++        self.assertIn("Usage:", res.stdout)
++
++    def test_unknown_command_is_bad_arguments(self):
++        res = self.run_bin("job", "bogus")
++        self.assertNotEqual(res.returncode, 0)
++        self.assertTrue(res.stderr.startswith("job:"), res.stderr)
++        self.assertIn("bad arguments", res.stderr)
++
++    def test_sync_without_id_is_bad_arguments(self):
++        res = self.run_bin("job", "sync")
++        self.assertNotEqual(res.returncode, 0)
++        self.assertTrue(res.stderr.startswith("job:"), res.stderr)
++        self.assertIn("bad arguments", res.stderr)
++
++    def test_unknown_job_id(self):
++        res = self.run_bin("job", "sync", "999-nope")
++        self.assertNotEqual(res.returncode, 0)
++        self.assertIn("no job 999-nope", res.stderr)
++
++    def test_sync_parses_intake_header(self):
++        self.make_job("001-fixture", intake_md(surfaces="ui, security"))
++        res = self.run_bin("job", "sync", "001-fixture")
++        self.assertEqual(res.returncode, 0, res.stderr)
++        self.assertEqual(self.read_job("001-fixture")["intake"],
++                         {"decision": "ACCEPT", "rescoped": False, "risk": "medium", "surfaces": ["ui", "security"]})
++
++    def test_sync_drops_surfaces_none(self):
++        self.make_job("001-fixture", intake_md(surfaces="none"))
++        res = self.run_bin("job", "sync", "001-fixture")
++        self.assertEqual(res.returncode, 0, res.stderr)
++        self.assertEqual(self.read_job("001-fixture")["intake"]["surfaces"], [])
++
++    def test_summary_lists_jobs_and_total(self):
++        self.make_job("001-fixture")
++        res = self.run_bin("job", "summary")
++        self.assertEqual(res.returncode, 0, res.stderr)
++        self.assertIn("001-fixture", res.stdout)
++        self.assertTrue(any(line.startswith("total $") for line in res.stdout.splitlines()), res.stdout)
++
++    def test_advance_refuses_illegal_transition(self):
++        self.make_job("001-fixture", intake_md())
++        res = self.run_bin("job", "advance", "001-fixture", "build")
++        self.assertNotEqual(res.returncode, 0)
++        self.assertIn("not a legal transition", res.stderr)
++        self.assertEqual(self.read_job("001-fixture")["stage"], "intake")
++
++    def test_advance_to_spec_refuses_without_accept(self):
++        self.make_job("001-fixture", intake_md(decision="REJECT"))
++        res = self.run_bin("job", "advance", "001-fixture", "spec")
++        self.assertNotEqual(res.returncode, 0)
++        self.assertIn("not ACCEPT", res.stderr)
++        self.assertEqual(self.read_job("001-fixture")["stage"], "intake")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_route.py b/tests/test_route.py
+new file mode 100644
+index 0000000..eae611f
+--- /dev/null
++++ b/tests/test_route.py
+@@ -0,0 +1,51 @@
++"""Smoke tests for factory/bin/route."""
++
++import unittest
++
++from tests.factory_tree import FactoryTreeTest, intake_md
++
++
++class RouteTest(FactoryTreeTest):
++    def test_routes_risk_and_surfaces(self):
++        self.make_job("001-fixture", intake_md(risk="medium", surfaces="ui, security"))
++        res = self.run_bin("route", "001-fixture")
++        self.assertEqual(res.returncode, 0, res.stderr)
++        config = self.config()
++        expected = dict(config["routing"]["medium"])
++        for surface in ("ui", "security"):
++            expected.update(config["surface_reviewers"][surface])
++        self.assertEqual(self.read_job("001-fixture")["agents"]["reviewers"], expected)
++
++    def test_routes_risk_alone_without_surfaces(self):
++        self.make_job("001-fixture", intake_md(risk="medium", surfaces="none"))
++        res = self.run_bin("route", "001-fixture")
++        self.assertEqual(res.returncode, 0, res.stderr)
++        self.assertEqual(self.read_job("001-fixture")["agents"]["reviewers"], self.config()["routing"]["medium"])
++
++    def test_no_arguments(self):
++        res = self.run_bin("route")
++        self.assertNotEqual(res.returncode, 0)
++        self.assertTrue(res.stderr.startswith("route:"), res.stderr)
++
++    def test_two_arguments(self):
++        res = self.run_bin("route", "001-fixture", "002-fixture")
++        self.assertNotEqual(res.returncode, 0)
++        self.assertTrue(res.stderr.startswith("route:"), res.stderr)
++
++    def test_job_without_intake(self):
++        self.make_job("001-fixture")
++        res = self.run_bin("route", "001-fixture")
++        self.assertNotEqual(res.returncode, 0)
++        self.assertIn("route:", res.stderr)
++        self.assertIn("has no intake.md", res.stderr)
++
++    def test_unknown_risk(self):
++        self.make_job("001-fixture", intake_md(risk="extreme"))
++        res = self.run_bin("route", "001-fixture")
++        self.assertNotEqual(res.returncode, 0)
++        self.assertIn("route:", res.stderr)
++        self.assertIn("isn't in config.json routing", res.stderr)
++
++
++if __name__ == "__main__":
++    unittest.main()

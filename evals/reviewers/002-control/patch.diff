@@ -1,0 +1,86 @@
+diff --git a/README.md b/README.md
+index f0e64f4..4ad7c0a 100644
+--- a/README.md
++++ b/README.md
+@@ -119,8 +119,9 @@ cd factory && python3 -m http.server
+ Open <http://localhost:8000/dashboard.html>. Each job is a card with its issue
+ and PR, a row of gate and review chips per round, its risk, cost and
+ time. Click a card to read every file the job wrote; each one opens with a
+-short summary of what happened in that step. To see the example
+-jobs, copy `examples/jobs/` to `factory/jobs/` first.
++short summary of what happened in that step. The header shows the GitHub
++repo, read from the jobs' issue URLs. To see the example jobs, copy
++`examples/jobs/` to `factory/jobs/` first.
+ 
+ Cost is the API-equivalent price of each job's agents, read from Claude Code's
+ transcripts. On a subscription plan it shows where the spend goes, not what
+diff --git a/factory/dashboard.html b/factory/dashboard.html
+index aa7c005..1a9ae3e 100644
+--- a/factory/dashboard.html
++++ b/factory/dashboard.html
+@@ -37,6 +37,11 @@
+     flex-wrap: wrap; padding: 28px 32px 8px;
+   }
+   h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
++  .title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; min-width: 0; }
++  .repo { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
++  .repo:empty { display: none; }
++  .repo a { color: inherit; text-decoration: none; }
++  .repo a:hover { text-decoration: underline; }
+   .status { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+   .status .dot {
+     display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+@@ -254,7 +259,10 @@
+ </head>
+ <body>
+ <header>
+-  <h1>Software factory</h1>
++  <div class="title">
++    <h1>Software factory</h1>
++    <span class="repo" id="repo"></span>
++  </div>
+   <div class="status" id="status">connecting…</div>
+ </header>
+ <div id="banner"></div>
+@@ -303,6 +311,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
+ 
+ let jobs = []
+ let lastRender = ''
++let lastRepo = ''
+ const roundCache = new Map() // "<job>/<n>" -> verdicts of a finished round
+ let openJobId = null
+ let openPath = null
+@@ -374,6 +383,25 @@ function links(job) {
+   return out.join('')
+ }
+ 
++// factory/bin/job sets issue_url to https://github.com/<owner>/<repo>/issues/<n>.
++function repoOf(jobs) {
++  for (const job of jobs) {
++    const m = typeof job.issue_url === 'string'
++      && job.issue_url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\/\d+\/?$/)
++    if (m) return { owner: m[1], repo: m[2] }
++  }
++  return null
++}
++
++function renderRepo() {
++  const r = repoOf(jobs)
++  const html = r ? link(`https://github.com/${r.owner}/${r.repo}`, esc(`${r.owner}/${r.repo}`)) : ''
++  if (html !== lastRepo) {
++    lastRepo = html
++    $('repo').innerHTML = html
++  }
++}
++
+ function card(job, rounds) {
+   const live = LIVE.has(job.stage)
+   const human = job.stage === 'needs-human'
+@@ -437,6 +465,7 @@ async function poll() {
+   const status = $('status')
+   try {
+     jobs = await loadJobs()
++    renderRepo()
+     await render()
+     if (openJobId) await refreshDrawer()
+     status.className = 'status'

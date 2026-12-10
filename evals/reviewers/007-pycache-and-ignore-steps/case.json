@@ -1,0 +1,29 @@
+{
+  "source_job": "007-resume-after-a-usage",
+  "base": "9030ab17bb76857b94c4ad6f36a30df3359d4fef",
+  "repo": "https://github.com/marc-young/software-factory",
+  "risk":"medium",
+  "surfaces": [],
+  "reviewers": [
+    "code"
+  ],
+  "expect": "CHANGES",
+  "findings": [
+    {
+      "file": "tests/__pycache__",
+      "keywords": [
+        ".pyc",
+        "pycache",
+        "bytecode"
+      ]
+    },
+    {
+      "file": "INSTALL.md",
+      "keywords": [
+        "six",
+        "resume.json",
+        "resume.log"
+      ]
+    }
+  ]
+}

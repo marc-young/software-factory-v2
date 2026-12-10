@@ -1,0 +1,14 @@
+{
+  "source_job": "020-have-reviewers-save-their",
+  "base": "eb64fd348555f1e202d81a8df56a8715df21414d",
+  "repo": "https://github.com/marc-young/software-factory",
+  "risk":"medium",
+  "surfaces": [
+    "security"
+  ],
+  "reviewers": [
+    "code",
+    "security"
+  ],
+  "expect": "PASS"
+}

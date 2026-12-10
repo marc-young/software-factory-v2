@@ -1,0 +1,27 @@
+{
+  "source_job": "013-move-project-tailoring-out",
+  "base": "cc61c682fc5f816dfc0af24e3bf36f34324cecd8",
+  "repo": "https://github.com/marc-young/software-factory",
+  "risk":"medium",
+  "surfaces": [
+    "security"
+  ],
+  "reviewers": [
+    "code",
+    "security"
+  ],
+  "expect": "CHANGES",
+  "findings": [
+    {
+      "file": "factory/bin/gate",
+      "keywords": [
+        "case-sensitive",
+        "case sensitive",
+        "case-insensitive",
+        "case insensitive",
+        "casefold",
+        "lower()"
+      ]
+    }
+  ]
+}

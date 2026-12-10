@@ -1,0 +1,279 @@
+diff --git a/.claude/skills/factory/SKILL.md b/.claude/skills/factory/SKILL.md
+index 8612641..66a4700 100644
+--- a/.claude/skills/factory/SKILL.md
++++ b/.claude/skills/factory/SKILL.md
+@@ -188,8 +188,8 @@ every reviewer has finished:
+ `decision.md` is missing, apply the missing-file rule):
+ 
+ - `APPROVE`: `factory/bin/job merge <id>`. It syncs the branch with the base,
+-  runs the gate again, pushes, and merges the PR, ending in `merged`. If any
+-  of that fails it moves the job to `needs-human` and says why.
++  runs the gate again if the sync changed the branch, pushes, and merges the
++  PR, ending in `merged`. If any of that fails it moves the job to `needs-human` and says why.
+ - `ESCALATE`: `factory/bin/job advance <id> needs-human`. It marks the PR ready,
+   posts the decision on it and labels the issue `factory:needs-human`.
+ 
+diff --git a/DESIGN.md b/DESIGN.md
+index 88bb247..d4d0dd1 100644
+--- a/DESIGN.md
++++ b/DESIGN.md
+@@ -39,7 +39,7 @@ spec-writer (opus) → spec.md
+ builder            → commits; first round pushes + opens draft PR "Closes #<n>"
+ gate (script)      → checks.sh; FAIL → builder gets the log, no reviewers spawned
+ reviewers (routed) → parallel, WAIT FOR ALL; CHANGES → builder → gate → reviewers (max rounds)
+-approver (opus)    → APPROVE: sync origin/main, gate, gh pr merge
++approver (opus)    → APPROVE: sync origin/main, gate if that changed it, gh pr merge
+                      ESCALATE: PR ready, decision as PR comment, label factory:needs-human
+ ```
+ 
+@@ -89,7 +89,9 @@ A low-risk change with no UI runs one Haiku reviewer. Routing is visible in
+ one file and changes without touching a prompt.
+ 
+ **Scripts decide whether it works.** The gate runs `checks.sh` before any
+-reviewer is spawned, and again after syncing with `main` before the merge.
++reviewer is spawned, and again after syncing with `main` before the merge,
++unless the sync changed nothing and the round's gate already passed that
++commit (`merge_gate: "always"` re-runs it anyway).
+ A failing build goes straight back to the builder with the log. The gate runs
+ the main checkout's copy of `checks.sh`, so a branch can't edit the checks it
+ is judged by. It fails any branch that modifies or deletes a file under
+@@ -108,7 +110,9 @@ they read the diff for correctness, scope, security, UX and visual fit.
+ the main checkout was dirty or busy. v2 merges with `gh pr merge`, so branch
+ protection, required checks and the PR history all apply, and your main
+ checkout is never touched. Before merging, the branch is synced with `main` and
+-gated again, because another job may have merged since it was tested.
++gated again, because another job may have merged since it was tested. When the
++sync changes nothing and the round's gate passed that exact commit, the gate is
++skipped and `merge-checks.md` says so; `merge_gate: "always"` restores the re-run.
+ 
+ **You approve by merging.** The approver merges what it would merge itself and
+ escalates the rest with a specific question. An escalated PR is ready for
+diff --git a/INSTALL.md b/INSTALL.md
+index 35389ca..34c2e0d 100644
+--- a/INSTALL.md
++++ b/INSTALL.md
+@@ -158,6 +158,8 @@ if there is at least one:
+ - `ports`: move `base` if the project already uses ports 5100–5199.
+ - `protected_paths`: extra paths no job should ever change.
+ - `concurrency`: only if the user asks.
++- `merge_gate`: `"always"` re-runs the gate before every merge; the default,
++  `"changed"`, re-runs it only when syncing with the base changed the branch.
+ 
+ ```json
+ {
+diff --git a/README.md b/README.md
+index b23033f..e39321f 100644
+--- a/README.md
++++ b/README.md
+@@ -44,7 +44,7 @@ gate (script) ─FAIL──┤  factory/checks.sh; no reviewer runs on a failing
+         ▼ PASS       │
+ reviewers ─CHANGES───┘  code (haiku | sonnet), + ux & ui on UI changes, + security
+         ▼ all PASS
+-approver (opus) ── APPROVE  → sync with main, gate again, gh pr merge
++approver (opus) ── APPROVE  → sync with main, gate again if that changed it, gh pr merge
+                 └─ ESCALATE → PR ready for you, issue labeled factory:needs-human
+ ```
+ 
+diff --git a/factory/bin/factory_config.py b/factory/bin/factory_config.py
+index 5942fa3..051ff65 100644
+--- a/factory/bin/factory_config.py
++++ b/factory/bin/factory_config.py
+@@ -38,7 +38,8 @@ def _fail(msg):
+ 
+ 
+ def load(factory_dir):
+-    """config.json, merged with config.local.json if it exists. Exits 1 unless protected_paths is a list of strings."""
++    """config.json, merged with config.local.json if it exists. Exits 1 unless protected_paths is a list of strings
++    and merge_gate, if set, is "changed" or "always"."""
+     factory_dir = Path(factory_dir)
+     config = _read(factory_dir / "config.json")
+     local_path = factory_dir / "config.local.json"
+@@ -53,4 +54,6 @@ def load(factory_dir):
+     for item in paths:
+         if not isinstance(item, str):
+             _fail(f"protected_paths must be a list of strings, not a list holding {type(item).__name__}")
++    if config.get("merge_gate", "changed") not in ("changed", "always"):
++        _fail(f'merge_gate must be "changed" or "always", not {json.dumps(config["merge_gate"])}')
+     return config
+diff --git a/factory/bin/job b/factory/bin/job
+index 1d9526c..3fe58a9 100755
+--- a/factory/bin/job
++++ b/factory/bin/job
+@@ -10,7 +10,7 @@ Usage:
+   job queue                      what /factory run should do with each labeled issue
+   job create <issue>             new job for an open `factory` issue; prints the job id
+   job advance <job> <stage>      move a job to <stage>, or refuse
+-  job merge <job>                APPROVE → sync with the base branch, gate, merge the PR
++  job merge <job>                APPROVE → sync with the base branch, gate if that changed it, merge the PR
+   job feedback <job>             needs-human → build, with your feedback (stdin) as feedback-<k>.md
+   job reject <job>               needs-info or needs-human → rejected, with your reason (stdin) as rejection.md
+   job agents <job> <json>        record the routed agent set (called by factory/bin/route)
+@@ -681,15 +681,27 @@ def cmd_merge(job):
+         print(f"{job['id']}: needs-human: {why.splitlines()[0]}")
+ 
+     git(job, "fetch", "origin", BASE)
++    before = git(job, "rev-parse", "HEAD").stdout.strip()
+     merged = git(job, "merge", "--no-edit", f"origin/{BASE}", check=False)
+     if merged.returncode != 0:
+         git(job, "merge", "--abort", check=False)
+         return fail(f"The branch conflicts with {BASE}:\n\n```\n{merged.stdout.strip()}\n```")
+-    # Through sys.executable: Windows can't start a script by its shebang.
+-    gate = subprocess.run([sys.executable, str(BIN / "gate"), job["id"], "--merge"], capture_output=True, text=True)
+-    if gate.returncode != 0:
+-        return fail(f"The gate failed after syncing with {BASE}. "
+-                    f"See round-{job['round']}/merge-checks.md.\n\n{gate.stdout.strip()}")
++    head = git(job, "rev-parse", "HEAD").stdout.strip()
++    checks = round_dir(job) / "checks.md"
++    h = header(checks) if checks.exists() else {}
++    if (head == before or h.get("COMMIT") == head and h.get("GATE") == "PASS"
++            and CONFIG.get("merge_gate", "changed") == "changed"):
++        why = (f"syncing with {BASE} changed nothing, and commit {head[:7]} passed the gate "
++               f"in round {job['round']} (round-{job['round']}/checks.md)")
++        (round_dir(job) / "merge-checks.md").write_text(f"GATE: PASS\nCOMMIT: {head}\n\n## Summary\n- Gate skipped: {why}\n")
++        print(f"{job['id']}: merge gate skipped: {why}")
++    else:
++        # Through sys.executable: Windows can't start a script by its shebang.
++        gate = subprocess.run([sys.executable, str(BIN / "gate"), job["id"], "--merge"],
++                              capture_output=True, text=True)
++        if gate.returncode != 0:
++            return fail(f"The gate failed after syncing with {BASE}. "
++                        f"See round-{job['round']}/merge-checks.md.\n\n{gate.stdout.strip()}")
+     try:
+         git(job, "push", "origin", job["branch"])
+         if gh_json("pr", "view", str(job["pr"]), "--json", "isDraft")["isDraft"]:
+diff --git a/tests/test_config.py b/tests/test_config.py
+index 72bbd70..fff6d0e 100644
+--- a/tests/test_config.py
++++ b/tests/test_config.py
+@@ -96,6 +96,20 @@ class LoadTest(FactoryTreeTest):
+                 shutil.rmtree(self.jobs / "001-fixture", ignore_errors=True)
+                 self.assert_route_fails_cleanly("protected_paths")
+ 
++    def test_merge_gate_absent_changed_or_always_loads(self):
++        self.assertNotIn("merge_gate", factory_config.load(self.factory))
++        for value in ("changed", "always"):
++            with self.subTest(value=value):
++                self.write_local_config({"merge_gate": value})
++                self.assertEqual(factory_config.load(self.factory)["merge_gate"], value)
++
++    def test_unknown_merge_gate_fails_cleanly(self):
++        for value in ("never", None, 1):
++            with self.subTest(value=value):
++                self.write_local_config({"merge_gate": value})
++                shutil.rmtree(self.jobs / "001-fixture", ignore_errors=True)
++                self.assert_route_fails_cleanly("merge_gate")
++
+     def test_gate_fails_cleanly_on_null_protected_paths(self):
+         self.write_local_config({"protected_paths": None})
+         self.make_job("001-fixture", stage="gate", round=1)
+diff --git a/tests/test_job.py b/tests/test_job.py
+index b74d402..e8cf6de 100644
+--- a/tests/test_job.py
++++ b/tests/test_job.py
+@@ -1,6 +1,7 @@
+ """Smoke tests for factory/bin/job's offline commands."""
+ 
+ import json
++import subprocess
+ import unittest
+ from pathlib import Path
+ 
+@@ -154,5 +155,98 @@ class QueueWorktreeCleanupTest(FactoryTreeTest):
+         self.assertEqual(self.git("branch", "--list", "factory/001-fixture").stdout, "")
+ 
+ 
++class MergeGateTest(FactoryTreeTest):
++    """`job merge` skips the merge gate only when syncing with the base changes nothing."""
++
++    def setUp(self):
++        super().setUp()
++        tmp = self.factory.parent
++        self.origin = tmp / "origin.git"
++        self.ran = tmp / "checks-ran.txt"
++        self.init_repo()
++        self.git("branch", "-M", "main")
++        self.git("config", "user.name", "t")
++        self.git("config", "user.email", "t@t")
++        self.git("config", "commit.gpgsign", "false")
++        self.git("init", "-q", "--bare", str(self.origin))
++        self.git("remote", "add", "origin", str(self.origin))
++        self.git("push", "-q", "origin", "main")
++        (self.factory / "checks.sh").write_text(f"echo ran >> '{self.ran.as_posix()}'\n", encoding="utf-8")
++
++        self.make_job("001-fixture", stage="merging", round=1)
++        job = self.read_job("001-fixture")
++        job["pr"] = 5
++        (self.jobs / "001-fixture" / "job.json").write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
++        self.worktree = Path(job["worktree"])
++        self.git("worktree", "add", "-q", "-b", "factory/001-fixture", str(self.worktree), "main")
++        (self.worktree / "app.py").write_text("print('hi')\n", encoding="utf-8")
++        self.wt_git("add", "app.py")
++        self.wt_git("commit", "-q", "-m", "add app")
++        self.wt_git("push", "-q", "origin", "factory/001-fixture")
++        self.head = self.wt_git("rev-parse", "HEAD").stdout.strip()
++        self.round = self.jobs / "001-fixture" / "round-1"
++        self.round.mkdir()
++        self.fake_open_pr()
++
++    def wt_git(self, *args):
++        return subprocess.run(["git", *args], cwd=self.worktree, capture_output=True, text=True, check=True)
++
++    def fake_open_pr(self):
++        """A stand-in `gh`: PR 5 is an open, non-draft PR until `pr merge` merges it."""
++        script = self.factory.parent / "gh.py"
++        flag = (self.factory.parent / "pr-merged").as_posix()
++        script.write_text(
++            "import json, os, sys\n"
++            "args = sys.argv[1:]\n"
++            "if args[:2] == ['pr', 'view'] and args[-1] == 'state':\n"
++            f"    print(json.dumps({{'state': 'MERGED' if os.path.exists({flag!r}) else 'OPEN'}}))\n"
++            "elif args[:2] == ['pr', 'view'] and args[-1] == 'isDraft':\n"
++            "    print(json.dumps({'isDraft': False}))\n"
++            "elif args[:2] == ['pr', 'merge']:\n"
++            f"    open({flag!r}, 'w').close()\n"
++            "elif args[:2] != ['pr', 'ready']:\n"
++            "    sys.exit(f'fake gh: unexpected {args}')\n", encoding="utf-8")
++        self.env["FACTORY_GH"] = str(script)
++
++    def write_checks(self, commit, verdict="PASS"):
++        (self.round / "checks.md").write_text(f"GATE: {verdict}\nCOMMIT: {commit}\n\n## Summary\n- x\n",
++                                              encoding="utf-8")
++
++    def merge(self):
++        res = self.run_bin("job", "merge", "001-fixture")
++        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
++        self.assertEqual(self.read_job("001-fixture")["stage"], "merged", res.stdout + res.stderr)
++        return res
++
++    def test_noop_merge_with_passing_checks_skips_gate(self):
++        self.write_checks(self.head)
++        res = self.merge()
++        self.assertFalse(self.ran.exists(), "checks.sh ran")
++        self.assertFalse((self.round / "merge-checks.log").exists())
++        text = (self.round / "merge-checks.md").read_text(encoding="utf-8")
++        self.assertTrue(text.startswith(f"GATE: PASS\nCOMMIT: {self.head}\n\n## Summary\n"), text)
++        self.assertIn("skipped", text.split("## Summary\n", 1)[1].splitlines()[0])
++        self.assertIn("merge gate skipped", res.stdout)
++
++    def test_base_moved_runs_gate(self):
++        self.write_checks(self.head)
++        self.git("commit", "-q", "--allow-empty", "-m", "base moves")
++        self.git("push", "-q", "origin", "main")
++        self.merge()
++        self.assertTrue(self.ran.exists(), "checks.sh didn't run")
++        self.assertTrue((self.round / "merge-checks.log").exists())
++
++    def test_checks_for_older_commit_runs_gate(self):
++        self.write_checks(self.wt_git("rev-parse", "HEAD~1").stdout.strip())
++        self.merge()
++        self.assertTrue(self.ran.exists(), "checks.sh didn't run")
++
++    def test_merge_gate_always_runs_gate(self):
++        self.write_local_config({"merge_gate": "always"})
++        self.write_checks(self.head)
++        self.merge()
++        self.assertTrue(self.ran.exists(), "checks.sh didn't run")
++
++
+ if __name__ == "__main__":
+     unittest.main()

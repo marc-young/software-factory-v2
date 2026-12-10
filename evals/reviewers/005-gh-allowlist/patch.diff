@@ -1,0 +1,641 @@
+diff --git a/.claude/settings.json b/.claude/settings.json
+new file mode 100644
+index 0000000..9de022b
+--- /dev/null
++++ b/.claude/settings.json
+@@ -0,0 +1,23 @@
++{
++  "permissions": {
++    "allow": [
++      "Bash(git:*)",
++      "Bash(gh:*)",
++      "Bash(factory/bin/job:*)",
++      "Bash(factory/bin/gate:*)",
++      "Bash(factory/bin/route:*)",
++      "Bash(factory/checks.sh:*)",
++      "Bash(bash factory/checks.sh:*)",
++      "Bash(cat:*)",
++      "Bash(head:*)",
++      "Bash(ls:*)",
++      "Read",
++      "Grep",
++      "Glob",
++      "Edit",
++      "Write",
++      "Agent",
++      "SendMessage"
++    ]
++  }
++}
+diff --git a/.gitignore b/.gitignore
+index c8d3c12..1ea1012 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,3 +1,6 @@
+ /factory/jobs/
+ /.worktrees/
+ /factory/limits.json
++/factory/resume.json
++/factory/resume.log
++/factory/resume.off
+diff --git a/DESIGN.md b/DESIGN.md
+index 0bbd671..211bc26 100644
+--- a/DESIGN.md
++++ b/DESIGN.md
+@@ -1,7 +1,7 @@
+ # Design
+ 
+ How the v2 factory works, and why it's built this way. The source is small
+-enough to read in one sitting: one skill, eight agents, four scripts and a
++enough to read in one sitting: one skill, eight agents, five scripts and a
+ config file.
+ 
+ ## The idea
+@@ -23,7 +23,8 @@ skim a job on the dashboard and read the detail only where it matters.
+ | Agents | `.claude/agents/*.md` | One file per role. Each reads files, writes exactly one file, and replies with one line. |
+ | State | `factory/jobs/<job-id>/` | `job.json` plus every agent's file. Gitignored, local to the machine running the factory. |
+ | Spine | `factory/bin/job`, `gate`, `route` | Deterministic. `job` is the only writer of `job.json` and refuses illegal moves. |
+-| Status line | `factory/bin/statusline` | Display only. Saves the 5-hour and weekly limit usage for the dashboard; the factory doesn't change scheduling because of limits. |
++| Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage for the dashboard. When a limit is hit while jobs are unfinished, it arms a one-off restart for after the reset. |
++| Restart timer | `factory/bin/resume` | Started detached by the status line. At the reset time it checks again and runs `claude -p "/factory run"` once. |
+ | Checks | `factory/checks.sh` | The repo's test, lint, typecheck and build commands. The only repo-specific script. |
+ | Exit | the PR | Every job ends as a PR that closes its issue. Merging it is the approval. |
+ 
+@@ -49,7 +50,9 @@ The legal moves are in `TRANSITIONS` at the top of `factory/bin/job`.
+ 
+ **Issues are the queue; you trigger the run.** `/factory run` drains every open
+ `factory` issue. Nothing runs in GitHub Actions or on a schedule: the factory
+-runs on your machine, on your Claude plan, when you start it. An issue can't
++runs on your machine, on your Claude plan, when you start it. The one exception
++is the one-off restart after a limit reset, which the status line starts on your
++machine when a run stops at a limit with jobs unfinished. An issue can't
+ start a Claude Code session by itself, and keeping it local means your
+ worktrees, dev servers and dashboard are right there.
+ 
+@@ -136,6 +139,8 @@ break this.
+   through `gh pr merge`. The factory never deploys.
+ - One PR per issue; at most `max_rounds` build rounds per job before a human
+   is asked.
++- The unattended restart after a limit uses only the `.claude/settings.json`
++  allowlist and never skips permissions.
+ 
+ ## What changed from v1
+ 
+diff --git a/INSTALL.md b/INSTALL.md
+index 0cc11df..d8555ef 100644
+--- a/INSTALL.md
++++ b/INSTALL.md
+@@ -19,7 +19,8 @@ Stop and tell the user if any of these fail:
+ - `python3 --version` is 3.10 or later. The scripts use only the standard
+   library.
+ - None of the files in step 1 already exist. If one does, show the user the
+-  clash and ask before overwriting.
++  clash and ask before overwriting. For `.claude/settings.json`, merge the
++  `permissions.allow` entries into the existing file instead.
+ 
+ ## 1. Copy
+ 
+@@ -41,7 +42,9 @@ factory/bin/job
+ factory/bin/gate
+ factory/bin/route
+ factory/bin/statusline
++factory/bin/resume
+ factory/dashboard.html
++.claude/settings.json
+ ```
+ 
+ ```bash
+@@ -49,9 +52,12 @@ SRC=https://raw.githubusercontent.com/zazencodes/zazencodes-season-3/main/src/so
+ for f in <the paths above>; do
+   mkdir -p "$(dirname "$f")" && curl -fsSL "$SRC/$f" -o "$f"
+ done
+-chmod +x factory/checks.sh factory/bin/job factory/bin/gate factory/bin/route factory/bin/statusline
++chmod +x factory/checks.sh factory/bin/job factory/bin/gate factory/bin/route factory/bin/statusline factory/bin/resume
+ ```
+ 
++If the project already has `.claude/settings.json`, don't overwrite it: add
++the entries of this one's `permissions.allow` list to its `permissions.allow`.
++
+ Don't copy `README.md`, `DESIGN.md`, `INSTALL.md`, `LICENSE`, `examples/`, `docs/` or
+ `tests/`. They describe the reference, not the user's project.
+ 
+@@ -117,21 +123,27 @@ Each job works in its own git worktree, a full checkout of the repo at
+ read `.gitignore` sees those copies too; exclude `.worktrees/` in its config.
+ ```
+ 
+-**`.gitignore`.** Append these three lines:
++**`.gitignore`.** Append these six lines:
+ 
+ ```gitignore
+ /factory/jobs/
+ /.worktrees/
+ /factory/limits.json
++/factory/resume.json
++/factory/resume.log
++/factory/resume.off
+ ```
+ 
+ `factory/jobs/` is runtime state (job metadata, specs, reviews, check logs)
+ local to the machine running the factory. Each job's worktree is a full
+ checkout in `.worktrees/<job-id>`. `factory/limits.json` is the latest limit
+-usage that `factory/bin/statusline` saves for the dashboard. None of them
+-belongs in the repo. Everything you copied in step 1 does: the skill in `.claude/skills/factory/`, the agents in
+-`.claude/agents/` and the rest of `factory/` are part of the project and get
+-committed, so ignore only these three paths, never `.claude/` or `factory/`.
++usage that `factory/bin/statusline` saves for the dashboard. The three
++`factory/resume.*` files belong to the automatic restart (step 4): the pending
++timer, its log and the off switch. None of them belongs in the repo.
++Everything you copied in step 1 does: the skill in `.claude/skills/factory/`,
++the agents in `.claude/agents/`, `.claude/settings.json` and the rest of
++`factory/` are part of the project and get committed, so ignore only these six
++paths, never `.claude/` or `factory/`.
+ 
+ **Labels.** Create them on GitHub:
+ 
+@@ -151,7 +163,8 @@ gh label create factory:needs-human --color D93F0B --description "The factory ne
+    `description`, `tools`, `model`, and `hooks` on the builder. Claude Code
+    ignores unknown keys without a warning, so a typo silently changes behaviour.
+ 4. `python3 -m json.tool factory/config.json` succeeds.
+-5. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json` prints all three paths, and
++5. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.json factory/resume.log factory/resume.off`
++   prints all six paths, and
+    `git status --porcelain --untracked-files=all` lists every file from step 1
+    (the skill, the agents and `factory/`) as committable.
+ 
+@@ -171,8 +184,9 @@ Then tell the user, in a few lines:
+   the factory what to change with `/factory <anything>`.
+ - To start carefully, set `concurrency` to 1 in `factory/config.json` and read
+   every PR until they trust it.
+-- Optionally, the dashboard can show their 5-hour and weekly limit usage. Tell
+-  them how to set it up; don't edit their Claude Code settings yourself. They
++- The status line shows their 5-hour and weekly limit usage on the dashboard,
++  and it is required for the automatic restart below. Tell them how to set it
++  up; don't edit their Claude Code settings yourself. They
+   add this to `~/.claude/settings.json` or the project's
+   `.claude/settings.local.json`, with the project's absolute path (on Windows
+   the command is `python` instead of `python3`):
+@@ -183,3 +197,38 @@ Then tell the user, in a few lines:
+ 
+   This replaces any status line they already have. The figures are only as
+   fresh as their last active Claude Code session.
++- What the automatic restart does, from the section below.
++
++### Automatic restart after a limit
++
++When a run stops at a usage limit, the factory restarts itself once after the
++limit resets. This needs the status line above.
++
++- **What arms it.** Each time Claude Code runs the status line, it checks the
++  limits. When the 5-hour or weekly window is at 100% and a job in
++  `factory/jobs/` is still in a running stage (not waiting on a human, merged
++  or rejected), it starts one detached timer for that window's reset time plus
++  5 minutes. When both windows are full, it waits for the later reset.
++- **When it fires.** At that time the timer checks again. If no job is still
++  running, or the feature is off, it logs why and stops. Otherwise it runs
++  `claude -p "/factory run"` in the project root, with no window.
++- **Once only.** Each timer restarts the factory once. If the restarted run
++  hits a limit again, nothing restarts it a second time.
++- **Permissions.** The unattended run can't prompt, so it uses only the
++  allowlist in `.claude/settings.json`: `git`, `gh`, `factory/bin/job`,
++  `gate` and `route`, `factory/checks.sh`, `cat`, `head` and `ls`, and the
++  file and agent tools. It never skips permissions. A command outside the list
++  fails in the unattended run instead of prompting. If the project's jobs need
++  a dev server or `agent-browser`, add those commands to the allowlist
++  yourself.
++- **Log.** The timer and the run write to `factory/resume.log`.
++- **Pending timer.** `factory/resume.json` shows when the timer fires
++  (`fires_at`, UTC) and its process id (`pid`). Only one timer is pending at a
++  time.
++- **Cancel it.** Stop the process with `kill <pid>` on macOS/Linux or
++  `taskkill /PID <pid> /F` on Windows, then delete `factory/resume.json`.
++- **Turn it off.** Create an empty `factory/resume.off`. Delete it to turn the
++  restart back on. The status line checks it before arming, and the timer
++  checks it again when it fires.
++- **Warning.** After the restart, don't type in the old interactive window
++  that hit the limit. That can start a second orchestrator on the same jobs.
+diff --git a/factory/bin/resume b/factory/bin/resume
+new file mode 100755
+index 0000000..52abe6e
+--- /dev/null
++++ b/factory/bin/resume
+@@ -0,0 +1,113 @@
++#!/usr/bin/env python3
++"""One-off timer: restart the factory once after a usage limit resets.
++
++Usage:
++  resume <epoch>    wait until <epoch> (Unix seconds), then run `claude -p "/factory run"` once
++  resume --help     print this help
++
++factory/bin/statusline starts this, detached, when a limit is at 100% while a
++job is in a running stage, and records it in factory/resume.json. At the fire
++time it checks again: if factory/resume.off exists or no job is still running,
++it logs why and stops. Otherwise it runs claude in the main checkout with the
++project's .claude/settings.json allowlist and no permission flags. Everything
++goes to factory/resume.log. It never re-arms itself, and it removes
++factory/resume.json when it exits if the file still names its pid.
++"""
++
++import json
++import math
++import os
++import shutil
++import subprocess
++import sys
++import time
++from datetime import datetime, timezone
++from pathlib import Path
++
++FACTORY = Path(__file__).resolve().parents[1]
++REPO = FACTORY.parent
++CLAIM = FACTORY / "resume.json"
++LOG = FACTORY / "resume.log"
++RUNNING = {"intake", "spec", "build", "gate", "review", "approve", "merging"}
++
++
++def usage(out):
++    print(__doc__.split("\n\n")[1], file=out)
++
++
++def iso(t):
++    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++
++
++def log(msg):
++    with open(LOG, "a", encoding="utf-8") as f:
++        f.write(f"{iso(time.time())}\n{msg}\n")
++
++
++def claim_pid():
++    try:
++        return json.loads(CLAIM.read_text(encoding="utf-8")).get("pid")
++    except Exception:
++        return None
++
++
++def job_running():
++    for path in (FACTORY / "jobs").glob("*/job.json"):
++        try:
++            if json.loads(path.read_text(encoding="utf-8")).get("stage") in RUNNING:
++                return True
++        except Exception:
++            continue
++    return False
++
++
++def fire(epoch):
++    # The status line writes our pid into the claim just after starting us.
++    deadline = time.time() + 5
++    while claim_pid() == 0 and time.time() < deadline:
++        time.sleep(0.1)
++    log(f"timer started, fires at {iso(epoch)}")
++    # Short sleeps, so a machine that wakes from sleep fires soon after the time has passed.
++    while (left := epoch - time.time()) > 0:
++        time.sleep(min(left, 60))
++    if (FACTORY / "resume.off").exists():
++        log("skipped: factory/resume.off exists")
++        return
++    if not job_running():
++        log("skipped: no job in a running stage")
++        return
++    claude = shutil.which("claude")
++    if not claude:
++        log("skipped: claude not found on PATH")
++        return
++    log(f'starting `claude -p "/factory run"` in {REPO}')
++    env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
++    with open(LOG, "ab") as out:
++        code = subprocess.run([claude, "-p", "/factory run"], cwd=REPO, env=env,
++                              stdin=subprocess.DEVNULL, stdout=out, stderr=out).returncode
++    log(f"run ended, exit code {code}")
++
++
++def main():
++    args = sys.argv[1:]
++    if args == ["--help"]:
++        usage(sys.stdout)
++        return 0
++    try:
++        epoch = float(args[0]) if len(args) == 1 else math.nan
++        iso(epoch)
++    except (ValueError, OverflowError, OSError):
++        epoch = math.nan
++    if not math.isfinite(epoch):
++        usage(sys.stderr)
++        return 2
++    try:
++        fire(epoch)
++    finally:
++        if claim_pid() == os.getpid():
++            CLAIM.unlink(missing_ok=True)
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/factory/bin/statusline b/factory/bin/statusline
+index 98b4d5f..b2ab47f 100755
+--- a/factory/bin/statusline
++++ b/factory/bin/statusline
+@@ -10,18 +10,30 @@ Claude Code pipes the session JSON on stdin. The script reads
+ rate_limits.five_hour and rate_limits.seven_day, writes them to
+ factory/limits.json when at least one is present, and prints one line such as
+ `5h 42% · wk 18%`. It always exits 0 and never prints a traceback.
++
++When a window is at 100% while a job is in a running stage, it also starts
++factory/bin/resume as a detached one-off timer for that window's reset plus 5
++minutes, recorded in factory/resume.json. Creating factory/resume.off turns
++this off.
+ """
+ 
+ import json
+ import math
+ import os
++import subprocess
+ import sys
+ import tempfile
++import time
+ from datetime import datetime, timezone
+ from pathlib import Path
+ 
+-LIMITS = Path(__file__).resolve().parents[1] / "limits.json"
++FACTORY = Path(__file__).resolve().parents[1]
++LIMITS = FACTORY / "limits.json"
++CLAIM = FACTORY / "resume.json"
+ WINDOWS = ("five_hour", "seven_day")
++RUNNING = {"intake", "spec", "build", "gate", "review", "approve", "merging"}
++MARGIN = 5 * 60
++STALE = 24 * 60 * 60
+ 
+ 
+ def number(v):
+@@ -59,8 +71,78 @@ def pct(w):
+     return f"{math.floor(w['used_percentage'] + 0.5)}%" if w else "--"
+ 
+ 
++def fire_time(limits, now):
++    """Epoch seconds to restart at, or None when no valid window is at 100%."""
++    resets = [w["resets_at"] for w in (limits.get(name) if isinstance(limits, dict) else None for name in WINDOWS)
++              if isinstance(w, dict) and number(w.get("used_percentage")) and number(w.get("resets_at"))
++              and w["used_percentage"] >= 100]
++    return max(max(resets) + MARGIN, now) if resets else None
++
++
++def job_running():
++    for path in (FACTORY / "jobs").glob("*/job.json"):
++        try:
++            if json.loads(path.read_text(encoding="utf-8")).get("stage") in RUNNING:
++                return True
++        except Exception:
++            continue
++    return False
++
++
++def claim_is_stale(now):
++    try:
++        fires_at = json.loads(CLAIM.read_text(encoding="utf-8"))["fires_at"]
++        return datetime.strptime(fires_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp() < now - STALE
++    except FileNotFoundError:
++        return False
++    except Exception:
++        return True
++
++
++def write_claim(fires, pid):
++    fd, tmp = tempfile.mkstemp(dir=FACTORY, prefix=".resume-", suffix=".tmp")
++    try:
++        with os.fdopen(fd, "w", encoding="utf-8") as f:
++            f.write(json.dumps({"fires_at": iso(fires), "pid": pid}) + "\n")
++        os.replace(tmp, CLAIM)
++    except BaseException:
++        os.unlink(tmp)
++        raise
++
++
++def arm(limits):
++    """Start one detached factory/bin/resume timer when a limit is hit and jobs are unfinished."""
++    now = time.time()
++    fires = fire_time(limits, now)
++    if fires is None or (FACTORY / "resume.off").exists() or not job_running():
++        return
++    if claim_is_stale(now):
++        CLAIM.unlink()
++    # The exclusive create is the claim: concurrent status lines can't both arm.
++    fd = os.open(CLAIM, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
++    with os.fdopen(fd, "w", encoding="utf-8") as f:
++        f.write(json.dumps({"fires_at": iso(fires), "pid": 0}) + "\n")
++    try:
++        cmd = [sys.executable, str(FACTORY / "bin" / "resume"), str(int(fires))]
++        std = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++        if os.name == "nt":
++            flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
++            try:
++                # Leave Claude Code's job object, if it allows it, so the timer outlives the window.
++                proc = subprocess.Popen(cmd, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **std)
++            except OSError:
++                proc = subprocess.Popen(cmd, creationflags=flags, **std)
++        else:
++            proc = subprocess.Popen(cmd, start_new_session=True, **std)
++        write_claim(fires, proc.pid)
++    except BaseException:
++        CLAIM.unlink()
++        raise
++
++
+ def main():
+     windows = dict.fromkeys(WINDOWS)
++    limits = None
+     try:
+         data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+         limits = data.get("rate_limits") if isinstance(data, dict) else None
+@@ -71,7 +153,11 @@ def main():
+         pass
+     try:
+         sys.stdout.reconfigure(encoding="utf-8")
+-        print(f"5h {pct(windows['five_hour'])} · wk {pct(windows['seven_day'])}")
++        print(f"5h {pct(windows['five_hour'])} · wk {pct(windows['seven_day'])}", flush=True)
++    except Exception:
++        pass
++    try:
++        arm(limits)
+     except Exception:
+         pass
+     return 0
+diff --git a/tests/test_resume.py b/tests/test_resume.py
+new file mode 100644
+index 0000000..3d31cb2
+--- /dev/null
++++ b/tests/test_resume.py
+@@ -0,0 +1,173 @@
++"""Smoke tests for the automatic restart: arming in factory/bin/statusline and factory/bin/resume.
++
++A fake `claude` goes first on PATH, so no test ever launches the real one.
++"""
++
++import json
++import os
++import signal
++import time
++from datetime import datetime, timezone
++from pathlib import Path
++
++from tests.factory_tree import FactoryTreeTest
++from tests.test_statusline import BOTH
++
++WAIT = 30
++WAITING_STAGES = ("needs-human", "merged", "needs-info", "rejected")
++
++
++def iso(t):
++    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++
++
++def full(five_resets, week_resets=None, week_pct=50):
++    return json.dumps({"rate_limits": {
++        "five_hour": {"used_percentage": 100, "resets_at": five_resets},
++        "seven_day": {"used_percentage": week_pct, "resets_at": week_resets or five_resets + 86400},
++    }})
++
++
++class ResumeTest(FactoryTreeTest):
++    def setUp(self):
++        super().setUp()
++        fake = self.factory.parent / "fakebin"
++        fake.mkdir()
++        if os.name == "nt":
++            (fake / "claude.cmd").write_text(
++                "@echo fake-claude args: %*\r\n@echo fake-claude cwd: %CD%\r\n"
++                "@if defined CLAUDECODE (echo fake-claude nested) else (echo fake-claude fresh)\r\n")
++        else:
++            script = fake / "claude"
++            script.write_text('#!/bin/sh\necho "fake-claude args: $*"\necho "fake-claude cwd: $(pwd -P)"\n'
++                              'if [ -n "$CLAUDECODE" ]; then echo "fake-claude nested"; else echo "fake-claude fresh"; fi\n')
++            script.chmod(0o755)
++        self.env["PATH"] = str(fake) + os.pathsep + self.env.get("PATH", "")
++        self.env["CLAUDECODE"] = "1"
++        self.claim = self.factory / "resume.json"
++        self.log = self.factory / "resume.log"
++
++    def statusline(self, stdin):
++        res = self.run_bin("statusline", input=stdin)
++        self.assertEqual(res.returncode, 0, res.stderr)
++        self.assertEqual(res.stderr, "")
++        return res
++
++    def wait_for_run(self):
++        """Wait for the timer to finish its claude run and remove its claim."""
++        deadline = time.time() + WAIT
++        while time.time() < deadline:
++            if not self.claim.exists() and self.log.exists() and "exit code" in self.log.read_text(encoding="utf-8"):
++                return self.log.read_text(encoding="utf-8")
++            time.sleep(0.2)
++        self.fail(f"timer didn't finish in {WAIT}s")
++
++    def assert_fake_ran(self, text):
++        self.assertIn("fake-claude args: -p", text)
++        self.assertIn("/factory run", text)
++        cwd = text.split("fake-claude cwd: ")[1].splitlines()[0].strip()
++        self.assertTrue(os.path.samefile(cwd, self.factory.parent), cwd)
++        self.assertIn("fake-claude fresh", text)
++        self.assertEqual(text.count("fake-claude args"), 1)
++
++    def test_below_limit_with_running_job(self):
++        self.make_job("1-a", stage="build")
++        res = self.statusline(BOTH)
++        self.assertEqual(res.stdout, "5h 42% · wk 18%\n")
++        self.assertEqual(sorted(p.name for p in self.factory.iterdir()), ["bin", "config.json", "jobs", "limits.json"])
++
++    def test_arms_and_fires_once(self):
++        self.make_job("1-a", stage="build")
++        res = self.statusline(full(int(time.time()) - 300))
++        self.assertTrue(res.stdout.startswith("5h 100% · wk "), res.stdout)
++        text = self.wait_for_run()
++        self.assert_fake_ran(text)
++        self.assertRegex(text, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\ntimer started")
++
++    def test_no_running_job_no_arm(self):
++        for i, stage in enumerate(WAITING_STAGES, 1):
++            self.make_job(f"{i}-a", stage=stage)
++        self.statusline(full(int(time.time()) - 300))
++        self.assertFalse(self.claim.exists())
++        self.assertFalse(self.log.exists())
++
++    def test_no_jobs_no_arm(self):
++        self.statusline(full(int(time.time()) - 300))
++        self.assertFalse(self.claim.exists())
++        self.assertFalse(self.log.exists())
++
++    def test_off_switch_stops_arming(self):
++        self.make_job("1-a", stage="build")
++        (self.factory / "resume.off").touch()
++        self.statusline(full(int(time.time()) - 300))
++        self.assertFalse(self.claim.exists())
++        self.assertFalse(self.log.exists())
++
++    def test_pending_timer_blocks_second(self):
++        self.make_job("1-a", stage="build")
++        before = json.dumps({"fires_at": iso(time.time() + 3600), "pid": 999999}) + "\n"
++        self.claim.write_text(before, encoding="utf-8")
++        self.statusline(full(int(time.time()) - 300))
++        self.assertEqual(self.claim.read_text(encoding="utf-8"), before)
++        self.assertFalse(self.log.exists())
++
++    def test_stale_claim_is_replaced(self):
++        self.make_job("1-a", stage="build")
++        self.claim.write_text(json.dumps({"fires_at": iso(time.time() - 25 * 3600), "pid": 999999}), encoding="utf-8")
++        self.statusline(full(int(time.time()) - 300))
++        self.assert_fake_ran(self.wait_for_run())
++
++    def test_fires_at_later_full_window(self):
++        self.make_job("1-a", stage="build")
++        five, week = int(time.time()) + 3600, int(time.time()) + 7200
++        self.statusline(full(five, week, week_pct=100))
++        claim = json.loads(self.claim.read_text(encoding="utf-8"))
++        try:
++            self.assertEqual(claim["fires_at"], iso(week + 300))
++            self.assertIsInstance(claim["pid"], int)
++            self.assertGreater(claim["pid"], 0)
++        finally:
++            os.kill(claim["pid"], signal.SIGTERM)
++            time.sleep(0.5)
++            self.claim.unlink()
++
++    def test_arming_failure_is_silent(self):
++        self.make_job("1-a", stage="build")
++        self.claim.mkdir()
++        res = self.statusline(full(int(time.time()) - 300))
++        self.assertTrue(res.stdout.startswith("5h 100% · wk 50%"), res.stdout)
++        self.assertFalse(self.log.exists())
++
++    def test_resume_skips_without_running_job(self):
++        self.make_job("1-a", stage="needs-human")
++        res = self.run_bin("resume", str(int(time.time())))
++        self.assertEqual(res.returncode, 0, res.stderr)
++        text = self.log.read_text(encoding="utf-8")
++        self.assertIn("skipped: no job in a running stage", text)
++        self.assertNotIn("fake-claude", text)
++
++    def test_resume_skips_when_off(self):
++        self.make_job("1-a", stage="build")
++        (self.factory / "resume.off").touch()
++        res = self.run_bin("resume", str(int(time.time())))
++        self.assertEqual(res.returncode, 0, res.stderr)
++        text = self.log.read_text(encoding="utf-8")
++        self.assertIn("skipped: factory/resume.off exists", text)
++        self.assertNotIn("fake-claude", text)
++
++    def test_resume_usage(self):
++        res = self.run_bin("resume", "--help")
++        self.assertEqual(res.returncode, 0)
++        self.assertIn("Usage:", res.stdout)
++        res = self.run_bin("resume")
++        self.assertNotEqual(res.returncode, 0)
++        self.assertIn("Usage:", res.stderr)
++        self.assertFalse(self.log.exists())
++
++    def test_settings_allowlist(self):
++        path = Path(__file__).resolve().parents[1] / ".claude" / "settings.json"
++        settings = json.loads(path.read_text(encoding="utf-8"))
++        self.assertIsInstance(settings["permissions"]["allow"], list)
++        text = path.read_text(encoding="utf-8")
++        for bad in ("bypassPermissions", "dangerously", "defaultMode", '"Bash"', "Bash(*)", "statusLine"):
++            self.assertNotIn(bad, text)

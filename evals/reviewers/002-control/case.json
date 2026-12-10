@@ -1,0 +1,15 @@
+{
+  "source_job": "002-display-the-current-repo",
+  "base": "d0495b2c8b4deb1692afbddf995be57a8cd8ce52",
+  "repo": "https://github.com/marc-young/software-factory",
+  "risk":"low",
+  "surfaces": [
+    "ui"
+  ],
+  "reviewers": [
+    "code",
+    "ux",
+    "ui"
+  ],
+  "expect": "PASS"
+}
