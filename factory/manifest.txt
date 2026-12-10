@@ -59,6 +59,7 @@ factory/hosts/claude-code/adapter.json
 factory/hosts/claude-code/finish_hook.py
 factory/hosts/claude-code/limits_status.py
 factory/hosts/claude-code/install.md
+factory/hosts/claude-code/notes/builder.md
 factory/hosts/claude-code/notes/factory.md
 factory/hosts/claude-code/run_log.py
 factory/hosts/claude-code/settings.json
