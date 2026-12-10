@@ -5,7 +5,9 @@ holds case.json, patch.diff (the patch) and spec.md (the job's spec). validate()
 checks every case's case.json against the factory's risk, surface and reviewer
 names, and checks that its patch applies cleanly at its base commit. The patch
 check reads the base tree into a temporary index in the system temp folder, so
-it never changes the working tree, the index or any ref.
+it never changes the working tree or the index. When a case names a repo (the
+https:// URL its base comes from) and the base is missing locally, the check
+fetches that one commit into refs/factory-evals/<base>, the only ref it creates.
 
 Every problem is one line, `<case>: <problem>`. Bad input and git failures are
 problems, never a traceback. Nothing under evals/ ships.
@@ -25,12 +27,15 @@ from pathlib import Path
 CASE_FILE = "case.json"
 PATCH_FILE = "patch.diff"
 SPEC_FILE = "spec.md"
-KEYS = ("source_job", "base", "risk", "surfaces", "reviewers", "expect", "findings")
-REQUIRED = KEYS[:-1]
+REQUIRED = ("source_job", "base", "risk", "surfaces", "reviewers", "expect")
+KEYS = REQUIRED + ("findings", "repo")
 FINDING_KEYS = ("file", "keywords")
 EXPECTS = ("PASS", "CHANGES")
 CONTROL_SUFFIX = "-control"
 BASE_PATTERN = re.compile(r"[0-9a-fA-F]{7,40}")
+FULL_BASE_PATTERN = re.compile(r"[0-9a-fA-F]{40}")
+REPO_SCHEME = "https://"
+FETCH_REF = "refs/factory-evals/"
 
 
 def one_line(text):
@@ -81,6 +86,10 @@ def vocabularies(config):
 
 def non_empty_string(value):
     return isinstance(value, str) and value != ""
+
+
+def https_url(value):
+    return isinstance(value, str) and value.startswith(REPO_SCHEME)
 
 
 def check_names(field, value, names, allow_empty):
@@ -161,6 +170,11 @@ def check_record(name, record, risks, surfaces, reviewers):
             problems.append(f"base must be a string, found {json_type(base)}")
         elif not BASE_PATTERN.fullmatch(base):
             problems.append(f"base must be 7 to 40 hexadecimal characters, found {quote(base)}")
+        elif "repo" in record and not FULL_BASE_PATTERN.fullmatch(base):
+            problems.append(f"base must be 40 hexadecimal characters when repo is set, "
+                            f"found {quote(base)}")
+    if "repo" in record and not https_url(record["repo"]):
+        problems.append(f"repo must be an {REPO_SCHEME} URL, found {quote(record['repo'])}")
     if "risk" in record:
         risk = record["risk"]
         if not isinstance(risk, str):
@@ -220,12 +234,37 @@ def git(repo, args, env=None):
     return done.returncode, done.stderr.decode("utf-8", "replace")
 
 
-def check_patch(repo, base, patch):
-    """A problem when base is no commit in repo or the patch doesn't apply to it."""
+def is_commit(repo, base):
+    code, _ = git(repo, ["rev-parse", "--verify", "-q", f"{base}^{{commit}}"])
+    return code == 0
+
+
+def fetch_base(repo, base, url):
+    """Fetch the one commit base from url into refs/factory-evals/<base>.
+
+    No tags, no branch and no remote-tracking ref; never asks for credentials.
+    True when base is a commit in repo afterwards.
+    """
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     try:
-        code, _ = git(repo, ["rev-parse", "--verify", "-q", f"{base}^{{commit}}"])
-        if code != 0:
-            return f"base {quote(base)} is not a commit in the repository"
+        code, _ = git(repo, ["fetch", "-q", "--no-tags", url,
+                             f"+{base}:{FETCH_REF}{base}"], env)
+        return code == 0 and is_commit(repo, base)
+    except OSError:
+        return False
+
+
+def check_patch(repo, base, patch, url=None):
+    """A problem when base is no commit in repo or the patch doesn't apply to it.
+
+    With url (the case's repo), a base missing in repo is fetched from url first.
+    """
+    try:
+        if not is_commit(repo, base):
+            if url is None:
+                return f"base {quote(base)} is not a commit in the repository"
+            if not fetch_base(repo, base, url):
+                return f"base {base} not found in {url}"
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / "index"))
             code, err = git(repo, ["read-tree", base], env)
@@ -247,10 +286,18 @@ def check_case(folder, repo, risks, surfaces, reviewers):
         folder.name, record, risks, surfaces, reviewers)
     files = {name: check_file(folder / name) for name in (PATCH_FILE, SPEC_FILE)}
     problems += [problem for problem in files.values() if problem]
-    base = record.get("base") if isinstance(record, dict) else None
-    if (files[PATCH_FILE] is None and isinstance(base, str)
-            and BASE_PATTERN.fullmatch(base)):
-        problem = check_patch(repo, base, folder / PATCH_FILE)
+    if not isinstance(record, dict):
+        record = {}
+    base = record.get("base")
+    url = record.get("repo")
+    if "repo" in record:
+        # A case that names a repo is checked only with a fetchable base and URL.
+        well_formed = (isinstance(base, str) and FULL_BASE_PATTERN.fullmatch(base)
+                       and https_url(url))
+    else:
+        well_formed = isinstance(base, str) and BASE_PATTERN.fullmatch(base)
+    if files[PATCH_FILE] is None and well_formed:
+        problem = check_patch(repo, base, folder / PATCH_FILE, url)
         if problem:
             problems.append(problem)
     return problems
