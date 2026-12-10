@@ -47,7 +47,8 @@ SPEC = "# A job\n\n## Summary\n- spec text\n"
 NO_RUN_RECORDS = "agent runs: the host provides no run records"
 ROW_KEYS = {"id", "agent", "model", "round", "start", "end", "tool_calls", "resumes",
             "required_file", "file_first_try", "recovered", "end_kind", "reply_verdict",
-            "tool_errors", "denials", "looked_at"}
+            "tool_errors", "denials", "looked_at", "machine_seconds"}
+PHASES = {"intake", "spec", "build", "gate", "review", "approve"}
 
 
 class FakeAdapter:
@@ -575,6 +576,79 @@ class RunsTest(unittest.TestCase):
         for run_id in ("no-round", "other"):
             self.assertEqual((rows[run_id]["file_first_try"], rows[run_id]["recovered"]),
                              (None, None))
+
+    # ---- machine time (issue #132) ------------------------------------------
+
+    def test_machine_seconds_of_a_run_without_a_limit_error(self):
+        self.make_job()
+        self.assertEqual(self.row([self.saving_builder()])["machine_seconds"], 300.0)
+
+    def test_machine_seconds_leave_out_a_mid_run_limit_wait(self):
+        self.make_job()
+        messages = [self.spawn(), agent(1, error="limit"),
+                    prompt(f"{self.header()} Continue.", 3), agent(4, text="done")]
+        row = self.row([run("w1", "builder", messages, start=0, end=5)])
+        self.assertEqual(row["machine_seconds"], (5 - 0) * 60 - (3 - 1) * 60)
+
+    def test_machine_seconds_keep_a_limit_error_with_no_later_message(self):
+        self.make_job()
+        messages = [self.spawn(), agent(1, text="working"), agent(2, error="limit")]
+        row = self.row([run("w1", "builder", messages, finished=False, start=0, end=5)])
+        self.assertEqual(row["machine_seconds"], 300.0)
+
+    def test_machine_seconds_of_a_run_without_an_end_are_zero(self):
+        self.make_job()
+        record = run("w1", "builder", [self.spawn(), agent(1, text="done")])
+        del record["end"]
+        self.assertEqual(self.row([record])["machine_seconds"], 0)
+
+    def test_sync_sets_the_machine_time_per_phase(self):
+        older = {"id": "old", "agent": "builder", "start": t(10), "end": t(12)}
+        checks = ("GATE: FAIL\nCOMMIT: abc\n\n## Summary\n"
+                  "- Checks failed: exit 1 after 12.5 seconds.\n- Commit abc.\n\n"
+                  "Attempts:\n- Rerun 1: exit 1 after 3.2 seconds: tests.t1\n"
+                  "- Rerun 2: exit 0 after 1.1 seconds: tests.t1\n\n## checks.sh\n```\n"
+                  "- Checks passed: exit 0 after 99.0 seconds.\n```\n")
+        merge = ("GATE: PASS\nCOMMIT: def\n\n## Summary\n"
+                 "- Checks passed: exit 0 after 10.0 seconds.\n")
+        self.make_job(files={
+            "agent-runs.json": json.dumps({"runs": [older]}),
+            "round-1/checks.md": checks,
+            "round-2/merge-checks.md": merge,
+            "round-2/checks.md": "GATE: PASS\n\n- Checks passed: exit 0 after soon seconds.\n",
+        })
+        (self.jobs / JOB / "round-3").mkdir()
+        (self.jobs / JOB / "round-3" / "checks.md").write_bytes(b"\xff\xfe not text")
+        records = [
+            run("in", "intake", [prompt(f"{self.header()} Intake."), agent(1)], start=0, end=1),
+            run("sp", "spec-writer", [prompt(f"{self.header()} Spec."), agent(1)], start=1, end=3),
+            self.reviewer("rv1", "code"),
+            run("rv2", "reviewer-security", [self.spawn("Review round 1."), agent(2)],
+                start=1, end=4),
+            run("ap", "approver", [self.spawn("Final round: 1"), agent(1)], start=6, end=7),
+            run("other", "router", [self.spawn(), agent(1)], start=0, end=1),
+        ]
+        record = self.sync(records)
+        phases = record["machine_phases"]
+        self.assertEqual(set(phases), PHASES)
+        self.assertEqual(phases, {"intake": 60.0, "spec": 120.0, "build": 120.0,
+                                  "gate": 26.8, "review": 480.0, "approve": 60.0})
+        self.assertEqual(record["machine_seconds"], round(sum(phases.values()) + 60.0, 1))
+        self.assertEqual(record["machine_seconds"], 926.8)
+
+    def test_sync_with_no_runs_or_round_files_sets_zero(self):
+        self.make_job()
+        record = self.sync([])
+        self.assertEqual(record["machine_seconds"], 0)
+        self.assertEqual(record["machine_phases"], dict.fromkeys(PHASES, 0))
+
+    def test_sync_without_run_records_reads_the_existing_rows(self):
+        old = {"id": "old", "agent": "reviewer-code", "start": t(0), "end": t(5),
+               "machine_seconds": 90.5}
+        self.make_job(files={"agent-runs.json": json.dumps({"runs": [old]})})
+        record = self.sync(adapter=FakeAdapter(capabilities=("H1",)))
+        self.assertEqual(record["machine_seconds"], 90.5)
+        self.assertEqual(record["machine_phases"]["review"], 90.5)
 
     # ---- FR-006: the Factory group ----------------------------------------
 

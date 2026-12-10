@@ -27,8 +27,10 @@ every stage, and check the columns and cards.
    the title, links to the issue and PR, one row per round (gate chip, then a
    chip per routed reviewer once the gate passed, colored by verdict, pending,
    waiting or invalid), the project and Factory metric chips, the risk, the
-   cost and the elapsed time. A needs-human card says how to approve (merge the
-   PR) or give feedback.
+   cost, the wall clock (the elapsed time, ticking while the job is open) and
+   the machine time (008 FR-011, as `H:MM:SS`, or `-` before the job's first
+   sync that sets it). A needs-human card says how to approve (merge the PR) or
+   give feedback.
 3. **Given** a job with an unknown stage, **Then** a banner names it, and the
    other jobs still show.
 4. **Given** jobs with issue URLs on the forge, **Then** the header shows the

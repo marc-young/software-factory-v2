@@ -13,6 +13,7 @@
   "gate": "PASS",
   "reviews": {"code": "PASS"},
   "cost_usd": 3.4,
+  "machine_seconds": 5421.8,
   "metrics": {
     "groups": [
       {

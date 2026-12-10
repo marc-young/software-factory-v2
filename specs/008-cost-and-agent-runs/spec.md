@@ -80,6 +80,33 @@ rows and the Factory group.
     `flaky passes`, and the breakdown counts `flaky <test>` once per distinct
     test in it. A `FLAKY:` header that isn't such an array is ignored.
 
+---
+
+### User Story 3 - Each job shows its machine time (Priority: P2)
+
+Wall clock time, from a job's start to its end, includes every wait for a
+usage limit or a human. On every sync, the Ledger also works out the job's
+machine time: only the time its agents and the gate's checks actually ran.
+
+**Independent Test**: fixture neutral run records with and without usage-limit
+errors, and a temporary job folder with gate records, then check each row's
+machine time and the job's total and phases.
+
+**Acceptance Scenarios**:
+
+1. **Given** a run with an agent message whose `error` is `limit` at T1 and a
+   next message at T2, **Then** its row's `machine_seconds` is its end minus
+   its start, less T2 - T1. A limit message with no later message adds no
+   wait.
+2. **Given** two reviewer runs that overlap, **Then** each adds its full time
+   to the `review` phase.
+3. **Given** a row saved before rows had `machine_seconds`, **Then** it adds
+   its end minus its start.
+4. **Given** a round's gate record and merge-gate record (005), **Then** the
+   seconds of their checks line and of each rerun line add to the `gate`
+   phase. A file or line that is missing or doesn't parse adds 0 and never
+   fails the sync.
+
 ### Edge Cases
 
 - The path in prompts uses forward slashes on every platform, so matching
@@ -101,7 +128,8 @@ rows and the Factory group.
   (from `Build round N`, `Review round N` or `Final round: N` in the first
   prompt), start and end times, distinct tool calls, resumes, required file,
   `file_first_try`, `recovered`, end (`handback`, `limit`, `api-error` or
-  `interrupted`), reviewer reply verdict, tool errors, denials, and `looked_at`.
+  `interrupted`), reviewer reply verdict, tool errors, denials, `looked_at`, and
+  `machine_seconds` (FR-010).
 - **FR-004**: The required file MUST be: intake file for intake, spec for the
   spec writer, build report for the builder, decision for the approver,
   `round-<N>/review-<r>.md` for reviewer `r`.
@@ -124,10 +152,25 @@ rows and the Factory group.
 - **FR-008**: The denial phrases MUST be the active adapter's declared list
   (024 FR-004), matching its host's permission-denial messages.
 - **FR-009**: A failure to get run records MUST never block a move.
+- **FR-010**: A row's `machine_seconds` MUST be the run's end minus its start,
+  less its usage-limit waits, rounded to one decimal, or 0 when a time is
+  missing or the result is negative. A usage-limit wait is the time from an
+  agent message whose `error` is `limit` to the next message in the same run.
+- **FR-011**: Every full sync MUST set the job's `machine_seconds` (the total)
+  and `machine_phases` (seconds for exactly `intake`, `spec`, `build`, `gate`,
+  `review` and `approve`), rounded to one decimal, from the agent-run rows and
+  the round files. The intake, spec writer, builder, reviewer and approver rows
+  go to their phases; a row of any other agent adds to the total only. Gate
+  time is the seconds of the `Checks passed|failed` and `Rerun <k>` lines of
+  every round's gate and merge-gate record. The Router's sync and moves don't
+  set them, and wall clock time doesn't change.
 
 ### Key Entities
 
 - **Agent-run log**: `{runs: [row…]}` per job, sorted by start time.
+- **Machine time**: the time a job's agents and gate checks actually ran, in
+  seconds. Waits between runs (usage limits, humans) are never inside a run, so
+  they never count.
 - **Short model**: the active adapter's short name for a host model id (024
   FR-004). On Claude Code, the id without the vendor prefix, cut at the first
   `-` (`claude-sonnet-5-5` → `sonnet`).

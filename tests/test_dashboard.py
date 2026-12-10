@@ -332,6 +332,20 @@ class DashboardTest(unittest.TestCase):
         self.assertTrue(any(isinstance(r.get("cost_usd"), float) for r in records))
         self.assertTrue(any(r.get("started_at") and r.get("ended_at") for r in records))
 
+    def test_card_facts_show_wall_clock_and_machine_time(self):
+        start = self.page.index("function cardHtml(")
+        card = self.page[start:self.page.index("\n}\n", start)]
+        self.assertIn("<dt>wall clock</dt><dd class=\"clock\">", card)
+        self.assertIn("<dt>machine</dt><dd>", card)
+        self.assertNotIn("<dt>time</dt>", card)
+        self.assertEqual(card.count('class="clock"'), 1)
+
+    def test_fixtures_have_jobs_with_and_without_machine_time(self):
+        records = fixture_records().values()
+        numeric = [r for r in records if isinstance(r.get("machine_seconds"), (int, float))]
+        self.assertTrue(numeric)
+        self.assertTrue(any("machine_seconds" not in r for r in records))
+
     # User Story 2: the job drawer.
 
     def drawer_files(self):
