@@ -720,6 +720,16 @@ function elapsed(started, ended, now) {
   return `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds % 3600 / 60))}:${pad(seconds % 60)}`;
 }
 
+// A job's machine time: whole seconds as H:MM:SS, the same format as elapsed, else NONE.
+function machine(value) {
+  if (!isNumber(value) || value < 0) {
+    return NONE;
+  }
+  const seconds = Math.floor(value);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds % 3600 / 60))}:${pad(seconds % 60)}`;
+}
+
 function sequence(id) {
   const match = /^(\d+)-/.exec(id);
   return match ? Number(match[1]) : -1;
@@ -746,6 +756,7 @@ async function card(id, record) {
     risk: isObject(record.intake) && typeof record.intake.risk === "string" && record.intake.risk
       ? record.intake.risk : NONE,
     cost: cost(record.cost_usd),
+    machine: machine(record.machine_seconds),
     started: record.started_at === undefined ? null : record.started_at,
     ended: record.ended_at === undefined ? null : record.ended_at,
   };
@@ -1064,7 +1075,8 @@ function cardHtml(c) {
   }
   parts.push(`<dl class="facts"><div><dt>risk</dt><dd>${esc(c.risk)}</dd></div>`
     + `<div><dt>cost</dt><dd>${esc(c.cost)}</dd></div>`
-    + `<div><dt>time</dt><dd class="clock">${NONE}</dd></div></dl>`);
+    + `<div><dt>wall clock</dt><dd class="clock">${NONE}</dd></div>`
+    + `<div><dt>machine</dt><dd>${esc(c.machine)}</dd></div></dl>`);
   if (c.stage === "needs-human") {
     const pr = c.pr === null ? "the job's PR" : `PR #${c.pr}`;
     parts.push('<div class="ask">'
