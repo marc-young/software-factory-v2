@@ -87,7 +87,8 @@ rows and the Factory group.
 
 Wall clock time, from a job's start to its end, includes every wait for a
 usage limit or a human. On every full sync and every next-action save (025),
-the Ledger also works out the job's machine time: only the time its agents and the gate's checks actually ran.
+the Ledger also works out the job's machine time: only the time its agents
+and the gate's checks actually ran.
 
 **Independent Test**: fixture neutral run records with and without usage-limit
 errors, and a temporary job folder with gate records, then check each row's
