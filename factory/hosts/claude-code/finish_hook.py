@@ -25,6 +25,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import contextlib
 import json
 import os
 import re
@@ -119,4 +120,8 @@ def main(stdin=None, out=None, err=None, env=None, nudge=None):
 
 
 if __name__ == "__main__":
+    with contextlib.suppress(Exception):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    with contextlib.suppress(Exception):
+        sys.stderr.reconfigure(encoding="utf-8", newline="\n")
     sys.exit(main(stdin=sys.stdin.buffer if sys.stdin is not None else None))

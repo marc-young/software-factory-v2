@@ -102,6 +102,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -954,4 +955,8 @@ def main(argv=None, cwd=None, shipped_path=None, local_path=None, hosts_dir=None
 
 
 if __name__ == "__main__":
+    with contextlib.suppress(Exception):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    with contextlib.suppress(Exception):
+        sys.stderr.reconfigure(encoding="utf-8", newline="\n")
     sys.exit(main())

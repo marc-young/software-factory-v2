@@ -106,4 +106,6 @@ def main(argv=None, path=None, now=None, out=None, err=None):
 if __name__ == "__main__":
     with contextlib.suppress(Exception):
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    with contextlib.suppress(Exception):
+        sys.stderr.reconfigure(encoding="utf-8", newline="\n")
     sys.exit(main())

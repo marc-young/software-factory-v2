@@ -21,6 +21,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import contextlib
 import hashlib
 import json
 import re
@@ -421,4 +422,8 @@ def main(argv=None, root=None, cases_root=None, repo=None, source=None, baseline
 
 
 if __name__ == "__main__":
+    with contextlib.suppress(Exception):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    with contextlib.suppress(Exception):
+        sys.stderr.reconfigure(encoding="utf-8", newline="\n")
     sys.exit(main())

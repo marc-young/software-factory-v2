@@ -35,6 +35,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import contextlib
 import os
 from pathlib import Path
 
@@ -127,4 +128,8 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
 
 
 if __name__ == "__main__":
+    with contextlib.suppress(Exception):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    with contextlib.suppress(Exception):
+        sys.stderr.reconfigure(encoding="utf-8", newline="\n")
     sys.exit(main())
