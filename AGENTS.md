@@ -11,9 +11,11 @@ and a project the factory builds itself. Read these before any change:
 
 ## Layout
 
-- `specs/`, `.specify/`: the specification. Jobs don't change these unless an
-  issue asks for a spec change. `REBUILD.md` records how the factory was
-  rebuilt from the specs; it is history, not instructions.
+- `specs/`, `.specify/`: the specification. A job that changes behavior that
+  a spec in `specs/` describes updates that spec in the same PR. The
+  constitution (`.specify/memory/constitution.md`) changes only when an issue
+  asks for it. `REBUILD.md` records how the factory was rebuilt from the
+  specs; it is history, not instructions.
 - `factory/`: the shipped factory (tools in `factory/bin/`, portable agent
   definitions in `factory/agents/`, host adapters in `factory/hosts/`, the
   dashboard, the shipped config and the manifest), plus this project's own

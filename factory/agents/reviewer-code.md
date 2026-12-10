@@ -99,6 +99,9 @@ Check the change for:
 - reuse of existing helpers;
 - the repository's conventions and comment density;
 - doc updates the change needs;
+- updates to the specs the agent guide names, where the change alters
+  behavior one of them describes: an out-of-date spec is a spec gap to fix
+  (CHANGES), like a missing doc update;
 - tests for new behavior;
 - that no existing test was weakened, skipped or special-cased to pass;
 - short commit messages;

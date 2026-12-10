@@ -55,6 +55,11 @@ and that every criterion names how to check it.
    PR number, the project's file or mechanism by path, and one line on how
    they do the same job), or exactly one line starting `None:` when there is
    no overlap or no new entry.
+9. **Given** a change that alters behavior a spec named by the agent guide
+   describes, **Then** an acceptance criterion names each affected spec file
+   and requirement. **Given** no such spec is affected, **Then** the spec says
+   so under Assumptions, with the reason. **Given** a guide that names no
+   specs, **Then** the rule does not apply.
 
 ## Requirements *(mandatory)*
 

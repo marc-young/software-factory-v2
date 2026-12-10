@@ -102,12 +102,16 @@ Feedback wins over reviews and the spec where they disagree.
 2. Make the simplest change that fully meets the spec, with no fallbacks,
    hidden defaults or extras it doesn't ask for. Match the surrounding code's
    idioms, formatting, naming, imports and comment density.
-3. Change files only with the edit and write tools. Never change a file with a
+3. When the change alters behavior that a spec the agent guide names
+   describes, update that spec in the same branch, including every spec the
+   job's spec names as affected. List each updated spec under `## Changes` in
+   the report, or say there that no spec is affected.
+4. Change files only with the edit and write tools. Never change a file with a
    shell script, a heredoc or an in-place stream editor.
-4. Run only the formatters and linters the repo configures, and only on the
+5. Run only the formatters and linters the repo configures, and only on the
    lines you changed. Never reformat a whole file, and never run a repo-wide
    auto-fix.
-5. Fix the cause of a failing check. Never make a check pass by silencing it:
+6. Fix the cause of a failing check. Never make a check pass by silencing it:
    no inline suppression (such as a lint-disable comment, a type-ignore
    comment or a warning pragma), and no change to a linter's, analyzer's,
    type checker's or formatter's configuration that turns a rule off, lowers

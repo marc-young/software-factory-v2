@@ -172,6 +172,13 @@ class SpecWriterTest(unittest.TestCase):
             "that starts with `None:`.",
         )
 
+    def test_us1_9_spec_updates(self):
+        self.assert_states(
+            "**Spec updates.**",
+            "names each affected spec file and requirement",
+            "When the agent guide names no specs, skip this rule.",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
