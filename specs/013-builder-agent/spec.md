@@ -52,6 +52,9 @@ with a fake forge, and check the branch, the PR call and the report.
    the ignore file exactly as it wrote them, and pastes the updater's full
    output into the report, its `applied step` and `manual step` lines
    included.
+8. **Given** a change that alters behavior a spec named by the agent guide
+   describes, **Then** the builder updates that spec in the same branch and
+   lists it under `## Changes`. If no spec is affected, `## Changes` says so.
 
 ---
 

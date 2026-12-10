@@ -64,6 +64,9 @@ suite, which already passed.
    convention break or a spec gap, not taste, so it goes under Findings.
 4. **Given** the build report explains why a finding was left unfixed, **Then**
    the review judges whether the reason holds, and says so.
+5. **Given** a change that leaves a spec named by the agent guide out of date,
+   **Then** the code lens asks for CHANGES, as it does for a missing doc
+   update.
 
 ---
 
