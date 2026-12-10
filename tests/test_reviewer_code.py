@@ -146,6 +146,11 @@ class ReviewerCodeTest(unittest.TestCase):
             "the reason holds, and say so in the review."
         )
 
+    def test_us2_5_out_of_date_spec_is_a_gap(self):
+        self.assert_states(
+            "an out-of-date spec is a spec gap to fix (CHANGES), like a missing doc update"
+        )
+
     def test_fr001_review_format(self):
         self.assert_states(
             "The first line is exactly `VERDICT: PASS` or `VERDICT: CHANGES`.",

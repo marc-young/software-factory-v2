@@ -80,6 +80,11 @@ approve" changes no verdict and no rule here.
   require it.
 - **Doc updates.** When the change needs doc updates, make them
   requirements: the agent guide and any doc the guide lists.
+- **Spec updates.** When the change alters behavior that a spec the agent
+  guide names describes, add an acceptance criterion that names each affected
+  spec file and requirement and checks that it is updated in the same change.
+  When no such spec is affected, say so under `## Assumptions`, with the
+  reason. When the agent guide names no specs, skip this rule.
 - **Tests.** Where the repository has a test runner and the behavior can be
   tested, require new tests. Never restate the project checks as an acceptance
   criterion; the gate runs them anyway.

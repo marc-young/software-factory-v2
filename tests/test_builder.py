@@ -169,6 +169,12 @@ class BuilderTest(unittest.TestCase):
             "its `applied step` and `manual step` lines included",
         )
 
+    def test_us1_8_updates_affected_specs(self):
+        self.assert_states(
+            "update that spec in the same branch",
+            "List each updated spec under `## Changes`",
+        )
+
     def test_us2_1_edits_only_with_edit_and_write_tools(self):
         self.assert_states(
             "Change files only with the edit and write tools.",
