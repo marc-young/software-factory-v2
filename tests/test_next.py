@@ -856,6 +856,25 @@ class NextTest(unittest.TestCase):
         self.assertEqual(record["cost_usd"], "n/a")
         self.assertEqual(record["metrics"]["groups"][-1]["name"], "Factory")
 
+    def test_fr007_the_save_sets_the_machine_time(self):
+        runs = [{"id": "in", "agent": "intake", "start": "2026-12-01T00:00:00Z",
+                 "end": "2026-12-01T00:01:00Z"},
+                {"id": "b1", "agent": "builder", "machine_seconds": 30.5},
+                {"id": "rv", "agent": "reviewer-code", "machine_seconds": 20.0}]
+        checks = "GATE: FAIL\n\n## Summary\n- Checks passed: exit 0 after 12.5 seconds.\n"
+        self.write_record("build", round=2, next={"running": [], "live": [], "resumed": [],
+                                                  "cause": "gate"},
+                          files={"agent-runs.json": json.dumps({"runs": runs}),
+                                 "round-1/checks.md": checks})
+        self.assertNotIn("machine_seconds", self.record())
+        self.assertNotIn("machine_phases", self.record())
+        self.run_next()
+        record = self.record()
+        self.assertEqual(record["machine_phases"],
+                         {"intake": 60.0, "spec": 0.0, "build": 30.5, "gate": 12.5,
+                          "review": 20.0, "approve": 0.0})
+        self.assertEqual(record["machine_seconds"], 123.0)
+
     def test_a_failed_sync_keeps_the_moves_and_stops(self):
         tie = f"Job: {JOB}. Job folder: {self.job_dir.resolve().as_posix()}/"
         run = {"id": "r1", "agent": "spec-writer", "start": "2026-12-01T00:00:00Z",
