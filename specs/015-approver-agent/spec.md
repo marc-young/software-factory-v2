@@ -4,6 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 010
+**Governs**: `factory/agents/approver.md`
 
 ## User Scenarios & Testing *(mandatory)*
 

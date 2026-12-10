@@ -4,6 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: none
+**Governs**: `factory/bin/factory_config.py`, `factory/config.json`
 
 ## User Scenarios & Testing *(mandatory)*
 

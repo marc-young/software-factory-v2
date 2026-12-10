@@ -4,6 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 016, 024
+**Governs**: `factory/bin/factory_limits.py`, `factory/bin/factory_resume.py`
 
 ## User Scenarios & Testing *(mandatory)*
 

@@ -4,6 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 008, 016, 024
+**Governs**: `factory/bin/factory_health.py`, `factory/bin/factory_diagnosis.py`, `factory/agents/diagnostician.md`
 
 ## Overview
 

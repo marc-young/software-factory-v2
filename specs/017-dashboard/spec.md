@@ -4,6 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 002, 008, 009, 018
+**Governs**: `factory/dashboard.html`
 
 ## User Scenarios & Testing *(mandatory)*
 
