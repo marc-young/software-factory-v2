@@ -2193,6 +2193,12 @@ ERROR_PREFIX = "Error: "
 METRICS_ERROR_LIMIT = 200
 BREAKDOWN_KEYS = 20
 BREAKDOWN_KEY_LIMIT = 40
+PHASES = ("intake", "spec", "build", "gate", "review", "approve")
+AGENT_PHASES = {"intake": "intake", "spec-writer": "spec", "builder": "build",
+                "approver": "approve"}
+GATE_SECONDS = re.compile(r"^- (?:Checks (?:passed|failed)|Rerun \d+): exit -?\d+ "
+                          r"after (\d+(?:\.\d+)?) seconds[.:]")
+GATE_OUTPUT = "## checks.sh"
 
 
 def file_text(path):
@@ -2312,6 +2318,30 @@ def is_denial(message, phrases):
     return any(phrase in line for phrase in phrases)
 
 
+def span_seconds(start, end):
+    """Seconds from start to end, or None when either can't be parsed."""
+    begin, finish = record_time(start), record_time(end)
+    if begin is None or finish is None:
+        return None
+    return (finish - begin).total_seconds()
+
+
+def run_machine_seconds(run, messages):
+    """The run's end minus its start, less its usage-limit waits, to one decimal; at least 0.
+
+    A wait runs from an agent message whose error is limit to the next message.
+    """
+    total = span_seconds(run.get("start"), run.get("end"))
+    if total is None:
+        return 0
+    for message, following in zip(messages, messages[1:]):
+        if message.get("role") == "agent" and message.get("error") == "limit":
+            wait = span_seconds(message.get("time"), following.get("time"))
+            if wait is not None and wait > 0:
+                total -= wait
+    return round(total, 1) if total > 0 else 0
+
+
 def run_row(run, job_dir, phrases):
     """One agent-run row (008 FR-003) for a run tied to the job."""
     job_dir = Path(job_dir)
@@ -2370,6 +2400,7 @@ def run_row(run, job_dir, phrases):
         "round": number,
         "start": run.get("start"),
         "end": run.get("end"),
+        "machine_seconds": run_machine_seconds(run, messages),
         "tool_calls": len({call.get("id") for m in agents for call in m.get("tool_calls") or ()
                            if isinstance(call, dict)}),
         "resumes": len(resumes),
@@ -2524,6 +2555,49 @@ def factory_group(job_dir, rows, adapter):
         "card": ["no-result"],
         "breakdown": breakdown(counts),
     }
+
+
+def gate_seconds(text):
+    """The seconds of a gate record's checks line and rerun lines, before the checks output."""
+    seconds = 0.0
+    for line in text.splitlines():
+        if line.strip() == GATE_OUTPUT:
+            break
+        match = GATE_SECONDS.match(line)
+        if match:
+            seconds += float(match.group(1))
+    return seconds
+
+
+def machine_time(job_dir, rows):
+    """The job's machine seconds and its seconds per phase, each to one decimal.
+
+    Each row adds its machine_seconds (an older row its end minus its start);
+    every round's checks.md and merge-checks.md add their seconds to gate.
+    """
+    phases = dict.fromkeys(PHASES, 0.0)
+    total = 0.0
+    for row in rows:
+        seconds = row.get("machine_seconds")
+        if not isinstance(seconds, (int, float)) or isinstance(seconds, bool):
+            seconds = span_seconds(row.get("start"), row.get("end")) or 0.0
+        seconds = max(seconds, 0.0)
+        total += seconds
+        agent = row.get("agent") if isinstance(row.get("agent"), str) else ""
+        if agent.startswith(REVIEWER_PREFIX):
+            phases["review"] += seconds
+        elif agent in AGENT_PHASES:
+            phases[AGENT_PHASES[agent]] += seconds
+    job_dir = Path(job_dir)
+    rounds = sorted(p for p in job_dir.glob("round-*") if ROUND_FOLDER.match(p.name) and p.is_dir())
+    for folder in rounds:
+        for name in ("checks.md", "merge-checks.md"):
+            text = file_text(folder / name)
+            if text is not None:
+                seconds = gate_seconds(text)
+                phases["gate"] += seconds
+                total += seconds
+    return round(total, 1), {phase: round(seconds, 1) for phase, seconds in phases.items()}
 
 
 def with_factory_group(metrics, group):
@@ -2751,7 +2825,10 @@ def project_metrics(project_root, job_dir):
 
 
 def agent_runs(job_dir, record, adapter, log, groups=None, problem=None):
-    """Write the agent-run log and set metrics and metrics_error (008 FR-003 to FR-009).
+    """Write the agent-run log, set metrics and metrics_error (008 FR-003 to FR-009).
+
+    Return the rows it used: the merged rows, or the existing log's rows when
+    the host has no run records.
 
     groups are the project's validated groups from this sync, None for none;
     problem is the metrics script's failure message, which goes first in
@@ -2782,7 +2859,7 @@ def agent_runs(job_dir, record, adapter, log, groups=None, problem=None):
     record["metrics"] = with_factory_group(project, factory_group(job_dir, rows, adapter))
     parts = ([problem] if problem else []) + (notes if log.available else [NO_RUN_RECORDS])
     record["metrics_error"] = one_line("; ".join(parts))[:METRICS_ERROR_LIMIT]
-    return record
+    return rows
 
 
 def sync_fields(jobs_dir, job):
@@ -2795,7 +2872,7 @@ def sync_fields(jobs_dir, job):
 
 
 def sync(jobs_dir, job, config, adapter, project_root):
-    """Sync a job, its cost, its agent runs and its metrics under its lock.
+    """Sync a job, its cost, its agent runs, its metrics and its machine time under its lock.
 
     The project's metrics script runs first, outside the lock, so a move never
     waits on it (009 SC-001). Return the saved record, or raise Refusal.
@@ -2806,7 +2883,8 @@ def sync(jobs_dir, job, config, adapter, project_root):
         record = refresh(job_dir, read_record(job_dir))
         log = factory_hosts.run_log(adapter, project_root)
         record["cost_usd"] = job_cost(job_dir, config, adapter, log)
-        agent_runs(job_dir, record, adapter, log, groups, problem)
+        rows = agent_runs(job_dir, record, adapter, log, groups, problem)
+        record["machine_seconds"], record["machine_phases"] = machine_time(job_dir, rows)
         save_record(job_dir, record)
     return job_dir.name, record
 
