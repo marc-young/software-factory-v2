@@ -79,6 +79,19 @@ The orchestrator's portable definition is `factory/agents/factory.md`,
 rendered to `.claude/skills/factory/SKILL.md`; its rules are checked by
 `tests.test_orchestrator`.
 
+Each spec declares the files it governs in its `**Governs**:` header line
+(`specs/NNN-*/spec.md`). The spec governance check runs in the tests, and
+on its own with `python3 -B -m unittest tests.test_spec_governance`. It fails
+when a spec has no `**Governs**:` line, more than one, or a malformed one
+(a path that is empty, absolute, has a backslash or a `..` component, or is
+listed twice); when a governed path doesn't exist; when a file git tracks
+under `factory/bin/` or `factory/agents/` has no governing spec; when
+`origin/<base_branch>` doesn't resolve; and when the branch's commits (since
+the merge base with `origin/<base_branch>`) change a governed file but none of
+the specs that govern it. A job excuses that last rule, the diff rule, with
+one line `No spec change needed: <reason>` in its build report; the reason
+never excuses the other failures, which keep the mapping from going stale.
+
 The shipping manifest `factory/manifest.txt` lists every shipped file by its
 installed path (`.claude/...`, `factory/...`), which is also its path here. Its test,
 `tests.test_manifest`, fails when a listed file is missing, a shipped file is

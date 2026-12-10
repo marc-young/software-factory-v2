@@ -4,6 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: all shipped specs
+**Governs**: `factory/bin/factory_install.py`, `factory/INSTALL.md`
 
 ## User Scenarios & Testing *(mandatory)*
 

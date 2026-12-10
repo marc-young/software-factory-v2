@@ -4,6 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 001, 002, 024
+**Governs**: `factory/bin/factory_route.py`
 
 ## User Scenarios & Testing *(mandatory)*
 

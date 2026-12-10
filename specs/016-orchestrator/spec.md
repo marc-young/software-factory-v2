@@ -4,6 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 002–015, 024, 025
+**Governs**: `factory/agents/factory.md`
 
 ## Overview
 

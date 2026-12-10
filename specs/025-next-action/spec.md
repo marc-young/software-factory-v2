@@ -4,6 +4,7 @@
 **Created**: 2026-12-02
 **Status**: Draft
 **Depends on**: 002, 003, 004, 005, 006, 007, 024
+**Governs**: `factory/bin/factory_next.py`
 
 ## Overview
 

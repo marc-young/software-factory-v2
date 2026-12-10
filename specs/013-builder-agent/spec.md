@@ -4,6 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 010, 005
+**Governs**: `factory/agents/builder.md`
 
 ## User Scenarios & Testing *(mandatory)*
 

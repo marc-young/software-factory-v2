@@ -4,6 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 001, 002, 024; 021 for US6 only (the shared changelog parser)
+**Governs**: `factory/bin/factory_gate.py`, `factory/bin/factory_nudge.py`
 
 ## User Scenarios & Testing *(mandatory)*
 

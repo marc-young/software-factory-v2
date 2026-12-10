@@ -4,6 +4,7 @@
 **Created**: 2026-11-28
 **Status**: Draft
 **Depends on**: 001
+**Governs**: `factory/bin/factory_hosts.py`, `factory/bin/factory_render.py`
 
 ## Overview
 

@@ -4,6 +4,7 @@
 **Created**: 2026-12-02
 **Status**: Draft
 **Depends on**: 001, 016, 018, 024
+**Governs**: `factory/bin/factory_unattended.py`
 
 ## Overview
 

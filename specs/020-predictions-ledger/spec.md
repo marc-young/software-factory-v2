@@ -4,6 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 019
+**Governs**: `factory/bin/factory_diagnosis.py`
 
 ## User Scenarios & Testing *(mandatory)*
 
