@@ -281,6 +281,49 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.root.iterdir()),
                          [checkout.name, eval_prepare.RECORD_FILE])
 
+    # ---- a base from the case's repo --------------------------------------
+
+    UPSTREAM_URL = "https://example.invalid/upstream"
+
+    def make_upstream(self):
+        """A local bare repository whose one commit holds app.py at the base.
+
+        UPSTREAM_URL maps to it with url.<path>.insteadOf, so nothing touches
+        the network. Returns that commit, which isn't in self.repo.
+        """
+        source = self.dir / "source"
+        git(self.dir, "init", "-q", "-b", "main", str(source))
+        for key, value in (("user.name", "Upstream"), ("user.email", "up@example.com"),
+                           ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
+            git(source, "config", key, value)
+        (source / "app.py").write_bytes(BASE_FILE)
+        git(source, "add", "app.py")
+        git(source, "commit", "-q", "-m", "Upstream base")
+        upstream = self.dir / "upstream.git"
+        git(self.dir, "clone", "-q", "--bare", str(source), str(upstream))
+        git(self.repo, "config", f"url.{upstream.as_posix()}.insteadOf", self.UPSTREAM_URL)
+        return git(source, "rev-parse", "HEAD")
+
+    def test_prepare_fetches_the_base_from_the_case_repo(self):
+        upstream_base = self.make_upstream()
+        self.make_case("12-upstream", base=upstream_base, repo=self.UPSTREAM_URL)
+        header, _ = self.prepare("12-upstream")
+        workspace = self.paths(header)[3]
+        self.assertEqual(git(workspace, "rev-parse", "HEAD^"), upstream_base)
+        self.assertEqual((workspace / "app.py").read_bytes(),
+                         BASE_FILE.replace(b"sum(items)", b"sum(items[1:])"))
+        self.assertEqual(git(self.repo, "for-each-ref", "--format=%(refname)",
+                             eval_cases.FETCH_REF),
+                         eval_cases.FETCH_REF + upstream_base)
+
+    def test_prepare_fails_when_the_fetch_fails(self):
+        self.make_upstream()
+        absent = "1" * 40
+        self.make_case("12-gone", base=absent, repo=self.UPSTREAM_URL)
+        before = self.repo_state()
+        self.assertFails(1, ["12-gone"], f"base {absent} not found in {self.UPSTREAM_URL}")
+        self.assertEqual(self.repo_state(), before)
+
     # ---- US2.3: the copied Ledger saves under the eval root ----------------
 
     def save_review(self, checkout, job_id):

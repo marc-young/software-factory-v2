@@ -4,7 +4,8 @@
     python3 -B eval_prepare.py --list                every case, in order
     python3 -B eval_prepare.py --clean               remove every prepared case
 
-prepare validates the case (eval_cases), routes it with today's Router and
+prepare validates the case (eval_cases, which first fetches a base missing in
+the repository from the case's repo), routes it with today's Router and
 configuration, and builds, under the eval root outside the repository, a fake
 main checkout: a copy of the factory's tools and configuration holding one job
 in review, round 1, with the case's spec and a stub build report. The job's

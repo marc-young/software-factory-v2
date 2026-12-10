@@ -1,0 +1,692 @@
+diff --git a/.claude/agents/approver.md b/.claude/agents/approver.md
+index 2d36ef9..c77ce7a 100644
+--- a/.claude/agents/approver.md
++++ b/.claude/agents/approver.md
+@@ -66,7 +66,10 @@ ESCALATE if any of them fails, or if the change:
+ An update issue is one titled exactly `Update the factory from software-factory`.
+ On one, ESCALATE when the `factory/bin/update` output in build.md, or the issue
+ body, lists any `manual` file. In `## For the human`, name each file and say to
+-apply upstream's change to it in a direct PR to the base branch. Otherwise
++apply upstream's change to it in a direct PR to the base branch. ESCALATE too
++when it lists any manual step: a `manual step #<n>:` line in the output, or a
++bullet under the issue's `## Manual steps` other than the `None:` line. In
++`## For the human`, list each step with its PR number. Otherwise
+ decide as usual; that includes checking that the diff holds only the script's
+ changes plus conflict resolutions.
+ 
+diff --git a/.claude/agents/builder.md b/.claude/agents/builder.md
+index 69719c9..32c1a43 100644
+--- a/.claude/agents/builder.md
++++ b/.claude/agents/builder.md
+@@ -90,7 +90,7 @@ On one, do this in the worktree:
+    `factory/config.local.json`, `factory/UPSTREAM`) beyond what the conflicts
+    require.
+ 5. Paste the script's full output into build.md: every status line, `manual`
+-   lines included.
++   and `manual step` lines included.
+ 
+ ## Test
+ 
+diff --git a/.claude/agents/intake.md b/.claude/agents/intake.md
+index daa7de6..d4138c7 100644
+--- a/.claude/agents/intake.md
++++ b/.claude/agents/intake.md
+@@ -63,7 +63,8 @@ merges a new software-factory version into this project. Accept it as written:
+ `DECISION: ACCEPT`, `RISK: high`, `SURFACES: security`, `RESCOPED: no`. The
+ Scope says the job runs `factory/bin/update` and resolves its conflicts, and
+ names any manual files the issue lists: the job doesn't touch those, and a
+-human applies them in a direct PR to the base branch.
++human applies them in a direct PR to the base branch. It also names any manual
++steps under the issue's `## Manual steps`, which a human does by hand.
+ 
+ ## Write intake.md
+ 
+diff --git a/.claude/agents/spec-writer.md b/.claude/agents/spec-writer.md
+index 06580c4..d1f01e8 100644
+--- a/.claude/agents/spec-writer.md
++++ b/.claude/agents/spec-writer.md
+@@ -52,7 +52,10 @@ body:
+ - It records the script's full output in build.md.
+ - The spec lists any `manual` files the issue names. The job doesn't touch
+   them; a human applies each one in a direct PR to the base branch.
+-- The spec requires the approver to escalate when any `manual` file exists.
++- The spec lists any manual steps the issue's `## Manual steps` names, each
++  with its PR number. A human does them by hand.
++- The spec requires the approver to escalate when any `manual` file or manual
++  step exists.
+ 
+ ## Write spec.md
+ 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+new file mode 100644
+index 0000000..eee5a09
+--- /dev/null
++++ b/CHANGELOG.md
+@@ -0,0 +1,53 @@
++# Changelog
++
++The changes to software-factory that a project needs to know about, newest
++first. Each entry is headed `## #<PR number>: <title>`. When a project must do
++something by hand after updating, the entry lists it under `### Manual steps`.
++This file is not shipped: `factory/bin/update` reads it from the upstream
++commits it fetches and prints the manual steps of every entry that is new since
++the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
++
++## #34: Allow factory/bin/update in the unattended-run allowlist
++
++`/factory run` calls `factory/bin/update --check` at the start, so the script
++must run without a permission prompt.
++
++### Manual steps
++
++- Add `Bash(factory/bin/update:*)` to `permissions.allow` in
++  `.claude/settings.json`, in a direct PR to the base branch (the gate protects
++  that file).
++
++## #32: Move project tailoring out of shipped files
++
++Shipped agents and `factory/config.json` are now overwritten on update.
++Project-specific additions live in project-owned files that an update never
++touches.
++
++### Manual steps
++
++- Move the project's edits of shipped `.claude/agents/<agent>.md` files into
++  `factory/local/<agent>.md`, and restore the shipped agent files, in a direct
++  PR to the base branch.
++- Move project-specific values in `factory/config.json` into
++  `factory/config.local.json`, and restore the shipped `factory/config.json`, in
++  a direct PR to the base branch.
++
++## #19: Resume after a usage limit
++
++The factory restarts a run by itself after a usage limit resets.
++`factory/bin/resume-at` replaces `factory/bin/resume`, and the status line
++saves the limits it needs.
++
++### Manual steps
++
++- Point the status line at `factory/bin/statusline` with
++  `"refreshInterval": 60`, in `~/.claude/settings.json` or the project's
++  `.claude/settings.local.json`, with the project's absolute path (`python`
++  instead of `python3` on Windows):
++  `"statusLine": {"type": "command", "command": "python3 /absolute/path/to/project/factory/bin/statusline", "refreshInterval": 60}`
++- Add `Bash(factory/bin/resume-at:*)` to `permissions.allow` in
++  `.claude/settings.json`, in a direct PR to the base branch (it came in #22).
++- In `.gitignore`, drop `/factory/resume.json` and `/factory/resume.log`, and
++  add `__pycache__/`.
++- Delete the old `factory/bin/resume`.
+diff --git a/DESIGN.md b/DESIGN.md
+index 120346d..88bb247 100644
+--- a/DESIGN.md
++++ b/DESIGN.md
+@@ -25,7 +25,7 @@ skim a job on the dashboard and read the detail only where it matters.
+ | Spine | `factory/bin/job`, `gate`, `route` | Deterministic. `job` is the only writer of `job.json` and refuses illegal moves. |
+ | Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage to `limits.json`, for the dashboard and `resume-at`. |
+ | Resume time | `factory/bin/resume-at` | Reads `limits.json` and prints when to resume. The orchestrator books a one-shot `/factory run` in its own session at that time. |
+-| Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. `--check` files an update issue when upstream is newer. |
++| Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. It prints the manual steps of the new entries in upstream's `CHANGELOG.md`, which stays upstream and is read from the fetched commit. `--check` files an update issue when upstream is newer; `--pr` pushes the branch and opens a PR for it. |
+ | Checks | `factory/checks.sh` | The repo's test, lint, typecheck and build commands. The only repo-specific script. |
+ | Exit | the PR | Every job ends as a PR that closes its issue. Merging it is the approval. |
+ 
+@@ -128,6 +128,10 @@ can't be an exception without giving branches a way around the gate. So
+ `update` never writes them: each one upstream changed prints `manual <path>`,
+ and a human applies it in a direct PR to the base branch. The approver
+ escalates any update that lists a `manual` file, naming the files to apply.
++Some changes need a step no file merge can make, such as a new allowlist
++entry. Upstream's `CHANGELOG.md` lists those as manual steps. It is never
++shipped: `update` reads it from the fetched commit and prints the steps of the
++entries that are new since the base, and the approver escalates on them too.
+ 
+ **State is files, so runs resume.** Every fact the orchestrator needs is in
+ `factory/jobs/`. If the session dies or compacts, a fresh `/factory run` reads
+diff --git a/INSTALL.md b/INSTALL.md
+index c350542..976fc6c 100644
+--- a/INSTALL.md
++++ b/INSTALL.md
+@@ -76,7 +76,17 @@ three-way merged. Conflicts are committed with their markers; resolve them on
+ that branch before merging it. `--base <sha>` updates an install that predates
+ `factory/UPSTREAM`: pass the commit it was copied from. An `upstream_url` key in
+ `factory/config.local.json` overrides the default upstream, and `--from`
+-overrides both.
++overrides both. `--pr` also pushes the branch to `origin` and opens a PR from it
++to the branch you ran it on, through `gh`. The PR body lists the upstream
++commits, the `manual` files, the manual steps and any conflicts; a conflicted
++update still opens the PR, for you to resolve there.
++
++Some changes need a step in the project that no file merge can make.
++software-factory's `CHANGELOG.md` lists those as manual steps. It stays
++upstream: `update` reads it from the fetched commit, and after the commit it
++prints one `manual step #<PR>: <text>` line for each step of the entries that
++are new since `factory/UPSTREAM`. Do each one by hand, in a direct PR to the
++base branch when it touches a gate-protected file.
+ 
+ `factory/bin/gate` fails any branch that changes `.claude/settings.json` or
+ `factory/config.json`, so `update` never writes or deletes them. For each one
+@@ -95,12 +105,35 @@ won't show that change again. Apply each `manual` file by hand:
+ compares it with `factory/UPSTREAM`. It changes no files and makes no branch.
+ When upstream is newer, it files one "Update the factory from software-factory"
+ issue labelled `factory`, unless one is already open. The issue lists the new
+-upstream commits and any `manual` files. `/factory run` runs the check once at
+-the start, so the factory picks the issue up and builds it like any job: the
+-builder runs `factory/bin/update`, resolves the conflicts and opens a PR. When
+-the update has a `manual` file, the approver escalates the PR to you with the
+-files to apply. Create an empty `factory/update.off` to turn automatic updates
+-off; delete it to turn them back on. Commit it to turn them off for everyone.
++upstream commits, any `manual` files, and the changelog's manual steps under
++`## Manual steps`. `/factory run` runs the check once at the start, so the
++factory picks the issue up and builds it like any job: the builder runs
++`factory/bin/update`, resolves the conflicts and opens a PR. When the update
++has a `manual` file or a manual step, the approver escalates the PR to you with
++the files to apply and the steps to do. Create an empty `factory/update.off` to
++turn automatic updates off; delete it to turn them back on. Commit it to turn
++them off for everyone.
++
++**Writing a changelog entry.** This is for software-factory contributors. When
++a change needs a manual step in projects, add an entry at the top of
++`CHANGELOG.md`, below the preamble:
++
++```markdown
++## #<PR>: <title>
++
++What changed, in a sentence or two.
++
++### Manual steps
++
++- Add `Bash(factory/bin/example:*)` to `permissions.allow` in
++  `.claude/settings.json`, in a direct PR to the base branch.
++```
++
++Each bullet is one action and says what to do and where. A bullet may go on
++over more lines indented by two spaces. A step on a gate-protected file
++(`.claude/settings.json`, `factory/config.json`) is done in a direct PR to the
++base branch. Write the PR number in the heading once the PR is open:
++`update` only reads headings of the form `## #<number>:`.
+ 
+ **`factory/checks.sh`.** Replace the placeholder with the project's real
+ checks: install dependencies if a fresh worktree needs them, then lint,
+diff --git a/README.md b/README.md
+index c112784..b23033f 100644
+--- a/README.md
++++ b/README.md
+@@ -106,7 +106,7 @@ factory/
+   bin/route                   risk + surfaces → the job's reviewers and models
+   bin/statusline              Claude Code status line; saves limit usage → limits.json
+   bin/resume-at               limits.json → when to resume after a limit (cron time)
+-  bin/update                  merges a new software-factory version on a branch; --check files an update issue
++  bin/update                  merges a new software-factory version on a branch; --check files an update issue; --pr opens a PR
+   bin/factory_config.py       loads config.json merged with config.local.json
+   dashboard.html              the board
+   manifest.txt                the shipped files
+@@ -169,8 +169,10 @@ They come from a test run on a small private calculator repo, with
+   and files an update issue when there is a newer version, which the factory
+   builds like any job. Files the gate always protects (`.claude/settings.json`,
+   `factory/config.json`) come out as `manual` and go to a human, who applies
+-  them in a direct PR. Create `factory/update.off` to turn automatic updates
+-  off.
++  them in a direct PR. The manual steps that upstream's `CHANGELOG.md` lists
++  for the new changes go to a human too. `CHANGELOG.md` stays upstream: the
++  update reads it from the fetched commit. Create `factory/update.off` to turn
++  automatic updates off.
+ 
+ ## More from ZazenCodes
+ 
+diff --git a/factory/bin/update b/factory/bin/update
+index b077b6c..53c2fec 100755
+--- a/factory/bin/update
++++ b/factory/bin/update
+@@ -1,7 +1,7 @@
+ #!/usr/bin/env python3
+ """Merge a new software-factory version into this project, on a new branch.
+ 
+-Usage: update [--ref REF] [--from URL] [--base SHA] [--check]
++Usage: update [--ref REF] [--from URL] [--base SHA] [--check | --pr]
+ 
+ Run it from a clean tree. It fetches REF (default `main`) from URL (default:
+ `upstream_url` in the factory config, else UPSTREAM_URL below), creates the
+@@ -22,11 +22,23 @@ or --base for an install that predates that file. The result is committed with
+ factory/UPSTREAM set to the new commit; nothing is pushed. Exit 1 if any file
+ has a conflict, 2 on an error. `manual` files don't change the exit code.
+ 
++Upstream's CHANGELOG.md, read from the base and new commits (it is never
++shipped), has one `## #<PR>: <title>` entry per change. An entry may list the
++steps a project must do by hand under `### Manual steps`. The steps of the
++entries the new commit adds print as `manual step #<PR>: <text>` after the
++commit. They don't change the exit code either.
++
++With --pr, it then pushes factory-update/<short-sha> to origin and opens a pull
++request from it to the branch it started on, through `gh`. The body lists the
++upstream commits, the manual files, the manual steps and any conflicts. A
++conflicted update still opens the PR, and exits 1.
++
+ With --check, it only fetches upstream and compares it with the base. If
+ upstream is newer and no open issue with the queue label is titled "Update the
+-factory from software-factory", it files one through `gh` (FACTORY_GH, a
+-Python script, runs in its place when set). It never creates branches or
+-changes files, and needs no clean tree.
++factory from software-factory", it files one through `gh`, with the same
++sections as a --pr body. FACTORY_GH, a Python script, runs in place of `gh`
++when set. --check never creates branches or changes files, and needs no clean
++tree.
+ """
+ 
+ import argparse
+@@ -52,6 +64,7 @@ FACTORY = Path(__file__).resolve().parents[1]
+ REPO = FACTORY.parent
+ MANIFEST = "factory/manifest.txt"
+ UPSTREAM = "factory/UPSTREAM"
++CHANGELOG = "CHANGELOG.md"
+ # Never written by an update. Compared case-folded, like factory/bin/gate's paths.
+ PROJECT_OWNED = {"factory/checks.sh", "factory/config.local.json", UPSTREAM.casefold(), "factory/local"}
+ # Mirrors FACTORY_FILES in factory/bin/gate: the gate fails any branch that changes one of these, so an
+@@ -183,6 +196,66 @@ def manual_paths(base, new):
+     return out
+ 
+ 
++def changelog(rev, files):
++    """The CHANGELOG.md entries at `rev`, in file order: [(PR number, [manual step, ...])]."""
++    if CHANGELOG not in files:
++        return []
++    try:
++        text = blob(files[CHANGELOG][1]).decode("utf-8")
++    except UnicodeDecodeError:
++        die(f"{CHANGELOG} at {rev[:7]} is not UTF-8")
++    entries, entry, in_steps, bullet = [], None, False, False
++    for line in text.splitlines():
++        heading = re.match(r"## #(\d+)\b", line)
++        if heading:
++            entry = (int(heading.group(1)), [])
++            entries.append(entry)
++            in_steps = bullet = False
++        elif line.startswith("## "):
++            entry, in_steps, bullet = None, False, False
++        elif line.startswith("###"):
++            in_steps, bullet = entry is not None and line.strip() == "### Manual steps", False
++        elif not in_steps or not line.strip():
++            continue
++        elif line.startswith("- "):
++            entry[1].append(line[2:].strip())
++            bullet = True
++        elif bullet and line.startswith("  "):
++            entry[1][-1] += " " + line.strip()
++        else:
++            bullet = False
++    return entries
++
++
++def manual_steps(base, new):
++    """[(PR number, step)] for the changelog entries `new` has and `base` doesn't, in the new file's order."""
++    old = {number for number, _ in changelog(base, tree(base))}
++    return [(number, step) for number, steps in changelog(new, tree(new)) if number not in old for step in steps]
++
++
++def report(intro, base, new, manual, steps, conflicts=()):
++    """The body of the update issue or PR, as lines."""
++    log = git("log", "--format=%h %s", f"{base}..{new}").decode("utf-8", errors="replace")
++    body = [intro, "", f"- Base: {base[:7]}", f"- New: {new[:7]}", "", "## Upstream commits", "", "```",
++            *log.splitlines(), "```", "", "## Manual files", ""]
++    if manual:
++        body += ["Upstream changed these gate-protected files. `factory/bin/update` doesn't change them; a human "
++                 "applies each one in a direct PR to the base branch:", ""]
++        body += [f"- `{path}`: manual, needs a direct PR to the base branch" for path in manual]
++    else:
++        body.append("None: upstream changed no gate-protected file.")
++    body += ["", "## Manual steps", ""]
++    if steps:
++        body += ["Upstream's CHANGELOG.md lists these steps for a human to do by hand:", ""]
++        body += [f"- #{number}: {step}" for number, step in steps]
++    else:
++        body.append("None: the changelog lists no manual steps for these changes.")
++    if conflicts:
++        body += ["", "## Conflicts", "", "Resolve the conflict markers in these files on this branch:", ""]
++        body += [f"- `{path}`" for path in conflicts]
++    return body
++
++
+ def check(url, ref, base, new):
+     """Upstream is newer than the base: file the update issue unless one is open. Changes no files."""
+     label = factory_config.load(FACTORY)["labels"]["queue"]
+@@ -192,17 +265,8 @@ def check(url, ref, base, new):
+         if issue["title"] == ISSUE_TITLE:
+             print(f"upstream {new[:7]} is newer than {base[:7]}; issue #{issue['number']} is already open")
+             return 0
+-    log = git("log", "--format=%h %s", f"{base}..{new}").decode("utf-8", errors="replace")
+-    manual = manual_paths(base, new)
+-    body = [f"`factory/bin/update --check` found a newer software-factory: `{ref}` from {url}", "",
+-            f"- Base: {base[:7]}", f"- New: {new[:7]}", "", "## Upstream commits", "", "```",
+-            *log.splitlines(), "```", "", "## Manual files", ""]
+-    if manual:
+-        body += ["Upstream changed these gate-protected files. `factory/bin/update` doesn't change them; a human "
+-                 "applies each one in a direct PR to the base branch:", ""]
+-        body += [f"- `{path}`: manual, needs a direct PR to the base branch" for path in manual]
+-    else:
+-        body.append("None: upstream changed no gate-protected file.")
++    body = report(f"`factory/bin/update --check` found a newer software-factory: `{ref}` from {url}", base, new,
++                  manual_paths(base, new), manual_steps(base, new))
+     body += ["", "The factory builds this issue by running `factory/bin/update`.", ""]
+     out = gh("issue", "create", "--title", ISSUE_TITLE, "--label", label, "--body-file", "-", input="\n".join(body))
+     print(f"upstream {new[:7]} is newer than {base[:7]}; filed {out.strip()}")
+@@ -219,9 +283,13 @@ def main(argv):
+                     f"config, else {UPSTREAM_URL})")
+     ap.add_argument("--base", metavar="SHA",
+                     help="the commit the project's factory came from (default: factory/UPSTREAM)")
+-    ap.add_argument("--check", action="store_true",
+-                    help=f"only compare upstream with the base; if it is newer, file a \"{ISSUE_TITLE}\" issue "
+-                    "unless one is open. Changes no files and needs no clean tree")
++    mode = ap.add_mutually_exclusive_group()
++    mode.add_argument("--check", action="store_true",
++                      help=f"only compare upstream with the base; if it is newer, file a \"{ISSUE_TITLE}\" issue "
++                      "unless one is open. Changes no files and needs no clean tree")
++    mode.add_argument("--pr", action="store_true",
++                      help="after the commit, push factory-update/<short-sha> to origin and open a PR from it to "
++                      "the current branch through gh, listing the manual files, manual steps and conflicts")
+     args = ap.parse_args(argv)
+ 
+     for name, value in (("--ref", args.ref), ("--from", args.url), ("--base", args.base)):
+@@ -231,6 +299,9 @@ def main(argv):
+         die("--ref must be a branch or tag name, not a refspec")
+     if not args.check and git("status", "--porcelain").strip():
+         die("the working tree has changes; commit or stash them first")
++    start = git("branch", "--show-current").decode().strip() if args.pr else None
++    if args.pr and not start:
++        die("--pr needs a checked-out branch to open the PR against, not a detached HEAD")
+     base_rev = args.base
+     if base_rev is None:
+         upstream_file = REPO / UPSTREAM
+@@ -271,14 +342,15 @@ def main(argv):
+     branch = f"factory-update/{short}"
+     if git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", check=False):
+         die(f"branch {branch} already exists")
++    steps = manual_steps(base, new)
+ 
+     git("checkout", "-q", "-b", branch)
+-    conflicts = manual = False
++    conflicts, manual = [], []
+     for path in paths:
+         if gate_protected(path):
+             if changed_upstream(path, base_files, new_files):
+                 print(f"manual {path}")
+-                manual = True
++                manual.append(path)
+             continue
+         mode, theirs = new_files[path]
+         ours = head_files.get(path, (None, None))[1]
+@@ -295,7 +367,8 @@ def main(argv):
+             content, clean = merge(ours, base_blob, theirs, short)
+             write(path, mode, content)
+             status = "merged" if clean else "conflict"
+-            conflicts = conflicts or not clean
++            if not clean:
++                conflicts.append(path)
+         print(f"{status} {path}")
+ 
+     old_paths = manifest(base, base_files)
+@@ -313,7 +386,7 @@ def main(argv):
+                 continue
+             if gate_protected(path):
+                 print(f"manual {path}")
+-                manual = True
++                manual.append(path)
+             elif head_files[path][1] == base_files[path][1]:
+                 git("rm", "-q", "--", path)
+                 print(f"deleted {path}")
+@@ -326,6 +399,17 @@ def main(argv):
+     if manual:
+         print("the manual files were not changed; apply upstream's change to each one by hand in a direct PR "
+               "to the base branch")
++    for number, step in steps:
++        print(f"manual step #{number}: {step}")
++    if steps:
++        print("do each manual step by hand; a step on a gate-protected file needs a direct PR to the base branch")
++    if args.pr:
++        git("push", "-q", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
++        body = report(f"`factory/bin/update --pr` merged `{args.ref}` from {url}", base, new, manual, steps,
++                      conflicts)
++        out = gh("pr", "create", "--base", start, "--head", branch, "--title", f"Update factory to {short}",
++                 "--body-file", "-", input="\n".join(body + [""]))
++        print(f"opened {out.strip()}")
+     return 1 if conflicts else 0
+ 
+ 
+diff --git a/tests/test_update.py b/tests/test_update.py
+index cc49f78..89f210f 100644
+--- a/tests/test_update.py
++++ b/tests/test_update.py
+@@ -14,6 +14,44 @@ from tests.factory_tree import REPO
+ 
+ LINES = "".join(f"line {i}\n" for i in range(1, 11))
+ MANIFEST = "factory/manifest.txt\nfactory/bin/update\nfactory/bin/factory_config.py\nfactory/config.json\n"
++CHANGELOG_BASE = """# Changelog
++
++## #1: First
++
++Line one.
++
++### Manual steps
++
++- do the first thing
++"""
++CHANGELOG_NEW = """# Changelog
++
++## #3: Third
++
++Line one.
++
++### Manual steps
++
++- add `X` to `.claude/settings.json`
++  in a direct PR to the base branch
++
++- delete `factory/bin/old`
++
++### Notes
++
++- not a step
++
++## #2: Second
++
++### Manual steps
++- move edits into `factory/local/`
++
++## Other heading
++
++### Manual steps
++
++- outside any entry
++""" + CHANGELOG_BASE.split("\n", 2)[2]
+ 
+ 
+ class Repo:
+@@ -312,6 +350,10 @@ class UpdateTest(unittest.TestCase):
+ 
+     def check(self, open_issues=()):
+         """Run `update --check` with a FACTORY_GH stub. Returns (result, [{args, stdin}] for each gh call)."""
++        return self.with_gh(open_issues, "--check")
++
++    def with_gh(self, open_issues, *args):
++        """Run `update *args` with a FACTORY_GH stub. Returns (result, [{args, stdin}] for each gh call)."""
+         calls = self.tmp / "gh-calls.jsonl"
+         script = self.tmp / "gh.py"
+         script.write_text(
+@@ -324,9 +366,11 @@ class UpdateTest(unittest.TestCase):
+             f"    print(json.dumps({list(open_issues)!r}))\n"
+             "elif args[:2] == ['issue', 'create']:\n"
+             "    print('https://github.com/o/r/issues/99')\n"
++            "elif args[:2] == ['pr', 'create']:\n"
++            "    print('https://github.com/o/r/pull/98')\n"
+             "else:\n"
+             "    sys.exit(f'fake gh: unexpected {args}')\n", encoding="utf-8")
+-        res = subprocess.run([sys.executable, str(self.proj.path / "factory" / "bin" / "update"), "--check",
++        res = subprocess.run([sys.executable, str(self.proj.path / "factory" / "bin" / "update"), *args,
+                               "--from", str(self.up.path)], capture_output=True, text=True, encoding="utf-8",
+                              cwd=self.tmp, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1", FACTORY_GH=str(script)))
+         lines = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+@@ -409,6 +453,168 @@ class UpdateTest(unittest.TestCase):
+         self.assertEqual(res.returncode, 2)
+         self.assertTrue(res.stderr.startswith("update: "), res.stderr)
+ 
++    def changelog_update(self, base_log, new_log):
++        """Base with `base_log` as CHANGELOG.md (None: none), install, new with `new_log`. Returns new."""
++        base = self.upstream({"a.md": "a\n", **({"CHANGELOG.md": base_log} if base_log else {})},
++                             MANIFEST + "a.md\n")
++        self.install(base)
++        files = {"a.md": "a2\n"}
++        if new_log:
++            files["CHANGELOG.md"] = new_log
++        elif base_log:
++            files["CHANGELOG.md"] = None
++        return self.upstream(files)
++
++    def step_lines(self, res):
++        return [line for line in res.stdout.splitlines() if line.startswith("manual step")]
++
++    def test_changelog_steps_of_new_entries(self):
++        new = self.changelog_update(CHANGELOG_BASE, CHANGELOG_NEW)
++        res = self.update()
++        self.assertEqual(res.returncode, 0, res.stderr)
++        lines = res.stdout.splitlines()
++        committed = lines.index(f"committed on branch factory-update/{new[:7]}; review it, resolve any conflicts "
++                                "there, then merge it")
++        self.assertEqual(lines[committed + 1:committed + 4], [
++            "manual step #3: add `X` to `.claude/settings.json` in a direct PR to the base branch",
++            "manual step #3: delete `factory/bin/old`",
++            "manual step #2: move edits into `factory/local/`"])
++        self.assertIn("by hand", lines[committed + 4])
++        self.assertEqual(len(lines), committed + 5)
++        self.assertNotIn("#1", res.stdout)
++        self.assertNotIn("outside", res.stdout)
++        self.assertNotIn("CHANGELOG.md", self.proj.git("diff", "HEAD~1", "--name-only").split())
++        self.assert_clean_on(new[:7])
++
++    def test_changelog_missing_at_base_counts_all(self):
++        self.changelog_update(None, CHANGELOG_NEW)
++        res = self.update()
++        self.assertEqual(res.returncode, 0, res.stderr)
++        self.assertEqual([line.split(":")[0] for line in self.step_lines(res)],
++                         ["manual step #3", "manual step #3", "manual step #2", "manual step #1"])
++
++    def test_changelog_no_new_entries(self):
++        self.changelog_update(CHANGELOG_NEW, CHANGELOG_NEW.replace("Line one", "Line one changed"))
++        res = self.update()
++        self.assertEqual(res.returncode, 0, res.stderr)
++        self.assertEqual(self.step_lines(res), [])
++        self.assertNotIn("by hand", res.stdout)
++
++    def test_changelog_missing_at_new(self):
++        self.changelog_update(CHANGELOG_BASE, None)
++        res = self.update()
++        self.assertEqual(res.returncode, 0, res.stderr)
++        self.assertEqual(self.step_lines(res), [])
++
++    def test_check_body_lists_manual_steps(self):
++        self.changelog_update(CHANGELOG_BASE, CHANGELOG_NEW)
++        res, calls = self.check()
++        self.assertEqual(res.returncode, 0, res.stderr)
++        body = calls[-1]["stdin"]
++        files, steps = body.index("## Manual files"), body.index("## Manual steps")
++        self.assertLess(files, steps)
++        self.assertLess(steps, body.index("running `factory/bin/update`"))
++        self.assertIn("- #3: delete `factory/bin/old`\n", body[steps:])
++        self.assertIn("- #2: move edits into `factory/local/`\n", body[steps:])
++        self.assertNotIn("## Conflicts", body)
++
++    def test_check_body_no_manual_steps(self):
++        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
++        res, calls = self.check()
++        self.assertEqual(res.returncode, 0, res.stderr)
++        body = calls[-1]["stdin"]
++        self.assertLess(body.index("## Manual files"), body.index("## Manual steps"))
++        self.assertIn("## Manual steps\n\nNone: the changelog lists no manual steps for these changes.\n", body)
++
++    def test_changelog_not_utf8_exits_2(self):
++        self.changelog_update(CHANGELOG_BASE, None)
++        (self.up.path / "CHANGELOG.md").write_bytes(b"## #9: bad \xff\n")
++        new = self.up.commit()
++        before = self.branches()
++        res = self.update()
++        self.assertEqual(res.returncode, 2)
++        self.assertIn(f"CHANGELOG.md at {new[:7]} is not UTF-8", res.stderr)
++        self.assertEqual(self.branches(), before)
++        self.assertEqual(self.proj.git("status", "--porcelain"), "")
++        res, calls = self.check()
++        self.assertEqual(res.returncode, 2)
++        self.assertFalse([c for c in calls if c["args"][:2] == ["issue", "create"]])
++
++    def origin(self):
++        """A local bare repo as the project's origin."""
++        bare = self.tmp / "origin.git"
++        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, capture_output=True)
++        self.proj.git("remote", "add", "origin", str(bare))
++        return bare
++
++    def origin_refs(self, bare):
++        return subprocess.run(["git", "for-each-ref", "--format=%(refname) %(objectname)"], cwd=bare,
++                              capture_output=True, text=True, check=True).stdout.splitlines()
++
++    def test_pr_pushes_and_opens_pr(self):
++        new = self.changelog_update(CHANGELOG_BASE, CHANGELOG_NEW)
++        bare = self.origin()
++        res, calls = self.with_gh((), "--pr")
++        self.assertEqual(res.returncode, 0, res.stderr)
++        branch = f"factory-update/{new[:7]}"
++        head = self.proj.git("rev-parse", "HEAD").strip()
++        self.assertEqual(self.origin_refs(bare), [f"refs/heads/{branch} {head}"])
++        self.assertEqual(len(calls), 1)
++        self.assertEqual(calls[0]["args"], ["pr", "create", "--base", "main", "--head", branch,
++                                            "--title", f"Update factory to {new[:7]}", "--body-file", "-"])
++        body = calls[0]["stdin"]
++        for section in ("## Upstream commits", "## Manual files", "## Manual steps"):
++            self.assertIn(section + "\n", body)
++        self.assertIn("`factory/bin/update --pr` merged `main`", body)
++        self.assertIn("- #2: move edits into `factory/local/`", body)
++        self.assertNotIn("## Conflicts", body)
++        self.assertIn("https://github.com/o/r/pull/98", res.stdout.splitlines()[-1])
++        self.assert_clean_on(new[:7])
++
++    def test_pr_conflict_still_opens_pr(self):
++        base = self.upstream({"d.md": LINES}, MANIFEST + "d.md\n")
++        self.install(base)
++        self.proj.write("d.md", LINES.replace("line 2", "project 2"))
++        self.proj.commit()
++        new = self.upstream({"d.md": LINES.replace("line 2", "upstream 2")})
++        bare = self.origin()
++        res, calls = self.with_gh((), "--pr")
++        self.assertEqual(res.returncode, 1, res.stderr)
++        self.assertIn("conflict d.md", res.stdout.splitlines())
++        self.assertEqual(len(self.origin_refs(bare)), 1)
++        self.assertEqual(calls[0]["args"][:2], ["pr", "create"])
++        self.assertIn("## Conflicts\n", calls[0]["stdin"])
++        self.assertIn("- `d.md`", calls[0]["stdin"])
++        self.assertIn("## Manual steps\n\nNone:", calls[0]["stdin"])
++        self.assert_clean_on(new[:7])
++
++    def test_pr_with_check_is_usage_error(self):
++        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
++        before = self.snapshot()
++        res, calls = self.with_gh((), "--pr", "--check")
++        self.assertEqual(res.returncode, 2)
++        self.assertIn("not allowed with", res.stderr)
++        self.assertEqual(calls, [])
++        self.assertEqual(self.snapshot(), before)
++
++    def test_pr_detached_head_refused(self):
++        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
++        self.proj.git("checkout", "-q", "--detach")
++        before = self.branches()
++        res, calls = self.with_gh((), "--pr")
++        self.assertEqual(res.returncode, 2)
++        self.assertIn("detached HEAD", res.stderr)
++        self.assertEqual(self.branches(), before)
++        self.assertEqual(calls, [])
++
++    def test_no_pr_pushes_nothing(self):
++        self.changelog_update(CHANGELOG_BASE, CHANGELOG_NEW)
++        bare = self.origin()
++        res, calls = self.with_gh(())
++        self.assertEqual(res.returncode, 0, res.stderr)
++        self.assertEqual(self.origin_refs(bare), [])
++        self.assertEqual(calls, [])
++
+     def test_protected_list_mirrors_gate(self):
+         def constant(path, name):
+             module = ast.parse((REPO / path).read_text(encoding="utf-8"))

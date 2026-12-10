@@ -18,6 +18,9 @@ shipped.
 A case holds `case.json` (source job, base commit, risk, surfaces, reviewers,
 expect `PASS` or `CHANGES`, and for CHANGES the findings: a file plus keywords,
 at least one of which a finding must name), a patch, and the job's spec.
+`case.json` may also hold an optional `repo`: the `https://` URL of the
+repository the base commit comes from. Without `repo`, the base is a commit in
+this repository. With it, the base is the full 40-character commit SHA.
 
 **Acceptance Scenarios**:
 
@@ -91,6 +94,11 @@ at least one of which a finding must name), a patch, and the job's spec.
 - **FR-003**: The eval root MUST be adjustable in tests.
 - **FR-004**: Eval jobs are not factory jobs. They hold no concurrency slot,
   and the real Ledger never runs on them.
+- **FR-005**: When a case has `repo` and its base is not present locally, the
+  check and prepare MUST fetch exactly that commit from `repo` into
+  `refs/factory-evals/<sha>`, with no tags and no branch, and never prompt for
+  credentials. A base that is present MUST NOT be fetched. A failed fetch MUST
+  be one problem line, `<case>: base <sha> not found in <repo>`.
 
 ## Success Criteria *(mandatory)*
 
@@ -101,5 +109,6 @@ at least one of which a finding must name), a patch, and the job's spec.
 
 - The orchestrator spawns the reviewers, so they run exactly as they do in a
   job.
-- Cases are built from the factory's own history. A rebuilt factory starts
-  with no cases and adds them from its own misses.
+- Cases are built from the factory's own history, or come from another
+  repository's history through `repo` (for example cases ported from a
+  predecessor factory). New cases are added from the factory's own misses.

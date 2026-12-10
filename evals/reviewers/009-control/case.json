@@ -1,0 +1,11 @@
+{
+  "source_job": "009-install-keep-factory-bin",
+  "base": "7a216d839d1d39c764af5d1c755cb55342abc9b8",
+  "repo": "https://github.com/marc-young/software-factory",
+  "risk":"low",
+  "surfaces": [],
+  "reviewers": [
+    "code"
+  ],
+  "expect": "PASS"
+}

@@ -1,0 +1,28 @@
+{
+  "source_job": "019-let-a-project-report",
+  "base": "d25c7c306e1faca76ba4a9e2235c700988e60fed",
+  "repo": "https://github.com/marc-young/software-factory",
+  "risk":"medium",
+  "surfaces": [
+    "ui",
+    "security"
+  ],
+  "reviewers": [
+    "ux",
+    "ui"
+  ],
+  "expect": "CHANGES",
+  "findings": [
+    {
+      "file": "factory/dashboard.html",
+      "keywords": [
+        "overflow",
+        "wrap",
+        "off screen",
+        "off-screen",
+        "phone",
+        "long key"
+      ]
+    }
+  ]
+}

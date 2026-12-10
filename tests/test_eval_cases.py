@@ -1,10 +1,14 @@
 """Tests for the reviewer eval case format and its check (spec 023 US1).
 
 The repository check runs the validator on evals/reviewers/ against
-this checkout's git repository. The fixture tests write their cases into a
+this checkout's git repository; a case whose base comes from another
+repository is fetched from it the first time, so that check needs the network
+once in a fresh clone. The fixture tests write their cases into a
 temporary folder and their patches' base commits into a temporary git
-repository, both under the system temp folder (FR-003). Nothing touches a real
-job folder, the host's run records, the forge or the network.
+repository, both under the system temp folder (FR-003). Their upstream
+repository is a local bare repository that an https:// URL maps to with
+url.<path>.insteadOf. No fixture test touches a real job folder, the host's run
+records, the forge or the network.
 """
 
 import sys
@@ -12,6 +16,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import json
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -67,7 +72,9 @@ class VocabulariesTest(unittest.TestCase):
                          ({"low", "urgent"}, {"data"}, {"code", "perf", "privacy"}))
 
 
-class ValidatorTest(unittest.TestCase):
+class CaseFixture(unittest.TestCase):
+    """A cases root and a git repository with one base commit, both temporary."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -125,7 +132,10 @@ class ValidatorTest(unittest.TestCase):
         self.assertTrue(problem.startswith(f"{case}: "), problem)
         self.assertIn(fragment, problem)
         self.assertNotIn("\n", problem)
+        self.assertNotIn("Traceback", problem)
 
+
+class ValidatorTest(CaseFixture):
     # ---- valid cases -----------------------------------------------------
 
     def test_real_miss_changes_case_is_valid(self):
@@ -316,6 +326,123 @@ class ValidatorTest(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertEqual(before[2].splitlines(), ["M app.py", "?? notes.txt"])
         self.assertEqual((self.repo / "app.py").read_bytes(), BASE_FILE + b"# edited\n")
+
+
+class RepoFetchTest(CaseFixture):
+    """A case's repo: the base is fetched from a local bare repository.
+
+    The case names an https:// URL, and the temporary repository's config maps
+    it to the bare repository with url.<path>.insteadOf, so nothing touches the
+    network.
+    """
+
+    URL = "https://example.invalid/upstream"
+
+    def setUp(self):
+        super().setUp()
+        source = self.dir / "source"
+        git(self.dir, "init", "-q", "-b", "main", str(source))
+        for key, value in (("user.name", "Upstream"), ("user.email", "up@example.com"),
+                           ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
+            git(source, "config", key, value)
+        (source / "app.py").write_bytes(BASE_FILE)
+        git(source, "add", "app.py")
+        git(source, "commit", "-q", "-m", "Upstream base")
+        git(source, "tag", "v1")
+        self.upstream_base = git(source, "rev-parse", "HEAD")
+        upstream = self.dir / "upstream.git"
+        git(self.dir, "clone", "-q", "--bare", str(source), str(upstream))
+        self.map_url(upstream, self.URL)
+
+    def map_url(self, path, url):
+        git(self.repo, "config", f"url.{path.as_posix()}.insteadOf", url)
+
+    def refs(self):
+        return set(git(self.repo, "for-each-ref", "--format=%(refname)").split())
+
+    def fetched(self):
+        return {ref for ref in self.refs() if ref.startswith(eval_cases.FETCH_REF)}
+
+    def is_commit(self, sha):
+        return eval_cases.is_commit(self.repo, sha)
+
+    def reset_root(self):
+        shutil.rmtree(self.root)
+        self.root.mkdir()
+
+    def test_base_only_upstream_is_fetched(self):
+        self.assertFalse(self.is_commit(self.upstream_base))
+        self.make_case("12-upstream", self.record(base=self.upstream_base, repo=self.URL))
+        self.assertEqual(self.validate(), [])
+        ref = eval_cases.FETCH_REF + self.upstream_base
+        self.assertEqual(self.fetched(), {ref})
+        self.assertEqual(git(self.repo, "rev-parse", ref), self.upstream_base)
+
+    def test_fetch_adds_no_branch_tag_or_remote_ref(self):
+        before = self.refs()
+        self.make_case("12-upstream", self.record(base=self.upstream_base, repo=self.URL))
+        self.assertEqual(self.validate(), [])
+        self.assertEqual(self.refs() - before, {eval_cases.FETCH_REF + self.upstream_base})
+        self.assertEqual(git(self.repo, "tag"), "")
+        self.assertEqual(git(self.repo, "branch", "-a", "--format=%(refname)"),
+                         "refs/heads/main")
+
+    def test_present_base_is_not_fetched(self):
+        missing = "https://example.invalid/missing"
+        self.map_url(self.dir / "absent.git", missing)
+        self.make_case("12-local", self.record(repo=missing))
+        self.assertEqual(self.validate(), [])
+        self.assertEqual(self.fetched(), set())
+
+    def test_base_absent_upstream_is_not_found(self):
+        absent = "1" * 40
+        self.make_case("12-gone", self.record(base=absent, repo=self.URL))
+        self.assertOneProblem("12-gone", f"base {absent} not found in {self.URL}")
+        self.assertEqual(self.validate(), [f"12-gone: base {absent} not found in {self.URL}"])
+        self.assertEqual(self.fetched(), set())
+
+    def test_unreachable_repo_is_not_found(self):
+        unreachable = "https://example.invalid/unreachable"
+        self.map_url(self.dir / "absent.git", unreachable)
+        self.make_case("12-away", self.record(base=self.upstream_base, repo=unreachable))
+        self.assertOneProblem("12-away", f"base {self.upstream_base} not found in {unreachable}")
+        self.assertEqual(self.validate(),
+                         [f"12-away: base {self.upstream_base} not found in {unreachable}"])
+        self.assertEqual(self.fetched(), set())
+
+    def test_patch_is_checked_after_the_fetch(self):
+        self.make_case("12-stale", self.record(base=self.upstream_base, repo=self.URL),
+                       patch=STALE_PATCH)
+        self.assertOneProblem("12-stale",
+                              f"patch.diff does not apply at base {self.upstream_base}")
+
+    def test_non_https_repo_is_refused_and_not_fetched(self):
+        local = (self.dir / "upstream.git").as_uri()
+        for url in ("file:///tmp/x", "git@host:x", "http://example.invalid/upstream", local):
+            with self.subTest(url=url):
+                self.reset_root()
+                self.make_case("12-scheme", self.record(base=self.upstream_base, repo=url))
+                self.assertEqual(self.validate(), [
+                    f"12-scheme: case.json: repo must be an https:// URL, found {json.dumps(url)}"])
+                self.assertEqual(self.fetched(), set())
+                self.assertFalse(self.is_commit(self.upstream_base))
+
+    def test_non_string_or_empty_repo(self):
+        for value, shown in ((3, "3"), (None, "null"), ("", '""'),
+                             (["https://x"], '["https://x"]')):
+            with self.subTest(value=value):
+                self.reset_root()
+                self.make_case("12-repo", self.record(base=self.upstream_base, repo=value))
+                self.assertOneProblem("12-repo",
+                                      f"case.json: repo must be an https:// URL, found {shown}")
+                self.assertEqual(self.fetched(), set())
+
+    def test_short_base_with_repo(self):
+        short = self.upstream_base[:12]
+        self.make_case("12-short", self.record(base=short, repo=self.URL))
+        self.assertOneProblem("12-short", "case.json: base must be 40 hexadecimal characters "
+                                          f'when repo is set, found "{short}"')
+        self.assertEqual(self.fetched(), set())
 
 
 if __name__ == "__main__":

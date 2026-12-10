@@ -1,0 +1,811 @@
+diff --git a/.claude/agents/builder.md b/.claude/agents/builder.md
+index 32c1a43..4f0b2d0 100644
+--- a/.claude/agents/builder.md
++++ b/.claude/agents/builder.md
+@@ -65,7 +65,8 @@ other jobs.
+ - Never modify or delete a protected file: one that matches `protected_paths`
+   (`factory/config.json` merged with `factory/config.local.json`) or is one of
+   the factory's own files (`.claude/settings.json`, `factory/checks.sh`,
+-  `factory/config.json`, `factory/config.local.json`, `factory/local/*`). Never
++  `factory/config.json`, `factory/config.local.json`, `factory/local/*`,
++  `factory/metrics.sh`). Never
+   add one of the factory's own files either. The gate fails the branch if you
+   do. If the spec
+   can't be met without changing a protected file, write a BLOCKED build.md
+diff --git a/.claude/agents/spec-writer.md b/.claude/agents/spec-writer.md
+index d1f01e8..83c0d58 100644
+--- a/.claude/agents/spec-writer.md
++++ b/.claude/agents/spec-writer.md
+@@ -109,7 +109,8 @@ The approver escalates to a human when one of these is a product decision.
+   `protected_paths` (`factory/config.json` merged with
+   `factory/config.local.json`) or is one of the factory's own files
+   (`.claude/settings.json`, `factory/checks.sh`, `factory/config.json`,
+-  `factory/config.local.json`, `factory/local/*`), or require adding one of
+-  the factory's own files. The gate fails any branch that does.
++  `factory/config.local.json`, `factory/local/*`, `factory/metrics.sh`), or
++  require adding one of the factory's own files. The gate fails any branch
++  that does.
+ 
+ When you're done, reply with one line: `SPEC: <short title>`.
+diff --git a/DESIGN.md b/DESIGN.md
+index d4d0dd1..e51b1c7 100644
+--- a/DESIGN.md
++++ b/DESIGN.md
+@@ -97,12 +97,22 @@ the main checkout's copy of `checks.sh`, so a branch can't edit the checks it
+ is judged by. It fails any branch that modifies or deletes a file under
+ `protected_paths` (`config.json` merged with `config.local.json`), or adds,
+ modifies or deletes one of the factory's own files, which the gate always
+-protects: its checks, its config and `factory/local/`. Tests aren't
+-protected, since features have to update them; the code reviewer fails any
+-test that was weakened, skipped or special-cased to pass. The
++protects: its checks, its metrics script, its config and `factory/local/`.
++Tests aren't protected, since features have to update them; the code reviewer
++fails any test that was weakened, skipped or special-cased to pass. The
+ builder also has a `SubagentStop` hook that runs the checks before it finishes,
+ as a nudge; the gate is still what decides.
+ 
++**Metrics are the project's, shown without meaning.** A project can add an
++optional `factory/metrics.sh` that reports numbers per job, such as how often a
++tool its checks run caught something. `job sync` runs it and stores the
++validated output in `job.json` `metrics`. A failing, slow or malformed script
++only sets `metrics: null` and a `metrics_error`; it never blocks a transition.
++The gate always protects the script, additions included, so a branch can't
++change how its own job is measured. The dashboard renders the counts, ratios
++and breakdowns as chips, totals and a drawer entry without knowing what they
++mean.
++
+ **Agents judge what scripts can't.** Reviewers don't re-run the test suite;
+ they read the diff for correctness, scope, security, UX and visual fit.
+ 
+diff --git a/INSTALL.md b/INSTALL.md
+index 34c2e0d..62dbe20 100644
+--- a/INSTALL.md
++++ b/INSTALL.md
+@@ -64,7 +64,8 @@ file: an update overwrites them.
+   the agents in `.claude/agents/`, `factory/config.json`, `factory/bin/*`,
+   `factory/dashboard.html` and `factory/manifest.txt`, the list of them.
+ - **Project-owned** (an update never touches them): `factory/checks.sh`,
+-  `factory/local/`, `factory/config.local.json` and `factory/UPSTREAM`.
++  `factory/metrics.sh` (optional), `factory/local/`,
++  `factory/config.local.json` and `factory/UPSTREAM`.
+   `factory/UPSTREAM` records the software-factory commit the shipped files came
+   from. Never edit it by hand: `factory/bin/update` writes it.
+ - `.claude/settings.json` stays one file, because Claude Code reads only that
+@@ -147,6 +148,37 @@ It must be non-interactive, must not rewrite files (no `--fix`, no
+ `--update-snapshots`), and must exit non-zero on any failure. Keep
+ `set -euo pipefail`.
+ 
++**`factory/metrics.sh`** (optional). Per-job metrics for the dashboard, for
++example how often a tool the checks run caught something. Without the file, jobs
++have no metrics. `factory/bin/job` runs it on every `job sync` (and inside every
++transition) as `bash factory/metrics.sh <absolute job folder>`, from the main
++checkout. It prints one JSON object on stdout:
++
++```json
++{"groups": [
++  {"name": "Habit hooks",
++   "metrics": {"caught": 7, "cleared": 7, "genuine": [5, 6], "runs": 3},
++   "card": ["cleared", "genuine"],
++   "breakdown": {"S3776": 3, "S138": 2}}
++]}
++```
++
++- `metrics`: each value is a count, a non-negative integer, or a ratio
++  `[num, den]` of non-negative integers with `0 <= num <= den`.
++- `card` (optional): metric keys to show as chips on the job's card, in order.
++- `breakdown` (optional): counts by category. The dashboard's totals strip
++  shows the top 3 summed keys, and the job's drawer shows them all.
++- Limits: at most 5 groups, 12 metrics a group and 20 breakdown entries. Group
++  names (unique within the output), metric keys and breakdown keys are strings
++  of 1 to 40 characters. No other keys, no floats, no booleans.
++- The script has 60 seconds. On a non-zero exit, a timeout, output that isn't
++  JSON or output that breaks a rule, the job gets `metrics: null` and a
++  one-line `metrics_error`. A failure never blocks a transition.
++- Each sync replaces the job's metrics, so an old job gets them the next time
++  it syncs.
++- The files in the job folder were written by agents. Treat them as data:
++  never run, source or `eval` anything read from them.
++
+ **`factory/config.local.json`.** The scripts read `factory/config.json` merged
+ with this file. Write only the keys the project changes; create the file only
+ if there is at least one:
+@@ -173,7 +205,8 @@ replaces the shipped value whole. So `"ports": { "base": 6100 }` keeps the
+ shipped `step`, and a local `protected_paths` lists only the project's extra
+ paths. The gate always protects the factory's own files
+ (`.claude/settings.json`, `factory/checks.sh`, `factory/config.json`,
+-`factory/config.local.json` and `factory/local/*`) whatever the list says, and
++`factory/config.local.json`, `factory/local/*` and `factory/metrics.sh`)
++whatever the list says, and
+ fails a job that even adds one, because `factory/config.local.json` and
+ `factory/local/` change the factory just by existing. Only a human creates or
+ edits them, committed straight to the base branch.
+diff --git a/README.md b/README.md
+index e39321f..d6863c7 100644
+--- a/README.md
++++ b/README.md
+@@ -137,6 +137,10 @@ resets, and whether you're blocked. It reads `factory/limits.json`, which
+ (see the hand-over step in [`INSTALL.md`](INSTALL.md)). The figures are as
+ fresh as your last active Claude Code session.
+ 
++A project's optional `factory/metrics.sh` adds metric chips to cards, a totals
++strip under the limits panel and a Metrics section in the drawer (see
++[`INSTALL.md`](INSTALL.md)).
++
+ Cost is the API-equivalent price of each job's agents, read from Claude Code's
+ transcripts. On a subscription plan it shows where the spend goes, not what
+ you're billed.
+diff --git a/factory/bin/gate b/factory/bin/gate
+index 45a6732..d300fe9 100755
+--- a/factory/bin/gate
++++ b/factory/bin/gate
+@@ -13,7 +13,8 @@ with config.local.json), or adds, modifies or deletes one matching the built-in
+ FACTORY_FILES, which a local `protected_paths` list can't drop. FACTORY_FILES
+ includes files that change the factory just by existing (config.local.json,
+ factory/local/*, and factory/local itself, which could be a symlink), so only a
+-human adds them, on the base branch. Both are fnmatch patterns, where `*` also
++human adds them, on the base branch. It also includes factory/metrics.sh, so a
++branch can't change how its own job is measured. Both are fnmatch patterns, where `*` also
+ matches `/`, matched case-insensitively on every platform: on a case-insensitive
+ file system `factory/LOCAL/x.md` is `factory/local/x.md`. Adding other new files
+ is fine.
+@@ -43,7 +44,7 @@ CHECKS = FACTORY / "checks.sh"
+ # Always protected, additions included: a local protected_paths replaces the shipped list whole.
+ # "factory/local" itself: a branch could add it as a symlink to files it controls.
+ FACTORY_FILES = [".claude/settings.json", "factory/checks.sh", "factory/config.json",
+-                 "factory/config.local.json", "factory/local", "factory/local/*"]
++                 "factory/config.local.json", "factory/local", "factory/local/*", "factory/metrics.sh"]
+ TAIL = 80
+ 
+ 
+diff --git a/factory/bin/job b/factory/bin/job
+index 35d483b..1eb0f0b 100755
+--- a/factory/bin/job
++++ b/factory/bin/job
+@@ -19,11 +19,14 @@ Usage:
+ 
+ <job> is a job id (004-dark-mode) or an issue number (12).
+ FACTORY_GH, a path to a Python script, runs in place of `gh` (for tests).
++FACTORY_METRICS_TIMEOUT, in seconds, replaces factory/metrics.sh's 60-second timeout (for tests).
+ """
+ 
+ import json
+ import os
+ import re
++import shutil
++import signal
+ import subprocess
+ import sys
+ from datetime import datetime, timezone
+@@ -330,6 +333,167 @@ def cost_usd(job):
+     return round(total, 2)
+ 
+ 
++METRICS = FACTORY / "metrics.sh"
++METRICS_LIMITS = {"groups": 5, "metrics": 12, "breakdown": 20, "name": 40, "error": 200}
++
++
++def is_count(v):
++    # bool is an int subclass; NaN and Infinity from json.loads are floats.
++    return type(v) is int and v >= 0
++
++
++def is_ratio(v):
++    return (isinstance(v, list) and len(v) == 2 and all(is_count(x) for x in v)
++            and v[0] <= v[1])
++
++
++def check_name(name, where):
++    if not isinstance(name, str) or not 1 <= len(name) <= METRICS_LIMITS["name"]:
++        raise ValueError(f"{where} must be a string of 1 to {METRICS_LIMITS['name']} characters")
++
++
++def check_metrics(data):
++    """Raise ValueError naming the first rule factory/metrics.sh's output breaks."""
++    if not isinstance(data, dict) or set(data) != {"groups"}:
++        raise ValueError('output must be an object with exactly one key, "groups"')
++    groups = data["groups"]
++    if not isinstance(groups, list):
++        raise ValueError("groups must be a list")
++    if len(groups) > METRICS_LIMITS["groups"]:
++        raise ValueError(f"groups has {len(groups)} entries (max {METRICS_LIMITS['groups']})")
++    names = set()
++    for i, g in enumerate(groups):
++        where = f"groups[{i}]"
++        if not isinstance(g, dict):
++            raise ValueError(f"{where} must be an object")
++        extra = set(g) - {"name", "metrics", "card", "breakdown"}
++        if extra:
++            raise ValueError(f"{where} has unknown key {sorted(extra)[0]!r}")
++        if "name" not in g or "metrics" not in g:
++            raise ValueError(f"{where} needs name and metrics")
++        check_name(g["name"], f"{where}.name")
++        if g["name"] in names:
++            raise ValueError(f"{where}.name {g['name']!r} is a duplicate")
++        names.add(g["name"])
++        metrics = g["metrics"]
++        if not isinstance(metrics, dict):
++            raise ValueError(f"{where}.metrics must be an object")
++        if len(metrics) > METRICS_LIMITS["metrics"]:
++            raise ValueError(f"{where}.metrics has {len(metrics)} entries (max {METRICS_LIMITS['metrics']})")
++        for k, v in metrics.items():
++            check_name(k, f"{where}.metrics key")
++            if not (is_count(v) or is_ratio(v)):
++                raise ValueError(f"{where}.metrics.{k} must be a non-negative integer or [num, den] with num <= den")
++        if "card" in g:
++            card = g["card"]
++            if not isinstance(card, list):
++                raise ValueError(f"{where}.card must be a list")
++            for k in card:
++                if not isinstance(k, str) or k not in metrics:
++                    raise ValueError(f"{where}.card names {k!r}, which isn't in metrics")
++            if len(set(card)) != len(card):
++                raise ValueError(f"{where}.card has duplicate keys")
++        if "breakdown" in g:
++            breakdown = g["breakdown"]
++            if not isinstance(breakdown, dict):
++                raise ValueError(f"{where}.breakdown must be an object")
++            if len(breakdown) > METRICS_LIMITS["breakdown"]:
++                raise ValueError(f"{where}.breakdown has {len(breakdown)} entries (max {METRICS_LIMITS['breakdown']})")
++            for k, v in breakdown.items():
++                check_name(k, f"{where}.breakdown key")
++                if not is_count(v):
++                    raise ValueError(f"{where}.breakdown.{k} must be a non-negative integer")
++
++
++class ProcessTree:
++    """A child process and everything it starts, so a timeout can kill them all.
++
++    POSIX: the child leads a new session, and its process group is killed. Windows: Git Bash's
++    fork and exec leave no parent link that `taskkill /T` could follow, so the child goes in a
++    job object, which its children join too.
++    """
++
++    def __init__(self, argv, **kwargs):
++        self.proc = subprocess.Popen(argv, start_new_session=os.name != "nt", **kwargs)
++        self.job = None
++        if os.name == "nt":
++            import ctypes
++            from ctypes import wintypes
++            k32 = self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)
++            k32.CreateJobObjectW.restype = wintypes.HANDLE
++            k32.OpenProcess.restype = wintypes.HANDLE
++            k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
++            k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
++            k32.CloseHandle.argtypes = [wintypes.HANDLE]
++            self.job = k32.CreateJobObjectW(None, None)
++            handle = k32.OpenProcess(0x0101, False, self.proc.pid)  # PROCESS_TERMINATE | PROCESS_SET_QUOTA
++            if handle:
++                k32.AssignProcessToJobObject(self.job, handle)
++                k32.CloseHandle(handle)
++
++    def communicate(self, timeout):
++        try:
++            return self.proc.communicate(timeout=timeout)
++        except subprocess.TimeoutExpired:
++            self.kill()
++            raise
++        finally:
++            if self.job:
++                self.k32.CloseHandle(self.job)
++
++    def kill(self):
++        if self.job:
++            self.k32.TerminateJobObject(self.job, 1)
++        else:
++            try:
++                os.killpg(self.proc.pid, signal.SIGKILL)
++            except OSError:
++                pass
++        try:
++            self.proc.communicate(timeout=5)
++        except subprocess.TimeoutExpired:  # a child that left the tree still holds the pipes
++            self.proc.kill()
++
++
++def run_metrics(job):
++    """factory/metrics.sh's validated output for this job, and an error line (one of them is None).
++
++    The script reads files agents wrote. The job folder reaches it only as an argv element.
++    """
++    timeout = float(os.environ.get("FACTORY_METRICS_TIMEOUT", 60))
++    # Resolve bash from PATH (Git Bash), as factory/bin/gate does: Windows' own search finds WSL's first.
++    argv = [shutil.which("bash") or "bash", "factory/metrics.sh", job_dir(job["id"]).as_posix()]
++    try:
++        tree = ProcessTree(argv, cwd=REPO, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
++                           stderr=subprocess.PIPE)
++    except OSError as e:
++        return None, f"metrics.sh couldn't start: {e}"
++    try:
++        out, err = tree.communicate(timeout)
++    except subprocess.TimeoutExpired:
++        return None, f"metrics.sh didn't exit within {timeout:g} seconds"
++    proc = tree.proc
++    if proc.returncode != 0:
++        lines = err.decode("utf-8", errors="replace").strip().splitlines()
++        return None, f"metrics.sh exited {proc.returncode}" + (f": {lines[-1]}" if lines else "")
++    try:
++        data = json.loads(out.decode("utf-8", errors="replace"))
++    except (ValueError, RecursionError) as e:  # RecursionError: deeply nested lists
++        return None, f"metrics.sh printed invalid JSON: {e}"
++    try:
++        check_metrics(data)
++    except ValueError as e:
++        return None, f"metrics.sh output refused: {e}"
++    return data, None
++
++
++def sync_metrics(job):
++    job["metrics"], error = run_metrics(job) if METRICS.exists() else (None, None)
++    if error:
++        error = " ".join(error.split())[:METRICS_LIMITS["error"]]
++    job["metrics_error"] = error
++
++
+ # ---- Sync: fields derived from files ---------------------------------------
+ 
+ 
+@@ -356,6 +520,7 @@ def sync(job):
+                 m = re.fullmatch(r"VERDICT:\s*(PASS|CHANGES)", line or "")
+                 job["reviews"][r] = m.group(1) if m else ("pending" if line is None else "invalid")
+     job["cost_usd"] = cost_usd(job)
++    sync_metrics(job)
+     return job
+ 
+ 
+@@ -605,7 +770,7 @@ def cmd_create(number):
+         "worktree": (REPO / ".worktrees" / job_id).as_posix(),  # forward slashes work in Git Bash and Windows alike
+         "stage": "intake", "round": 0, "round_limit": CONFIG["max_rounds"],
+         "intake": None, "agents": None, "gate": None, "reviews": {},
+-        "cost_usd": 0.0, "started": now(), "ended": None,
++        "cost_usd": 0.0, "metrics": None, "metrics_error": None, "started": now(), "ended": None,
+     }
+     write_issue_md(job)
+     save(job)
+diff --git a/factory/bin/update b/factory/bin/update
+index ab16fa0..1e0e221 100755
+--- a/factory/bin/update
++++ b/factory/bin/update
+@@ -66,11 +66,12 @@ MANIFEST = "factory/manifest.txt"
+ UPSTREAM = "factory/UPSTREAM"
+ CHANGELOG = "CHANGELOG.md"
+ # Never written by an update. Compared case-folded, like factory/bin/gate's paths.
+-PROJECT_OWNED = {"factory/checks.sh", "factory/config.local.json", UPSTREAM.casefold(), "factory/local"}
++PROJECT_OWNED = {"factory/checks.sh", "factory/config.local.json", UPSTREAM.casefold(), "factory/local",
++                 "factory/metrics.sh"}
+ # Mirrors FACTORY_FILES in factory/bin/gate: the gate fails any branch that changes one of these, so an
+ # update never writes or deletes them (`manual`). fnmatch patterns, matched case-folded, as the gate does.
+ GATE_PROTECTED = [".claude/settings.json", "factory/checks.sh", "factory/config.json",
+-                  "factory/config.local.json", "factory/local", "factory/local/*"]
++                  "factory/config.local.json", "factory/local", "factory/local/*", "factory/metrics.sh"]
+ REGULAR = {"100644", "100755"}
+ ISSUE_TITLE = "Update the factory from software-factory"
+ 
+diff --git a/factory/dashboard.html b/factory/dashboard.html
+index da0ef92..dd6c1a2 100644
+--- a/factory/dashboard.html
++++ b/factory/dashboard.html
+@@ -70,6 +70,15 @@
+   .limits .bar span { display: block; height: 100%; background: var(--active); }
+   .limits .bar.full span { background: var(--human); }
+ 
++  /* Metrics totals (factory/metrics.sh) */
++  .metrics-totals {
++    display: grid; gap: 4px; padding: 8px 32px 0;
++    font-family: var(--mono); font-size: 12px; color: var(--muted);
++  }
++  .metrics-totals:empty { display: none; }
++  .metrics-totals .mline { display: flex; gap: 6px 12px; flex-wrap: wrap; }
++  .metrics-totals b { font-weight: 600; color: var(--text); }
++
+   /* Board */
+   .board {
+     display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px;
+@@ -151,6 +160,11 @@
+     background: color-mix(in srgb, var(--changes) 16%, transparent);
+   }
+   .chip.bad { border: 1px solid var(--human); color: var(--human); }
++  .mchips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
++  .mchip {
++    font-family: var(--mono); font-size: 10px; color: var(--muted);
++    padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line);
++  }
+   .hint {
+     margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line);
+     font-family: var(--mono); font-size: 10.5px; color: var(--muted); line-height: 1.6;
+@@ -258,6 +272,7 @@
+   @media (max-width: 640px) {
+     header { padding: 20px 16px 4px; }
+     .limits { padding: 12px 16px 0; }
++    .metrics-totals { padding: 8px 16px 0; }
+     .banner { margin: 12px 16px 0; }
+     .board { grid-template-columns: 1fr; padding: 16px 16px 32px; }
+     footer { padding: 0 16px 24px; }
+@@ -283,6 +298,7 @@
+   <div class="status" id="status">connecting…</div>
+ </header>
+ <section class="limits" id="limits"></section>
++<section class="metrics-totals" id="metrics-totals"></section>
+ <div id="banner"></div>
+ <main class="board" id="board"></main>
+ <footer>
+@@ -331,6 +347,7 @@ let jobs = []
+ let lastRender = ''
+ let lastRepo = ''
+ let lastLimits = ''
++let lastMetrics = ''
+ const roundCache = new Map() // "<job>/<n>" -> verdicts of a finished round
+ let openJobId = null
+ let openPath = null
+@@ -446,6 +463,7 @@ function card(job, rounds) {
+       <p class="feature">${esc(job.title)}</p>
+       <div class="links">${links(job)}</div>
+       ${rounds.length ? `<div class="rounds">${rounds.join('')}</div>` : ''}
++      ${metricChips(job)}
+       <div class="meta">${meta}</div>
+       ${human ? `<div class="hint">${job.pr ? `merge PR #${job.pr} to approve<br>` : ''}or give feedback: /factory &lt;anything&gt;</div>` : ''}
+     </article>`
+@@ -478,6 +496,7 @@ async function render() {
+   const running = jobs.filter((j) => LIVE.has(j.stage)).length
+   const cost = jobs.reduce((sum, j) => sum + Number(j.cost_usd), 0)
+   $('totals').textContent = `${running} running · $${cost.toFixed(2)} API-equivalent`
++  renderMetricTotals()
+ }
+ 
+ async function poll() {
+@@ -575,6 +594,70 @@ function renderLimits(snap) {
+   }
+ }
+ 
++// ---- Metrics -------------------------------------------------------------
++
++// factory/bin/job stores a project's factory/metrics.sh output, validated, as job.metrics.
++// The dashboard doesn't know what the metrics mean: a value is a count or a [num, den] ratio.
++const groupsOf = (job) => Array.isArray(job.metrics?.groups) ? job.metrics.groups : []
++const isRatio = (v) => Array.isArray(v)
++const pct = ([num, den]) => den ? ` (${Math.round(num / den * 100)}%)` : ''
++const byCount = (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
++
++function metricChips(job) {
++  const chips = groupsOf(job).flatMap((g) => (g.card || []).map((k) => {
++    const v = g.metrics[k]
++    return `<span class="mchip" title="${esc(g.name)}">${esc(k)} ${esc(isRatio(v) ? `${v[0]}/${v[1]}` : v)}</span>`
++  }))
++  return chips.length ? `<div class="mchips">${chips.join('')}</div>` : ''
++}
++
++// Per group name: job count, summed counts, ratios summed part by part, summed breakdown.
++function metricTotals(jobs) {
++  const groups = new Map()
++  for (const job of jobs) {
++    for (const g of groupsOf(job)) {
++      if (!groups.has(g.name)) groups.set(g.name, { jobs: 0, metrics: new Map(), breakdown: null })
++      const t = groups.get(g.name)
++      t.jobs++
++      for (const [k, v] of Object.entries(g.metrics)) {
++        if (!t.metrics.has(k)) t.metrics.set(k, isRatio(v) ? [0, 0] : 0)
++        const sum = t.metrics.get(k)
++        if (isRatio(sum) !== isRatio(v)) continue // a key keeps the kind it first appeared with
++        t.metrics.set(k, isRatio(v) ? [sum[0] + v[0], sum[1] + v[1]] : sum + v)
++      }
++      if (g.breakdown) {
++        t.breakdown ||= new Map()
++        for (const [k, v] of Object.entries(g.breakdown)) t.breakdown.set(k, (t.breakdown.get(k) || 0) + v)
++      }
++    }
++  }
++  return groups
++}
++
++function renderMetricTotals() {
++  const html = [...metricTotals(jobs)].map(([name, t]) => {
++    const parts = [...t.metrics].map(([k, v]) => isRatio(v) ? `${k} ${v[0]}/${v[1]}${pct(v)}` : `${k} ${v}`)
++    if (t.breakdown?.size) parts.push(`top: ${[...t.breakdown].sort(byCount).slice(0, 3).map(([k]) => k).join(', ')}`)
++    return `<div class="mline"><b>${esc(name)} (${t.jobs} job${t.jobs === 1 ? '' : 's'})</b><span>${esc(parts.join(' · '))}</span></div>`
++  }).join('')
++  if (html !== lastMetrics) {
++    lastMetrics = html
++    $('metrics-totals').innerHTML = html
++  }
++}
++
++function metricsDoc(job) {
++  const out = ['<h1>Metrics</h1>']
++  if (job.metrics_error) out.push(`<p class="note">factory/metrics.sh failed: ${esc(job.metrics_error)}</p>`)
++  const table = (rows) => `<table><tbody>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</tbody></table>`
++  for (const g of groupsOf(job)) {
++    out.push(`<h2>${esc(g.name)}</h2>`)
++    out.push(table(Object.entries(g.metrics).map(([k, v]) => [k, isRatio(v) ? `${v[0]}/${v[1]}${pct(v)}` : v])))
++    if (g.breakdown) out.push('<h3>Breakdown</h3>', table(Object.entries(g.breakdown).sort(byCount)))
++  }
++  return out.join('')
++}
++
+ // ---- Drawer --------------------------------------------------------------
+ 
+ // python -m http.server serves an HTML index for directories; read its links.
+@@ -614,6 +697,8 @@ function tone(first) {
+ }
+ 
+ const firstLines = new Map()
++// The Metrics nav entry. Every file in the listing ends in .md, so this can't clash with one.
++const METRICS_ENTRY = ':metrics'
+ 
+ async function refreshDrawer() {
+   const job = jobs.find((j) => j.id === openJobId)
+@@ -624,10 +709,17 @@ async function refreshDrawer() {
+ 
+   const base = `jobs/${job.id}/`
+   const files = sortFiles(await listFiles(base))
+-  if (!openPath || !files.includes(openPath)) openPath = files[0] || null
++  const nav = [...files]
++  if (groupsOf(job).length || job.metrics_error) {
++    const i = nav.findIndex((f) => f.includes('/')) // after the Job files, before the rounds
++    nav.splice(i < 0 ? nav.length : i, 0, METRICS_ENTRY)
++  }
++  if (!openPath || !nav.includes(openPath)) openPath = nav[0] || null
+ 
+   let text = null
+-  if (openPath) {
++  if (openPath === METRICS_ENTRY) {
++    text = metricsDoc(job)
++  } else if (openPath) {
+     text = await fetchText(base + openPath)
+     firstLines.set(base + openPath, text.split('\n')[0].trim())
+   }
+@@ -636,7 +728,13 @@ async function refreshDrawer() {
+   }))
+ 
+   let group = null
+-  $('d-files').innerHTML = files.map((f) => {
++  $('d-files').innerHTML = nav.map((f) => {
++    if (f === METRICS_ENTRY) {
++      const head = group !== 'Job' ? '<div class="group">Job</div>' : ''
++      group = 'Job'
++      return `${head}<button class="file ${f === openPath ? 'on' : ''}" data-file="${esc(f)}">
++      <span class="v ${job.metrics_error ? 'stop' : ''}"></span>Metrics</button>`
++    }
+     const g = f.includes('/') ? f.split('/')[0].replace('round-', 'Round ') : 'Job'
+     const head = g !== group ? `<div class="group">${esc(g)}</div>` : ''
+     group = g
+@@ -651,7 +749,8 @@ async function refreshDrawer() {
+ 
+   if (text !== openText) {
+     openText = text
+-    $('d-doc').innerHTML = text === null ? '<p class="note">Intake hasn’t written anything yet.</p>' : markdown(text)
++    $('d-doc').innerHTML = text === null ? '<p class="note">Intake hasn’t written anything yet.</p>'
++      : openPath === METRICS_ENTRY ? text : markdown(text)
+   }
+ }
+ 
+diff --git a/tests/factory_tree.py b/tests/factory_tree.py
+index b400fee..d90ffaf 100644
+--- a/tests/factory_tree.py
++++ b/tests/factory_tree.py
+@@ -47,7 +47,8 @@ class FactoryTreeTest(unittest.TestCase):
+             "issue_url": None, "pr": None, "pr_url": None, "branch": f"factory/{job_id}",
+             "worktree": str(self.factory.parent / ".worktrees" / job_id),
+             "stage": stage, "round": round, "round_limit": 3, "intake": None, "agents": None,
+-            "gate": None, "reviews": {}, "cost_usd": 0.0, "started": "2026-01-01T00:00:00Z", "ended": None,
++            "gate": None, "reviews": {}, "cost_usd": 0.0, "metrics": None, "metrics_error": None,
++            "started": "2026-01-01T00:00:00Z", "ended": None,
+         }
+         (d / "job.json").write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
+         if intake is not None:
+diff --git a/tests/test_config.py b/tests/test_config.py
+index fff6d0e..eaac8e6 100644
+--- a/tests/test_config.py
++++ b/tests/test_config.py
+@@ -194,6 +194,39 @@ class LoadTest(FactoryTreeTest):
+         self.assertTrue(checks.startswith("GATE: FAIL"), checks)
+         self.assertIn("- A factory/local\n", checks)
+ 
++    def gate_metrics_sh(self, base_text):
++        """Run the gate on a branch that writes factory/metrics.sh over base_text (None: no file on the base)."""
++        commit = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m"]
++        self.init_repo()
++        metrics = self.factory / "metrics.sh"
++        if base_text is not None:
++            metrics.write_text(base_text, encoding="utf-8")
++            self.git("add", "factory/metrics.sh")
++            self.git(*commit, "add metrics.sh")
++        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
++        metrics.write_text("echo '{\"groups\": []}'\n", encoding="utf-8")
++        self.git("add", "factory/metrics.sh")
++        self.git(*commit, "write metrics.sh")
++        self.write_local_config({"protected_paths": []})
++        self.make_job("001-fixture", stage="gate", round=1)
++        job_json = self.jobs / "001-fixture" / "job.json"
++        job = json.loads(job_json.read_text(encoding="utf-8"))
++        job["worktree"] = str(self.factory.parent)
++        job_json.write_text(json.dumps(job), encoding="utf-8")
++        (self.jobs / "001-fixture" / "round-1").mkdir()
++
++        res = self.run_bin("gate", "001-fixture")
++        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
++        checks = (self.jobs / "001-fixture" / "round-1" / "checks.md").read_text(encoding="utf-8")
++        self.assertTrue(checks.startswith("GATE: FAIL"), checks)
++        return checks
++
++    def test_gate_fails_branch_that_adds_metrics_sh(self):
++        self.assertIn("- A factory/metrics.sh", self.gate_metrics_sh(None))
++
++    def test_gate_fails_branch_that_modifies_metrics_sh(self):
++        self.assertIn("- M factory/metrics.sh", self.gate_metrics_sh("exit 1\n"))
++
+     def test_gate_matches_factory_files_case_insensitively(self):
+         # A case-insensitive file system (macOS by default) reads factory/LOCAL/ as factory/local/.
+         commit = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m"]
+diff --git a/tests/test_job.py b/tests/test_job.py
+index e8cf6de..a5354cd 100644
+--- a/tests/test_job.py
++++ b/tests/test_job.py
+@@ -2,6 +2,7 @@
+ 
+ import json
+ import subprocess
++import time
+ import unittest
+ from pathlib import Path
+ 
+@@ -90,6 +91,147 @@ class JobTest(FactoryTreeTest):
+         self.assertEqual(self.read_job("001-fixture")["stage"], "build")
+ 
+ 
++EXAMPLE_METRICS = {"groups": [
++    {"name": "Habit hooks",
++     "metrics": {"caught": 7, "cleared": 7, "genuine": [5, 6], "runs": 3},
++     "card": ["cleared", "genuine"],
++     "breakdown": {"S3776": 3, "S138": 2}},
++]}
++
++
++def group(**fields):
++    return {"name": "g", "metrics": {"a": 1}, **fields}
++
++
++class MetricsTest(FactoryTreeTest):
++    """`job sync` runs an optional factory/metrics.sh and stores its validated output."""
++
++    def setUp(self):
++        super().setUp()
++        self.make_job("001-fixture", stage="spec")
++        (self.jobs / "001-fixture" / "spec.md").write_text("# Spec\n", encoding="utf-8")
++        self.script = self.factory / "metrics.sh"
++
++    def stub(self, body):
++        self.script.write_text(body, encoding="utf-8", newline="\n")
++
++    def stub_output(self, data):
++        self.stub(f"cat <<'EOF'\n{json.dumps(data)}\nEOF\n")
++
++    def sync(self):
++        res = self.run_bin("job", "sync", "001-fixture")
++        self.assertEqual(res.returncode, 0, res.stderr)
++        return self.read_job("001-fixture")
++
++    def assert_fails(self, needle=""):
++        job = self.sync()
++        self.assertIsNone(job["metrics"])
++        error = job["metrics_error"]
++        self.assertTrue(error, job)
++        self.assertNotIn("\n", error)
++        self.assertLessEqual(len(error), 200)
++        self.assertIn(needle, error)
++        return error
++
++    def assert_advance_succeeds(self):
++        res = self.run_bin("job", "advance", "001-fixture", "build")
++        self.assertEqual(res.returncode, 0, res.stderr)
++        job = self.read_job("001-fixture")
++        self.assertEqual(job["stage"], "build")
++        self.assertIsNone(job["metrics"])
++        self.assertTrue(job["metrics_error"])
++
++    def test_valid_output_is_stored(self):
++        self.stub_output(EXAMPLE_METRICS)
++        job = self.sync()
++        self.assertEqual(job["metrics"], EXAMPLE_METRICS)
++        self.assertIsNone(job["metrics_error"])
++
++    def test_script_gets_absolute_job_folder_and_runs_in_main_checkout(self):
++        # pwd -W: Git Bash's Windows form of the working directory, so Python can compare it.
++        self.stub('printf \'%s\' "$1" > "$1/arg.txt"\n'
++                  '(pwd -W 2>/dev/null || pwd) > "$1/cwd.txt"\n'
++                  'printf \'{"groups": []}\'\n')
++        job = self.sync()
++        self.assertEqual(job["metrics"], {"groups": []})
++        folder = self.jobs / "001-fixture"
++        arg = (folder / "arg.txt").read_text(encoding="utf-8")
++        self.assertTrue(Path(arg).is_absolute(), arg)
++        self.assertEqual(Path(arg).resolve(), folder.resolve())
++        cwd = (folder / "cwd.txt").read_text(encoding="utf-8").strip()
++        self.assertEqual(Path(cwd).resolve(), self.factory.parent.resolve())
++
++    def test_no_script_gives_no_metrics_and_no_error(self):
++        job = self.sync()
++        self.assertIsNone(job["metrics"])
++        self.assertIsNone(job["metrics_error"])
++
++    def test_nonzero_exit(self):
++        self.stub("exit 3\n")
++        self.assertIn("3", self.assert_fails("exited"))
++        self.assert_advance_succeeds()
++
++    def test_timeout_kills_script_and_its_children(self):
++        self.env["FACTORY_METRICS_TIMEOUT"] = "1"
++        self.stub("sleep 30 &\nsleep 30\n")
++        start = time.monotonic()
++        self.assert_fails("within")
++        self.assert_advance_succeeds()
++        self.assertLess(time.monotonic() - start, 15)
++
++    def test_output_that_isnt_json(self):
++        self.stub("echo not json\n")
++        self.assert_fails("JSON")
++        self.assert_advance_succeeds()
++
++    def test_over_limit_output(self):
++        self.stub_output({"groups": [group(metrics={f"m{i}": i for i in range(13)})]})
++        self.assert_fails("groups[0].metrics has 13 entries (max 12)")
++        self.assert_advance_succeeds()
++
++    def test_refusals(self):
++        cases = {
++            "6 groups": {"groups": [group(name=f"g{i}") for i in range(6)]},
++            "13 metrics": {"groups": [group(metrics={f"m{i}": 1 for i in range(13)})]},
++            "21 breakdown entries": {"groups": [group(breakdown={f"b{i}": 1 for i in range(21)})]},
++            "41-character name": {"groups": [group(name="x" * 41)]},
++            "empty key": {"groups": [group(metrics={"": 1})]},
++            "num > den": {"groups": [group(metrics={"r": [3, 2]})]},
++            "negative count": {"groups": [group(metrics={"a": -1})]},
++            "card key missing": {"groups": [group(card=["b"])]},
++            "boolean value": {"groups": [group(metrics={"a": True})]},
++            "float value": {"groups": [group(metrics={"a": 1.5})]},
++            "unknown top-level key": {"groups": [], "extra": 1},
++            "unknown group key": {"groups": [group(colour="red")]},
++            "duplicate group name": {"groups": [group(), group()]},
++        }
++        for why, data in cases.items():
++            with self.subTest(why):
++                self.stub_output(data)
++                self.assert_fails("refused")
++
++    def test_nan_is_refused(self):
++        self.stub('echo \'{"groups": [{"name": "g", "metrics": {"a": NaN}}]}\'\n')
++        self.assert_fails("refused")
++
++    def test_limits_are_inclusive(self):
++        data = {"groups": [group(name=f"{i}" * 40, metrics={f"m{j}": [0, 0] for j in range(12)},
++                                 breakdown={f"b{j}": 0 for j in range(20)}, card=["m0", "m11"])
++                           for i in range(5)]}
++        self.stub_output(data)
++        job = self.sync()
++        self.assertIsNone(job["metrics_error"])
++        self.assertEqual(job["metrics"], data)
++
++    def test_success_clears_earlier_error(self):
++        self.stub("exit 1\n")
++        self.assert_fails()
++        self.stub_output(EXAMPLE_METRICS)
++        job = self.sync()
++        self.assertEqual(job["metrics"], EXAMPLE_METRICS)
++        self.assertIsNone(job["metrics_error"])
++
++
+ class QueueWorktreeCleanupTest(FactoryTreeTest):
+     """`job queue` moves a job with a merged PR to merged, then cleans up its worktree best-effort."""
+ 
+diff --git a/tests/test_update.py b/tests/test_update.py
+index 50d6107..8d5d11e 100644
+--- a/tests/test_update.py
++++ b/tests/test_update.py
+@@ -734,6 +734,9 @@ class ManifestTest(unittest.TestCase):
+     def test_checks_sh_not_listed(self):
+         self.assertNotIn("factory/checks.sh", self.paths)
+ 
++    def test_metrics_sh_not_listed(self):
++        self.assertNotIn("factory/metrics.sh", self.paths)
++
+ 
+ if __name__ == "__main__":
+     unittest.main()

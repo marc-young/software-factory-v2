@@ -5,8 +5,9 @@ should, and pass the work they should (spec 023). This folder holds the cases
 and the tools that check them. Nothing under `evals/` is shipped: it is never
 listed in the shipping manifest, and no reviewer definition mentions it.
 
-The factory starts with no cases. It adds them from its own misses, one case
-at a time, as reviewers let bugs through.
+The first cases are ported from the predecessor factory, with `repo` naming
+it. New cases are added from the factory's own misses, one case at a time, as
+reviewers let bugs through.
 
 ## Layout
 
@@ -25,8 +26,9 @@ The validator is `bin/eval_cases.py`.
 
 ## `case.json`
 
-A UTF-8 JSON object with exactly these keys. A missing key, an unknown key or a
-value of the wrong JSON type is a problem.
+A UTF-8 JSON object with these keys; only `findings` and `repo` may be left
+out. A missing key, an unknown key or a value of the wrong JSON type is a
+problem.
 
 | Key | Value |
 |---|---|
@@ -37,6 +39,7 @@ value of the wrong JSON type is a problem.
 | `reviewers` | The reviewers the case is for: a non-empty list of distinct reviewer names from the entries of `routing` and `surface_reviewers`. |
 | `expect` | `"PASS"` or `"CHANGES"`: the verdict a reviewer should give. |
 | `findings` | What a `CHANGES` case's reviewer must find: a non-empty list. Leave it out, or make it empty, when `expect` is `PASS`. |
+| `repo` | Optional. The `https://` URL of the repository `base` comes from, for a case taken from another repository; no other scheme is accepted. With `repo`, `base` must be all 40 hexadecimal characters, because git fetches a commit by its full SHA only. Without it, `base` is a commit in this repository. |
 
 Each finding is an object with exactly two keys:
 
@@ -80,7 +83,8 @@ name, no commit message, no spec line. Only the folder name describes it.
 
 The check validates every case's `case.json` and confirms that every patch
 applies cleanly at its base commit, without changing the working tree, the
-index or any ref. Run it from the repository root:
+index or any ref other than the `refs/factory-evals/` refs it fetches (see
+below). Run it from the repository root:
 
 ```sh
 python3 -B -m unittest tests.test_eval_cases
@@ -89,6 +93,22 @@ python3 -B -m unittest tests.test_eval_cases
 It fails with one line per problem, each starting with the case's folder name,
 for example `12-off-by-one: case.json: expect must be PASS or CHANGES, found
 "MAYBE"`. It passes when there are no cases.
+
+### When the tools fetch
+
+The check, and prepare through it, fetch only when a case has `repo` and its
+`base` is not a commit in the repository. Then they run one fetch for that
+base, `git fetch -q --no-tags <repo> +<base>:refs/factory-evals/<base>`, with
+no terminal prompt for credentials, and check the base again. The fetch
+creates `refs/factory-evals/<base>` and nothing else: no tag, no branch, no
+remote-tracking ref. A base that is already present is never fetched, so
+each missing base is fetched once and later runs work offline. Nothing prunes
+these refs.
+
+When the fetch fails, or leaves no such commit, the case has one problem,
+`<case>: base <base> not found in <repo>`, and its patch isn't checked. The
+first run in a fresh clone needs the network to reach each `repo`; offline,
+those cases report that line.
 
 ## Prepare and run
 

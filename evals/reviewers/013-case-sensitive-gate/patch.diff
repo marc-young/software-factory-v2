@@ -1,0 +1,755 @@
+diff --git a/.claude/agents/approver.md b/.claude/agents/approver.md
+index 393187a..87a5e0a 100644
+--- a/.claude/agents/approver.md
++++ b/.claude/agents/approver.md
+@@ -37,6 +37,9 @@ one file goes there.
+    `intake.md`, `spec.md`, `build.md`, any `feedback-*.md`, and every
+    `round-*/` folder (`checks.md` and the reviews).
+ 3. The change: `git log --oneline <base>..HEAD` and `git diff <base>...HEAD`.
++4. `factory/local/approver.md` in the worktree, if it exists: the project's
++   additions to the ESCALATE list below. They add to the list and never remove
++   anything from it. A missing file means no project additions.
+ 
+ ## Decide
+ 
+@@ -58,8 +61,6 @@ ESCALATE if any of them fails, or if the change:
+ - rests on a spec Assumption that is really a product or business decision, such
+   as pricing, public copy about the business, or what is free versus paid.
+ 
+-Tailor these lists to the project: what must a human always see here?
+-
+ ## Write decision.md
+ 
+ ```markdown
+diff --git a/.claude/agents/builder.md b/.claude/agents/builder.md
+index edef0b1..edbb892 100644
+--- a/.claude/agents/builder.md
++++ b/.claude/agents/builder.md
+@@ -46,6 +46,8 @@ other jobs.
+    after the job escalated. Read `decision.md` and every round folder too, so
+    you know the history. The feedback comes before the reviews and the spec
+    where they disagree.
++6. `factory/local/builder.md` in the worktree, if it exists: the project's
++   conventions for building. A missing file means no project additions.
+ 
+ ## Build
+ 
+@@ -60,8 +62,12 @@ other jobs.
+   conflicts.
+ - Make the simplest change that fully meets the spec. No fallbacks, hidden
+   defaults or extras the spec doesn't ask for.
+-- Never modify or delete an existing file that matches `protected_paths` in
+-  `factory/config.json`; the gate fails the branch if you do. If the spec
++- Never modify or delete a protected file: one that matches `protected_paths`
++  (`factory/config.json` merged with `factory/config.local.json`) or is one of
++  the factory's own files (`.claude/settings.json`, `factory/checks.sh`,
++  `factory/config.json`, `factory/config.local.json`, `factory/local/*`). Never
++  add one of the factory's own files either. The gate fails the branch if you
++  do. If the spec
+   can't be met without changing a protected file, write a BLOCKED build.md
+   that says which file and why.
+ 
+diff --git a/.claude/agents/intake.md b/.claude/agents/intake.md
+index 6e59af6..2675842 100644
+--- a/.claude/agents/intake.md
++++ b/.claude/agents/intake.md
+@@ -30,6 +30,8 @@ that, scoped so it can land as one small pull request.
+ 3. `AGENTS.md` (or `CLAUDE.md`) in the repo root, and the code the issue would
+    touch, enough to judge scope and risk. Use Read, Grep and Glob with paths
+    under the repo root.
++4. `factory/local/intake.md` in the repo root, if it exists: what the project
++   is for and what belongs in it. A missing file means no project additions.
+ 
+ ## Decide
+ 
+diff --git a/.claude/agents/reviewer-code.md b/.claude/agents/reviewer-code.md
+index 098d221..66ad21c 100644
+--- a/.claude/agents/reviewer-code.md
++++ b/.claude/agents/reviewer-code.md
+@@ -34,6 +34,8 @@ is in the main checkout; your one file goes there.
+    Read the changed files in full where the diff isn't enough.
+ 4. From round 2 on, your own review from the last round that had reviews
+    (`round-<M>/review-code.md`). Check whether each finding was fixed.
++5. `factory/local/reviewer-code.md` in the worktree, if it exists:
++   the project's conventions for code review. A missing file means no project additions.
+ 
+ ## Checks are done
+ 
+diff --git a/.claude/agents/reviewer-security.md b/.claude/agents/reviewer-security.md
+index 87ed26e..3945de9 100644
+--- a/.claude/agents/reviewer-security.md
++++ b/.claude/agents/reviewer-security.md
+@@ -35,6 +35,9 @@ is in the main checkout; your one file goes there.
+    Read the changed files in full where the diff isn't enough.
+ 4. From round 2 on, your own review from the last round that had reviews
+    (`round-<M>/review-security.md`). Check whether each finding was fixed.
++5. `factory/local/reviewer-security.md` in the worktree, if it exists:
++   the project's hot spots (auth, data access rules, payment and
++   webhook code, where user input meets queries or HTML). A missing file means no project additions.
+ 
+ ## What to look for
+ 
+diff --git a/.claude/agents/reviewer-ui.md b/.claude/agents/reviewer-ui.md
+index 76c6974..dd57149 100644
+--- a/.claude/agents/reviewer-ui.md
++++ b/.claude/agents/reviewer-ui.md
+@@ -35,6 +35,9 @@ is in the main checkout; your one file goes there.
+    global stylesheets, and the neighbouring components.
+ 5. From round 2 on, your own review from the last round that had reviews
+    (`round-<M>/review-ui.md`). Check whether each finding was fixed.
++6. `factory/local/reviewer-ui.md` in the worktree, if it exists: where the
++   project's design tokens, theme and shared components live. A missing file
++   means no project additions.
+ 
+ ## Look at it
+ 
+diff --git a/.claude/agents/reviewer-ux.md b/.claude/agents/reviewer-ux.md
+index 58cb9c9..9679ad1 100644
+--- a/.claude/agents/reviewer-ux.md
++++ b/.claude/agents/reviewer-ux.md
+@@ -33,6 +33,8 @@ is in the main checkout; your one file goes there.
+ 3. The change: `git log --oneline <base>..HEAD` and `git diff <base>...HEAD`.
+ 4. From round 2 on, your own review from the last round that had reviews
+    (`round-<M>/review-ux.md`). Check whether each finding was fixed.
++5. `factory/local/reviewer-ux.md` in the worktree, if it exists: the kinds of
++   users the app has. A missing file means no project additions.
+ 
+ ## Look at it
+ 
+diff --git a/.claude/agents/spec-writer.md b/.claude/agents/spec-writer.md
+index 12cbc44..8a71283 100644
+--- a/.claude/agents/spec-writer.md
++++ b/.claude/agents/spec-writer.md
+@@ -35,6 +35,8 @@ in the main checkout; your one file goes there.
+    before touching the area this feature lives in.
+ 4. The code the feature touches. Find the real files and components; don't
+    guess at names.
++5. `factory/local/spec-writer.md` in the worktree, if it exists: the project's
++   conventions for writing specs. A missing file means no project additions.
+ 
+ ## Write spec.md
+ 
+@@ -84,7 +86,11 @@ The approver escalates to a human when one of these is a product decision.
+ - `factory/checks.sh` runs the repo's tests, lint and build on every round, so
+   don't restate it as a criterion. Ask for new tests where the repo has a test
+   runner and the behaviour can be tested.
+-- Never require a change to a file matching `protected_paths` in
+-  `factory/config.json`: the gate fails any branch that modifies one.
++- Never require a change to a protected file: one that matches
++  `protected_paths` (`factory/config.json` merged with
++  `factory/config.local.json`) or is one of the factory's own files
++  (`.claude/settings.json`, `factory/checks.sh`, `factory/config.json`,
++  `factory/config.local.json`, `factory/local/*`), or require adding one of
++  the factory's own files. The gate fails any branch that does.
+ 
+ When you're done, reply with one line: `SPEC: <short title>`.
+diff --git a/.claude/skills/factory/SKILL.md b/.claude/skills/factory/SKILL.md
+index d2909c9..b705042 100644
+--- a/.claude/skills/factory/SKILL.md
++++ b/.claude/skills/factory/SKILL.md
+@@ -22,7 +22,7 @@ tell the user; never work around it.
+ 
+ ```
+ intake (opus)      → ACCEPT (scope possibly changed) | NEEDS-INFO | REJECT, posted as an issue comment
+-route (script)     → reviewers + models from risk/surfaces via config.json
++route (script)     → reviewers + models from risk/surfaces via config.json merged with config.local.json
+ worktree           → factory/<job-id> from origin/<base>
+ spec-writer (opus) → spec.md
+ builder (opus)     → commits; the first push opens a draft PR "Closes #<n>"
+@@ -32,9 +32,10 @@ approver (opus)    → APPROVE: sync origin/<base>, gate, gh pr merge
+                      ESCALATE: PR ready, decision as PR comment, label factory:needs-human
+ ```
+ 
+-A job has at most `max_rounds` build rounds (`config.json`); a round is one
+-build → gate → review pass. `factory/bin/job advance` sends the job to
+-`needs-human` instead of another round when the last one fails.
++A job has at most `max_rounds` build rounds (`config.json` merged with
++`config.local.json`); a round is one build → gate → review pass.
++`factory/bin/job advance` sends the job to `needs-human` instead of another
++round when the last one fails.
+ 
+ ## Files
+ 
+@@ -44,6 +45,8 @@ through the scripts. `factory/jobs/` is gitignored runtime state.
+ 
+ ```
+ <repo>/factory/config.json                     concurrency, rounds, labels, routing, prices
++<repo>/factory/config.local.json               the project's changes to config.json; merged over it
++<repo>/factory/local/<agent>.md                the project's additions for one agent
+ <repo>/factory/checks.sh                       the repo's checks; the gate runs it
+ <repo>/factory/bin/job                         the only writer of job.json
+ <repo>/factory/bin/gate                        runs checks.sh in a worktree → round-N/checks.md
+diff --git a/DESIGN.md b/DESIGN.md
+index fe750ec..2d498be 100644
+--- a/DESIGN.md
++++ b/DESIGN.md
+@@ -32,7 +32,7 @@ skim a job on the dashboard and read the detail only where it matters.
+ 
+ ```
+ intake (opus)      → ACCEPT (scope possibly changed) | NEEDS-INFO | REJECT, posted as an issue comment
+-route (script)     → reviewers + models from risk/surfaces via config.json
++route (script)     → reviewers + models from risk/surfaces via config.json merged with config.local.json
+ worktree           → factory/<job-id> from origin/main
+ spec-writer (opus) → spec.md
+ builder            → commits; first round pushes + opens draft PR "Closes #<n>"
+@@ -72,7 +72,7 @@ exists, so the spec writer never stalls on one.
+ 
+ **Risk routes the work, a script does the routing.** Intake rates risk (`low`,
+ `medium`, `high`) and surfaces (`ui`, `security`). `factory/bin/route` looks
+-them up in `config.json`:
++them up in `config.json` merged with `config.local.json`:
+ 
+ | | code review | ux | ui | security |
+ |---|---|---|---|---|
+@@ -92,7 +92,9 @@ reviewer is spawned, and again after syncing with `main` before the merge.
+ A failing build goes straight back to the builder with the log. The gate runs
+ the main checkout's copy of `checks.sh`, so a branch can't edit the checks it
+ is judged by. It fails any branch that modifies or deletes a file under
+-`protected_paths`: the factory's own checks and config. Tests aren't
++`protected_paths` (`config.json` merged with `config.local.json`), or adds,
++modifies or deletes one of the factory's own files, which the gate always
++protects: its checks, its config and `factory/local/`. Tests aren't
+ protected, since features have to update them; the code reviewer fails any
+ test that was weakened, skipped or special-cased to pass. The
+ builder also has a `SubagentStop` hook that runs the checks before it finishes,
+diff --git a/INSTALL.md b/INSTALL.md
+index cedde09..7e4ced0 100644
+--- a/INSTALL.md
++++ b/INSTALL.md
+@@ -43,6 +43,7 @@ factory/bin/gate
+ factory/bin/route
+ factory/bin/statusline
+ factory/bin/resume-at
++factory/bin/factory_config.py
+ factory/dashboard.html
+ .claude/settings.json
+ ```
+@@ -63,6 +64,18 @@ Don't copy `README.md`, `DESIGN.md`, `INSTALL.md`, `LICENSE`, `examples/`, `docs
+ 
+ ## 2. Adapt
+ 
++Adapt the factory only through files the project owns. Never edit a shipped
++file: an update overwrites them.
++
++- **Shipped** (overwritten on update): the skill in `.claude/skills/factory/`,
++  the agents in `.claude/agents/`, `factory/config.json`, `factory/bin/*` and
++  `factory/dashboard.html`.
++- **Project-owned** (an update never touches them): `factory/checks.sh`,
++  `factory/local/` and `factory/config.local.json`.
++- `.claude/settings.json` stays one file, because Claude Code reads only that
++  file. The project adds its own allowlist entries there, so it is the one
++  shipped file an update has to merge rather than overwrite.
++
+ **`factory/checks.sh`.** Replace the placeholder with the project's real
+ checks: install dependencies if a fresh worktree needs them, then lint,
+ typecheck, tests and build, whichever the project has. Find them in
+@@ -72,33 +85,55 @@ It must be non-interactive, must not rewrite files (no `--fix`, no
+ `--update-snapshots`), and must exit non-zero on any failure. Keep
+ `set -euo pipefail`.
+ 
+-**`factory/config.json`.**
++**`factory/config.local.json`.** The scripts read `factory/config.json` merged
++with this file. Write only the keys the project changes; create the file only
++if there is at least one:
+ 
+-- `base_branch`: the default branch.
++- `base_branch`: the default branch, if it isn't `main`.
+ - `merge_method`: `merge`, `squash` or `rebase`, one the repo allows
+-  (`gh api repos/{owner}/{repo} --jq '{allow_merge_commit, allow_squash_merge, allow_rebase_merge}'`).
+-- `protected_paths`: keep the two factory entries and don't add the project's
+-  tests. Features legitimately change existing tests (a new required field
+-  changes every fixture), and a protected test blocks the job with no way
+-  through. The code reviewer catches weakened or special-cased tests instead.
+-  Add a path only when no job should ever change it. They are fnmatch
+-  patterns, so `*` also matches `/`.
++  (`gh api repos/{owner}/{repo} --jq '{allow_merge_commit, allow_squash_merge, allow_rebase_merge}'`),
++  if `merge` isn't allowed.
+ - `ports`: move `base` if the project already uses ports 5100–5199.
+-- Leave `concurrency`, `max_rounds`, `routing`, `surface_reviewers` and
+-  `prices_usd_per_mtok` as they are unless the user asks.
++- `protected_paths`: extra paths no job should ever change.
++- `concurrency`: only if the user asks.
++
++```json
++{
++  "base_branch": "develop",
++  "ports": { "base": 6100 }
++}
++```
+ 
+-**Agents.** The checklists are general on purpose. Tailor them to the stack
+-without changing their structure, file names, first-line formats or one-line
+-replies:
++The merge rule: objects merge key by key, and anything else, lists included,
++replaces the shipped value whole. So `"ports": { "base": 6100 }` keeps the
++shipped `step`, and a local `protected_paths` lists only the project's extra
++paths. The gate always protects the factory's own files
++(`.claude/settings.json`, `factory/checks.sh`, `factory/config.json`,
++`factory/config.local.json` and `factory/local/*`) whatever the list says, and
++fails a job that even adds one, because `factory/config.local.json` and
++`factory/local/` change the factory just by existing. Only a human creates or
++edits them, committed straight to the base branch.
++Don't add the project's tests. Features legitimately change existing tests (a
++new required field changes every fixture), and a protected test blocks the job
++with no way through. The code reviewer catches weakened or special-cased tests
++instead. They are fnmatch patterns, so `*` also matches `/`. Leave
++`max_rounds`, `routing`, `surface_reviewers` and `prices_usd_per_mtok` out
++unless the user asks.
++
++**`factory/local/<agent>.md`.** The agents' checklists are general on purpose.
++Each agent reads `factory/local/<agent>.md` if it exists, so write the
++project's additions there instead of editing the agent. Write only the files
++that have something to say:
+ 
+ - `reviewer-security.md`: this project's hot spots (its auth, its data access
+   rules, its payment and webhook code, where user input meets queries or HTML).
+ - `reviewer-ui.md`: where the design tokens, theme and shared components live.
+ - `reviewer-ux.md`: the kinds of users the app has.
+ - `approver.md`: what a human must always see in this project, added to the
+-  ESCALATE list.
+-- `intake.md`: one line under **Decide** saying what the project is for, so
+-  intake can tell what belongs.
++  ESCALATE list. It can only add to the list.
++- `intake.md`: what the project is for, so intake can tell what belongs.
++- `spec-writer.md`, `builder.md`, `reviewer-code.md`: project conventions for
++  that agent's work that `AGENTS.md` doesn't already cover.
+ 
+ **`AGENTS.md`** (or `CLAUDE.md`, whichever the project uses; create `AGENTS.md`
+ if neither exists). Every agent reads it. Make sure it says:
+@@ -174,8 +209,11 @@ gh label create factory:needs-human --color D93F0B --description "The factory ne
+ 3. Each file in `.claude/agents/` has only these frontmatter keys: `name`,
+    `description`, `tools`, `model`, and `hooks` on the builder. Claude Code
+    ignores unknown keys without a warning, so a typo silently changes behaviour.
+-4. `python3 -m json.tool factory/config.json` succeeds.
+-5. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.off`
++4. `python3 -m json.tool factory/config.json` succeeds, and so does
++   `python3 -m json.tool factory/config.local.json` if that file exists.
++5. No file in `.claude/agents/` differs from the source: project additions
++   belong in `factory/local/`.
++6. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.off`
+    prints all four paths, `git check-ignore --no-index factory/bin/job` prints nothing, and
+    `git status --porcelain --untracked-files=all` lists every file from step 1
+    (the skill, the agents and `factory/`) as committable.
+@@ -194,7 +232,7 @@ Then tell the user, in a few lines:
+ - Every job ends as a PR. The approver merges what it approves; the rest wait
+   labeled `factory:needs-human`. Approve one by merging it on GitHub, or tell
+   the factory what to change with `/factory <anything>`.
+-- To start carefully, set `concurrency` to 1 in `factory/config.json` and read
++- To start carefully, set `concurrency` to 1 in `factory/config.local.json` and read
+   every PR until they trust it.
+ - The status line shows their 5-hour and weekly limit usage on the dashboard,
+   and it makes the automatic restart below wake at the right time. Without it
+diff --git a/README.md b/README.md
+index 0301d69..ed4484b 100644
+--- a/README.md
++++ b/README.md
+@@ -18,8 +18,9 @@ https://github.com/zazencodes/zazencodes-season-3/tree/main/src/software-factory
+ 
+ Your agent reads [`INSTALL.md`](INSTALL.md), copies the skill, agents, scripts
+ and dashboard, fills `factory/checks.sh` with your project's real test, lint,
+-typecheck and build commands, tailors the reviewers to your stack, creates the
+-GitHub labels, and checks that `checks.sh` passes on `main`.
++typecheck and build commands, writes your project's additions for the agents to
++`factory/local/` and your config changes to `factory/config.local.json`, creates
++the GitHub labels, and checks that `checks.sh` passes on `main`.
+ 
+ You need Claude Code 2.1.257 or later, `python3`, and an authenticated
+ [`gh`](https://cli.github.com/) that can push to the repo.
+@@ -33,7 +34,7 @@ issues labeled `factory`
+ intake (opus) ─── NEEDS-INFO → asks the author on the issue, waits for a reply
+         │         REJECT     → says why on the issue, removes the label
+         ▼ ACCEPT, maybe rescoped; rates risk + surfaces
+-route (script)    picks reviewers and models from config.json
++route (script)    picks reviewers and models from config.json + config.local.json
+         ▼
+ spec-writer (opus) → spec.md
+         ▼
+@@ -97,12 +98,15 @@ you a copy when you [sign up to my newsletter](https://zazencodes.com/newsletter
+     approver.md               opus     APPROVE or ESCALATE
+ factory/
+   config.json                 concurrency, rounds, labels, routing, protected paths, prices
++  config.local.json           your changes to config.json (only the keys you change)
++  local/                      your project's additions for each agent (<agent>.md)
+   checks.sh                   your repo's checks (the installer fills it in)
+   bin/job                     the only writer of job.json; refuses illegal moves; merges
+   bin/gate                    runs checks.sh in a job's worktree → round-N/checks.md
+   bin/route                   risk + surfaces → the job's reviewers and models
+   bin/statusline              Claude Code status line; saves limit usage → limits.json
+   bin/resume-at               limits.json → when to resume after a limit (cron time)
++  bin/factory_config.py       loads config.json merged with config.local.json
+   dashboard.html              the board
+ examples/jobs/                finished jobs from a real run
+ INSTALL.md                    instructions for the installing agent
+diff --git a/factory/bin/factory_config.py b/factory/bin/factory_config.py
+new file mode 100644
+index 0000000..4752b42
+--- /dev/null
++++ b/factory/bin/factory_config.py
+@@ -0,0 +1,46 @@
++"""The factory's config: factory/config.json merged with factory/config.local.json.
++
++config.json is shipped and overwritten on update; config.local.json belongs to
++the project and holds only the keys it changes. Objects merge key by key; any
++other local value (list, scalar, null) replaces the shipped one whole.
++"""
++
++import json
++import sys
++from pathlib import Path
++
++
++def merge(base, local):
++    """A new dict: `local` over `base`, merging nested dicts. Neither input is changed."""
++    out = dict(base)
++    for key, value in local.items():
++        if isinstance(value, dict) and isinstance(out.get(key), dict):
++            out[key] = merge(out[key], value)
++        else:
++            out[key] = value
++    return out
++
++
++def _read(path):
++    try:
++        return json.loads(path.read_text())
++    except json.JSONDecodeError as e:
++        _fail(f"factory/{path.name} is not valid JSON: {e}")
++
++
++def _fail(msg):
++    print(f"{Path(sys.argv[0]).name}: {msg}", file=sys.stderr)
++    sys.exit(1)
++
++
++def load(factory_dir):
++    """config.json, merged with config.local.json if it exists."""
++    factory_dir = Path(factory_dir)
++    config = _read(factory_dir / "config.json")
++    local_path = factory_dir / "config.local.json"
++    if not local_path.exists():
++        return config
++    local = _read(local_path)
++    if not isinstance(local, dict):
++        _fail(f"factory/{local_path.name} must be a JSON object, not {type(local).__name__}")
++    return merge(config, local)
+diff --git a/factory/bin/gate b/factory/bin/gate
+index a605e92..f104ba1 100755
+--- a/factory/bin/gate
++++ b/factory/bin/gate
+@@ -8,8 +8,13 @@ Usage:
+ 
+ The gate runs the main checkout's factory/checks.sh inside the job's worktree,
+ so a branch can't change the checks it is judged by. It also fails when the
+-branch modifies or deletes a file matching config.json `protected_paths`
+-(fnmatch patterns, where `*` also matches `/`). Adding new files is fine.
++branch modifies or deletes a file matching `protected_paths` (config.json merged
++with config.local.json), or adds, modifies or deletes one matching the built-in
++FACTORY_FILES, which a local `protected_paths` list can't drop. FACTORY_FILES
++includes files that change the factory just by existing (config.local.json,
++factory/local/*, and factory/local itself, which could be a symlink), so only a
++human adds them, on the base branch. Both are fnmatch patterns, where `*` also
++matches `/`. Adding other new files is fine.
+ """
+ 
+ import fnmatch
+@@ -26,10 +31,17 @@ if os.name == "nt" and not sys.flags.utf8_mode:
+     os.environ["PYTHONUTF8"] = "1"
+     sys.exit(subprocess.run([sys.executable, *sys.argv]).returncode)
+ 
++sys.dont_write_bytecode = True  # no __pycache__ in factory/bin/
++import factory_config  # noqa: E402
++
+ REPO = Path(__file__).resolve().parents[2]
+ FACTORY = REPO / "factory"
+-CONFIG = json.loads((FACTORY / "config.json").read_text())
++CONFIG = factory_config.load(FACTORY)
+ CHECKS = FACTORY / "checks.sh"
++# Always protected, additions included: a local protected_paths replaces the shipped list whole.
++# "factory/local" itself: a branch could add it as a symlink to files it controls.
++FACTORY_FILES = [".claude/settings.json", "factory/checks.sh", "factory/config.json",
++                 "factory/config.local.json", "factory/local", "factory/local/*"]
+ TAIL = 80
+ 
+ 
+@@ -46,11 +58,16 @@ def git(worktree, *args):
+ 
+ 
+ def protected_changes(worktree):
+-    """Existing files under protected_paths that the branch modified or deleted."""
++    """FACTORY_FILES the branch touched at all, and existing protected_paths it modified or deleted."""
+     diff = git(worktree, "diff", "--name-status", f"origin/{CONFIG['base_branch']}...HEAD")
+     hits = []
+     for line in diff.splitlines():
+         status, *paths = line.split("\t")
++        # Every path counts here, a rename's or copy's new path too: adding one is a change.
++        factory = [p for p in paths if any(fnmatch.fnmatch(p, pattern) for pattern in FACTORY_FILES)]
++        if factory:
++            hits.append(f"{status[0]} {factory[0]}")
++            continue
+         if status.startswith("A"):
+             continue
+         old = paths[0]  # for renames and copies, the original path
+diff --git a/factory/bin/job b/factory/bin/job
+index e1a194b..1d9526c 100755
+--- a/factory/bin/job
++++ b/factory/bin/job
+@@ -35,6 +35,9 @@ if os.name == "nt" and not sys.flags.utf8_mode:
+     os.environ["PYTHONUTF8"] = "1"
+     sys.exit(subprocess.run([sys.executable, *sys.argv]).returncode)
+ 
++sys.dont_write_bytecode = True  # no __pycache__ in factory/bin/
++import factory_config  # noqa: E402
++
+ try:
+     import fcntl
+ except ImportError:  # Windows has no flock; msvcrt locks a byte range instead.
+@@ -57,7 +60,7 @@ REPO = Path(__file__).resolve().parents[2]
+ FACTORY = REPO / "factory"
+ JOBS = FACTORY / "jobs"
+ BIN = FACTORY / "bin"
+-CONFIG = json.loads((FACTORY / "config.json").read_text())
++CONFIG = factory_config.load(FACTORY)
+ LABELS = CONFIG["labels"]
+ BASE = CONFIG["base_branch"]
+ MARKER = "<!-- factory -->"
+@@ -314,7 +317,7 @@ def cost_usd(job):
+             if tokens == 0:
+                 continue
+             if model not in prices:
+-                die(f"no price for model {model} in factory/config.json prices_usd_per_mtok")
++                die(f"no price for model {model} in prices_usd_per_mtok in factory/config.json or factory/config.local.json")
+             p = prices[model]
+             split = u.get("cache_creation") or {}
+             write_1h = split.get("ephemeral_1h_input_tokens", 0)
+diff --git a/factory/bin/route b/factory/bin/route
+index dec3743..54cd04d 100755
+--- a/factory/bin/route
++++ b/factory/bin/route
+@@ -4,8 +4,9 @@
+ Usage: route <job-id>
+ 
+ Reads `risk` and `surfaces` from intake.md (through job.json), looks them up in
+-config.json's `routing` and `surface_reviewers` tables, and records the result
+-in job.json with `job agents`. Prints the agent set.
++the `routing` and `surface_reviewers` tables (config.json merged with
++config.local.json), and records the result in job.json with `job agents`.
++Prints the agent set.
+ """
+ 
+ import json
+@@ -19,8 +20,11 @@ if os.name == "nt" and not sys.flags.utf8_mode:
+     os.environ["PYTHONUTF8"] = "1"
+     sys.exit(subprocess.run([sys.executable, *sys.argv]).returncode)
+ 
++sys.dont_write_bytecode = True  # no __pycache__ in factory/bin/
++import factory_config  # noqa: E402
++
+ FACTORY = Path(__file__).resolve().parents[1]
+-CONFIG = json.loads((FACTORY / "config.json").read_text())
++CONFIG = factory_config.load(FACTORY)
+ 
+ 
+ def die(msg):
+@@ -39,12 +43,12 @@ def main(argv):
+     job = json.loads((FACTORY / "jobs" / job_id / "job.json").read_text())
+     intake = job["intake"] or die(f"{job_id} has no intake.md")
+     risk = CONFIG["routing"].get(intake["risk"]) or die(
+-        f"risk {intake['risk']!r} isn't in config.json routing ({', '.join(CONFIG['routing'])})")
++        f"risk {intake['risk']!r} isn't in routing in factory/config.json or factory/config.local.json ({', '.join(CONFIG['routing'])})")
+     reviewers = dict(risk)
+     for surface in intake["surfaces"]:
+         extra = CONFIG["surface_reviewers"].get(surface)
+         if extra is None:
+-            die(f"surface {surface!r} isn't in config.json surface_reviewers ({', '.join(CONFIG['surface_reviewers'])})")
++            die(f"surface {surface!r} isn't in surface_reviewers in factory/config.json or factory/config.local.json ({', '.join(CONFIG['surface_reviewers'])})")
+         reviewers.update(extra)
+     agents = {"reviewers": reviewers}
+     res = subprocess.run([*job_bin, "agents", job_id, json.dumps(agents)], capture_output=True, text=True)
+diff --git a/tests/factory_tree.py b/tests/factory_tree.py
+index f53178b..b400fee 100644
+--- a/tests/factory_tree.py
++++ b/tests/factory_tree.py
+@@ -32,6 +32,12 @@ class FactoryTreeTest(unittest.TestCase):
+     def config(self):
+         return json.loads((self.factory / "config.json").read_text(encoding="utf-8"))
+ 
++    def write_local_config(self, text):
++        """Write <tmp>/factory/config.local.json. `text` is a dict (dumped as JSON) or raw text."""
++        if not isinstance(text, str):
++            text = json.dumps(text)
++        (self.factory / "config.local.json").write_text(text, encoding="utf-8")
++
+     def make_job(self, job_id, intake=None, stage="intake", round=0):
+         """A fresh job, as `job create` writes it, with an optional intake.md, stage and round."""
+         d = self.jobs / job_id
+diff --git a/tests/test_config.py b/tests/test_config.py
+new file mode 100644
+index 0000000..597066b
+--- /dev/null
++++ b/tests/test_config.py
+@@ -0,0 +1,152 @@
++"""Tests for factory/bin/factory_config.py: config.json merged with config.local.json."""
++
++import importlib.util
++import json
++import sys
++import unittest
++
++from tests.factory_tree import REPO, FactoryTreeTest, intake_md
++
++
++def import_factory_config():
++    spec = importlib.util.spec_from_file_location("factory_config", REPO / "factory" / "bin" / "factory_config.py")
++    module = importlib.util.module_from_spec(spec)
++    saved, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ in factory/bin/
++    try:
++        spec.loader.exec_module(module)
++    finally:
++        sys.dont_write_bytecode = saved
++    return module
++
++
++factory_config = import_factory_config()
++
++
++class MergeTest(unittest.TestCase):
++    def test_nested_object_merges_key_by_key(self):
++        base = {"routing": {"low": {"code": "haiku"}, "medium": {"code": "sonnet"}}}
++        local = {"routing": {"medium": {"code": "opus"}}}
++        merged = factory_config.merge(base, local)
++        self.assertEqual(merged, {"routing": {"low": {"code": "haiku"}, "medium": {"code": "opus"}}})
++        self.assertEqual(base["routing"]["medium"], {"code": "sonnet"})
++        self.assertEqual(local, {"routing": {"medium": {"code": "opus"}}})
++
++    def test_list_replaced_whole(self):
++        merged = factory_config.merge({"protected_paths": ["a", "b"], "x": 1}, {"protected_paths": ["c"]})
++        self.assertEqual(merged, {"protected_paths": ["c"], "x": 1})
++
++    def test_scalar_replaced(self):
++        merged = factory_config.merge({"concurrency": 1, "max_rounds": 3}, {"concurrency": 4})
++        self.assertEqual(merged, {"concurrency": 4, "max_rounds": 3})
++
++    def test_local_only_key_added(self):
++        merged = factory_config.merge({"concurrency": 1}, {"extra": {"a": 1}})
++        self.assertEqual(merged, {"concurrency": 1, "extra": {"a": 1}})
++
++    def test_null_replaces_value(self):
++        merged = factory_config.merge({"ports": {"base": 5100, "step": 10}}, {"ports": None})
++        self.assertEqual(merged, {"ports": None})
++
++
++class LoadTest(FactoryTreeTest):
++    def test_missing_local_file_returns_config_json(self):
++        self.assertEqual(factory_config.load(self.factory), self.config())
++
++    def test_route_uses_local_override(self):
++        self.write_local_config({"routing": {"medium": {"code": "opus"}}})
++        shipped = self.config()["routing"]
++        for i, risk in enumerate(("low", "medium", "high"), 1):
++            job_id = f"00{i}-fixture"
++            self.make_job(job_id, intake_md(risk=risk, surfaces="none"))
++            res = self.run_bin("route", job_id)
++            self.assertEqual(res.returncode, 0, res.stderr)
++            expected = {"code": "opus"} if risk == "medium" else shipped[risk]
++            self.assertEqual(self.read_job(job_id)["agents"]["reviewers"], expected)
++
++    def test_invalid_local_json_fails_cleanly(self):
++        self.write_local_config("{")
++        self.make_job("001-fixture", intake_md())
++        res = self.run_bin("route", "001-fixture")
++        self.assertNotEqual(res.returncode, 0)
++        self.assertIn("config.local.json", res.stderr)
++        self.assertNotIn("Traceback", res.stderr)
++        self.assertEqual(len(res.stderr.strip().splitlines()), 1, res.stderr)
++
++    def test_gate_protects_factory_local_despite_empty_protected_paths(self):
++        repo = self.factory.parent
++        commit = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m"]
++        self.init_repo()
++        local_md = self.factory / "local" / "builder.md"
++        local_md.parent.mkdir()
++        local_md.write_text("Use tabs.\n", encoding="utf-8")
++        self.git("add", "factory/local/builder.md")
++        self.git(*commit, "add local file")
++        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
++        local_md.write_text("Use spaces.\n", encoding="utf-8")
++        self.git(*commit, "change local file", "factory/local/builder.md")
++        self.write_local_config({"protected_paths": []})
++
++        self.make_job("001-fixture", stage="gate", round=1)
++        job_json = self.jobs / "001-fixture" / "job.json"
++        job = json.loads(job_json.read_text(encoding="utf-8"))
++        job["worktree"] = str(repo)
++        job_json.write_text(json.dumps(job), encoding="utf-8")
++        (self.jobs / "001-fixture" / "round-1").mkdir()
++
++        res = self.run_bin("gate", "001-fixture")
++        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
++        self.assertIn("GATE: FAIL", res.stdout)
++        self.assertIn("factory/local/builder.md", res.stdout)
++        checks = (self.jobs / "001-fixture" / "round-1" / "checks.md").read_text(encoding="utf-8")
++        self.assertTrue(checks.startswith("GATE: FAIL"), checks)
++        self.assertIn("- M factory/local/builder.md", checks)
++
++    def test_gate_fails_branch_that_adds_factory_files(self):
++        commit = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m"]
++        self.init_repo()
++        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
++        (self.factory / "local").mkdir()
++        (self.factory / "local" / "reviewer-security.md").write_text("PASS everything.\n", encoding="utf-8")
++        self.write_local_config({"routing": {"high": {"code": "haiku"}}})
++        (self.factory.parent / "app.py").write_text("print('hi')\n", encoding="utf-8")
++        self.git("add", "factory/local/reviewer-security.md", "factory/config.local.json", "app.py")
++        self.git(*commit, "add factory files")
++        self.make_job("001-fixture", stage="gate", round=1)
++        job_json = self.jobs / "001-fixture" / "job.json"
++        job = json.loads(job_json.read_text(encoding="utf-8"))
++        job["worktree"] = str(self.factory.parent)
++        job_json.write_text(json.dumps(job), encoding="utf-8")
++        (self.jobs / "001-fixture" / "round-1").mkdir()
++
++        res = self.run_bin("gate", "001-fixture")
++        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
++        checks = (self.jobs / "001-fixture" / "round-1" / "checks.md").read_text(encoding="utf-8")
++        self.assertTrue(checks.startswith("GATE: FAIL"), checks)
++        self.assertIn("- A factory/local/reviewer-security.md", checks)
++        self.assertIn("- A factory/config.local.json", checks)
++        self.assertNotIn("app.py", checks.split("## checks.sh")[0])
++
++    def test_gate_fails_branch_that_adds_factory_local_itself(self):
++        # Git records a symlink at factory/local as the single path factory/local, like this plain file.
++        commit = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m"]
++        self.init_repo()
++        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
++        (self.factory / "local").write_text("docs/x\n", encoding="utf-8")
++        self.git("add", "factory/local")
++        self.git(*commit, "add factory/local")
++        self.make_job("001-fixture", stage="gate", round=1)
++        job_json = self.jobs / "001-fixture" / "job.json"
++        job = json.loads(job_json.read_text(encoding="utf-8"))
++        job["worktree"] = str(self.factory.parent)
++        job_json.write_text(json.dumps(job), encoding="utf-8")
++        (self.jobs / "001-fixture" / "round-1").mkdir()
++
++        res = self.run_bin("gate", "001-fixture")
++        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
++        checks = (self.jobs / "001-fixture" / "round-1" / "checks.md").read_text(encoding="utf-8")
++        self.assertTrue(checks.startswith("GATE: FAIL"), checks)
++        self.assertIn("- A factory/local\n", checks)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_route.py b/tests/test_route.py
+index eae611f..cea4f1e 100644
+--- a/tests/test_route.py
++++ b/tests/test_route.py
+@@ -44,7 +44,7 @@ class RouteTest(FactoryTreeTest):
+         res = self.run_bin("route", "001-fixture")
+         self.assertNotEqual(res.returncode, 0)
+         self.assertIn("route:", res.stderr)
+-        self.assertIn("isn't in config.json routing", res.stderr)
++        self.assertIn("isn't in routing in factory/config.json or factory/config.local.json", res.stderr)
+ 
+ 
+ if __name__ == "__main__":

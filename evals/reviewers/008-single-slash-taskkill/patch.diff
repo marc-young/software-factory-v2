@@ -1,0 +1,56 @@
+diff --git a/.claude/agents/builder.md b/.claude/agents/builder.md
+index 4ecaee8..db9edd1 100644
+--- a/.claude/agents/builder.md
++++ b/.claude/agents/builder.md
+@@ -77,8 +77,11 @@ command you ran and its result, or what the page showed.
+   `--session <job-id>-builder` on every `agent-browser` call, so other jobs
+   never drive your browser. Close it with
+   `agent-browser --session <job-id>-builder close` and stop the dev server when
+-  you're done. Stop only the server on your port (`lsof -tiTCP:<port>
+-  -sTCP:LISTEN`); other jobs run dev servers too, so never kill by process name.
++  you're done. Stop only the server on your port, by its PID. On macOS/Linux,
++  find it with `lsof -tiTCP:<port> -sTCP:LISTEN` and run `kill <pid>`. On
++  Windows (Git Bash), find it with `netstat -ano | grep LISTENING | grep ':<port> '`
++  (the last column) and run `taskkill /PID <pid> /T /F` (Git Bash needs the
++  doubled slashes). Other jobs run dev servers too, so never kill by process name.
+ 
+ ## Commit, push, PR
+ 
+diff --git a/.claude/agents/reviewer-ui.md b/.claude/agents/reviewer-ui.md
+index 6607cd8..89c779e 100644
+--- a/.claude/agents/reviewer-ui.md
++++ b/.claude/agents/reviewer-ui.md
+@@ -40,9 +40,11 @@ screenshot the page at desktop and phone widths. Pass `--session <job-id>-ui` on
+ every `agent-browser` call, so other jobs' reviewers never drive your browser.
+ Don't sign in or submit forms. When you're done, run
+ `agent-browser --session <job-id>-ui close` and stop the dev server. Stop only
+-the server you started, by the PID listening on your port
+-(`lsof -tiTCP:<port> -sTCP:LISTEN`); other jobs run dev servers too, so
+-never kill by process name.
++the server on your port, by its PID. On macOS/Linux, find it with
++`lsof -tiTCP:<port> -sTCP:LISTEN` and run `kill <pid>`. On Windows (Git Bash),
++find it with `netstat -ano | grep LISTENING | grep ':<port> '` (the last column)
++and run `taskkill //PID <pid> //T //F` (Git Bash needs the doubled slashes).
++Other jobs run dev servers too, so never kill by process name.
+ 
+ ## What to look for
+ 
+diff --git a/.claude/agents/reviewer-ux.md b/.claude/agents/reviewer-ux.md
+index ed46401..11b834f 100644
+--- a/.claude/agents/reviewer-ux.md
++++ b/.claude/agents/reviewer-ux.md
+@@ -38,9 +38,11 @@ Pass `--session <job-id>-ux` on every `agent-browser` call, so other jobs'
+ reviewers never drive your browser. Don't sign in or submit forms: the dev
+ server may talk to real services. When you're done, run
+ `agent-browser --session <job-id>-ux close` and stop the dev server. Stop only
+-the server you started, by the PID listening on your port
+-(`lsof -tiTCP:<port> -sTCP:LISTEN`); other jobs run dev servers too, so
+-never kill by process name.
++the server on your port, by its PID. On macOS/Linux, find it with
++`lsof -tiTCP:<port> -sTCP:LISTEN` and run `kill <pid>`. On Windows (Git Bash),
++find it with `netstat -ano | grep LISTENING | grep ':<port> '` (the last column)
++and run `taskkill //PID <pid> //T //F` (Git Bash needs the doubled slashes).
++Other jobs run dev servers too, so never kill by process name.
+ 
+ ## What to look for
+ 

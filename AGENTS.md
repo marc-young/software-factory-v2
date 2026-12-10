@@ -85,7 +85,8 @@ not listed, a never-shipped file is listed or an entry is unsafe.
 Reviewer eval cases (never shipped) live in `evals/reviewers/`, one
 folder per case; the author guide is `evals/README.md`. The validator
 `evals/bin/eval_cases.py` checks every case's `case.json` and that its
-patch applies at its base, with
+patch applies at its base, first fetching a base that is missing locally from
+the case's `repo` (an `https://` URL) into `refs/factory-evals/<sha>`, with
 `python3 -B -m unittest tests.test_eval_cases`.
 The eval tool `python3 -B evals/bin/eval_prepare.py <case> [<reviewer>] | --list | --clean`
 prepares a case for the reviewers in a fake main checkout under an eval root in

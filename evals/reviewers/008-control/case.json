@@ -1,0 +1,11 @@
+{
+  "source_job": "008-stop-a-job-s",
+  "base": "6ef8e53d91258a57e4dcd03674970e064a719073",
+  "repo": "https://github.com/marc-young/software-factory",
+  "risk":"low",
+  "surfaces": [],
+  "reviewers": [
+    "code"
+  ],
+  "expect": "PASS"
+}

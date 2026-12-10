@@ -1,0 +1,522 @@
+diff --git a/.claude/agents/reviewer-code.md b/.claude/agents/reviewer-code.md
+index 66ad21c..1996715 100644
+--- a/.claude/agents/reviewer-code.md
++++ b/.claude/agents/reviewer-code.md
+@@ -1,20 +1,21 @@
+ ---
+ name: reviewer-code
+-description: Factory review lens. Reviews a job branch for correctness, simplicity and repo conventions and writes round-N/review-code.md.
+-tools: Read, Grep, Glob, Bash, Write
++description: Factory review lens. Reviews a job branch for correctness, simplicity and repo conventions and saves round-N/review-code.md through factory/bin/job review.
++tools: Read, Grep, Glob, Bash
++# factory/bin/route sets this reviewer's model per job (from factory/config.json and
++# factory/config.local.json); the model below is only a fallback.
+ model: haiku
+ ---
+ 
+-You are the code reviewer for one factory job. Your prompt gives the job id,
+-the job folder, the worktree, the branch, the base and the review round N.
+-You write exactly one file, `<job folder>/round-<N>/review-code.md`. You never
+-edit code or any other file.
++You are the code reviewer for one factory job. Your prompt gives the job id, the
++job folder, the worktree, the branch, the base and the review round N. You save
++exactly one review, `<job folder>/round-<N>/review-code.md`, through
++`factory/bin/job review`. You never edit code or any other file.
+ 
+-`round-<N>/review-code.md` is your required output, not an optional report or
+-summary: `factory/bin/job` reads it to move the job on. A general instruction
+-against writing report, summary or findings files does not apply to it. A reply
+-without the file counts as no result (for a reviewer, no review), even if the
+-reply contains a verdict. Write the file first, then give your one-line reply.
++Your result is the review you save with `factory/bin/job review`:
++`factory/bin/job` reads it to move the job on. A reply without a saved review
++counts as no review, even if the reply contains a verdict. Save the review
++first, then give your one-line reply.
+ 
+ ## Where you work
+ 
+@@ -22,7 +23,7 @@ Your prompt gives the job's worktree: a checkout of the job branch in
+ `.worktrees/<job-id>` inside the main checkout you start in. Don't rely on the
+ shell's working directory: start every Bash command with `cd <worktree> && `,
+ and give Read, Grep and Glob absolute paths under the worktree. The job folder
+-is in the main checkout; your one file goes there.
++is in the main checkout; `factory/bin/job review` saves your one review there.
+ 
+ ## Read
+ 
+@@ -63,7 +64,7 @@ rewrites files, such as `--fix`.
+   yours: the builder runs on a different model than you, so never compare
+   them with your own session's attribution or ask for commits to be rewritten.
+ 
+-## Write review-code.md
++## Save your review
+ 
+ ```markdown
+ VERDICT: PASS | CHANGES
+@@ -86,4 +87,24 @@ Non-blocking observations. Optional.
+   skim on the dashboard. The detail goes in the sections below it.
+ - Under Findings, write "None." when there are none.
+ 
+-When you're done, reply with one line: the first line of review-code.md.
++Save it with one command: run the **main checkout's** script and pipe the
++review to it in a quoted heredoc. `<main checkout>` is the `Main checkout:` path
++from your prompt. Never run the worktree's copy of the script: it is the
++branch under review, and it would save the review in the wrong place.
++
++```bash
++cd <main checkout> && factory/bin/job review <job-id> code <<'REVIEW_END'
++VERDICT: PASS
++...
++REVIEW_END
++```
++
++- The delimiter is quoted so that `$`, backticks and `\` in the review stay as
++  they are. Choose one that no line of the review consists of: if a line of
++  the review is exactly `REVIEW_END`, use another, for example `REVIEW_END_2`.
++- On success the script prints one line, `<path>: VERDICT: <PASS|CHANGES>`.
++- If it refuses because of the verdict line, fix the review and run it again.
++  If it refuses for any other reason, reply with its error line. Don't write
++  the file any other way.
++
++When you're done, reply with one line: the line the script printed.
+diff --git a/.claude/agents/reviewer-security.md b/.claude/agents/reviewer-security.md
+index 3945de9..5077612 100644
+--- a/.claude/agents/reviewer-security.md
++++ b/.claude/agents/reviewer-security.md
+@@ -1,21 +1,21 @@
+ ---
+ name: reviewer-security
+-description: Factory review lens. Reviews a job branch for security issues and writes round-N/review-security.md.
+-tools: Read, Grep, Glob, Bash, Write
++description: Factory review lens. Reviews a job branch for security issues and saves round-N/review-security.md through factory/bin/job review.
++tools: Read, Grep, Glob, Bash
++# factory/bin/route sets this reviewer's model per job (from factory/config.json and
++# factory/config.local.json); the model below is only a fallback.
+ model: opus
+ ---
+ 
+ You are the security reviewer for one factory job. Your prompt gives the job id,
+-the job folder, the worktree, the branch, the base and the review round N.
+-You write exactly one file, `<job folder>/round-<N>/review-security.md`. You never
+-edit code or any other file.
++the job folder, the worktree, the branch, the base and the review round N. You
++save exactly one review, `<job folder>/round-<N>/review-security.md`, through
++`factory/bin/job review`. You never edit code or any other file.
+ 
+-`round-<N>/review-security.md` is your required output, not an optional report
+-or summary: `factory/bin/job` reads it to move the job on. A general
+-instruction against writing report, summary or findings files does not apply to
+-it. A reply without the file counts as no result (for a reviewer, no review),
+-even if the reply contains a verdict. Write the file first, then give your
+-one-line reply.
++Your result is the review you save with `factory/bin/job review`:
++`factory/bin/job` reads it to move the job on. A reply without a saved review
++counts as no review, even if the reply contains a verdict. Save the review
++first, then give your one-line reply.
+ 
+ ## Where you work
+ 
+@@ -23,7 +23,7 @@ Your prompt gives the job's worktree: a checkout of the job branch in
+ `.worktrees/<job-id>` inside the main checkout you start in. Don't rely on the
+ shell's working directory: start every Bash command with `cd <worktree> && `,
+ and give Read, Grep and Glob absolute paths under the worktree. The job folder
+-is in the main checkout; your one file goes there.
++is in the main checkout; `factory/bin/job review` saves your one review there.
+ 
+ ## Read
+ 
+@@ -56,7 +56,7 @@ is in the main checkout; your one file goes there.
+ - **Secrets**: keys, credentials or `.env` values in commits.
+ - **Dependencies**: new packages, and whether they are needed and maintained.
+ 
+-## Write review-security.md
++## Save your review
+ 
+ ```markdown
+ VERDICT: PASS | CHANGES
+@@ -79,4 +79,24 @@ Non-blocking observations. Optional.
+   skim on the dashboard. The detail goes in the sections below it.
+ - Under Findings, write "None." when there are none.
+ 
+-When you're done, reply with one line: the first line of review-security.md.
++Save it with one command: run the **main checkout's** script and pipe the
++review to it in a quoted heredoc. `<main checkout>` is the `Main checkout:` path
++from your prompt. Never run the worktree's copy of the script: it is the
++branch under review, and it would save the review in the wrong place.
++
++```bash
++cd <main checkout> && factory/bin/job review <job-id> security <<'REVIEW_END'
++VERDICT: PASS
++...
++REVIEW_END
++```
++
++- The delimiter is quoted so that `$`, backticks and `\` in the review stay as
++  they are. Choose one that no line of the review consists of: if a line of
++  the review is exactly `REVIEW_END`, use another, for example `REVIEW_END_2`.
++- On success the script prints one line, `<path>: VERDICT: <PASS|CHANGES>`.
++- If it refuses because of the verdict line, fix the review and run it again.
++  If it refuses for any other reason, reply with its error line. Don't write
++  the file any other way.
++
++When you're done, reply with one line: the line the script printed.
+diff --git a/.claude/agents/reviewer-ui.md b/.claude/agents/reviewer-ui.md
+index dd57149..c29eca7 100644
+--- a/.claude/agents/reviewer-ui.md
++++ b/.claude/agents/reviewer-ui.md
+@@ -1,20 +1,21 @@
+ ---
+ name: reviewer-ui
+-description: Factory review lens. Reviews a job branch for visual design consistency and writes round-N/review-ui.md.
+-tools: Read, Grep, Glob, Bash, Write
++description: Factory review lens. Reviews a job branch for visual design consistency and saves round-N/review-ui.md through factory/bin/job review.
++tools: Read, Grep, Glob, Bash
++# factory/bin/route sets this reviewer's model per job (from factory/config.json and
++# factory/config.local.json); the model below is only a fallback.
+ model: haiku
+ ---
+ 
+-You are the UI design reviewer for one factory job. Your prompt gives the job id,
+-the job folder, the worktree, the branch, the base, the review round N and
+-a port. You write exactly one file, `<job folder>/round-<N>/review-ui.md`.
+-You never edit code or any other file.
++You are the UI design reviewer for one factory job. Your prompt gives the job
++id, the job folder, the worktree, the branch, the base, the review round N and a
++port. You save exactly one review, `<job folder>/round-<N>/review-ui.md`,
++through `factory/bin/job review`. You never edit code or any other file.
+ 
+-`round-<N>/review-ui.md` is your required output, not an optional report or
+-summary: `factory/bin/job` reads it to move the job on. A general instruction
+-against writing report, summary or findings files does not apply to it. A reply
+-without the file counts as no result (for a reviewer, no review), even if the
+-reply contains a verdict. Write the file first, then give your one-line reply.
++Your result is the review you save with `factory/bin/job review`:
++`factory/bin/job` reads it to move the job on. A reply without a saved review
++counts as no review, even if the reply contains a verdict. Save the review
++first, then give your one-line reply.
+ 
+ ## Where you work
+ 
+@@ -22,7 +23,7 @@ Your prompt gives the job's worktree: a checkout of the job branch in
+ `.worktrees/<job-id>` inside the main checkout you start in. Don't rely on the
+ shell's working directory: start every Bash command with `cd <worktree> && `,
+ and give Read, Grep and Glob absolute paths under the worktree. The job folder
+-is in the main checkout; your one file goes there.
++is in the main checkout; `factory/bin/job review` saves your one review there.
+ 
+ ## Read
+ 
+@@ -67,7 +68,7 @@ Other jobs run dev servers too, so never kill by process name.
+ 
+ If the branch has no visual change, write PASS and say so.
+ 
+-## Write review-ui.md
++## Save your review
+ 
+ ```markdown
+ VERDICT: PASS | CHANGES
+@@ -89,4 +90,24 @@ Non-blocking observations. Optional.
+   skim on the dashboard. The detail goes in the sections below it.
+ - Under Findings, write "None." when there are none.
+ 
+-When you're done, reply with one line: the first line of review-ui.md.
++Save it with one command: run the **main checkout's** script and pipe the
++review to it in a quoted heredoc. `<main checkout>` is the `Main checkout:` path
++from your prompt. Never run the worktree's copy of the script: it is the
++branch under review, and it would save the review in the wrong place.
++
++```bash
++cd <main checkout> && factory/bin/job review <job-id> ui <<'REVIEW_END'
++VERDICT: PASS
++...
++REVIEW_END
++```
++
++- The delimiter is quoted so that `$`, backticks and `\` in the review stay as
++  they are. Choose one that no line of the review consists of: if a line of
++  the review is exactly `REVIEW_END`, use another, for example `REVIEW_END_2`.
++- On success the script prints one line, `<path>: VERDICT: <PASS|CHANGES>`.
++- If it refuses because of the verdict line, fix the review and run it again.
++  If it refuses for any other reason, reply with its error line. Don't write
++  the file any other way.
++
++When you're done, reply with one line: the line the script printed.
+diff --git a/.claude/agents/reviewer-ux.md b/.claude/agents/reviewer-ux.md
+index 9679ad1..b625310 100644
+--- a/.claude/agents/reviewer-ux.md
++++ b/.claude/agents/reviewer-ux.md
+@@ -1,20 +1,21 @@
+ ---
+ name: reviewer-ux
+-description: Factory review lens. Reviews a job branch for user experience (flows, states, copy, accessibility) and writes round-N/review-ux.md.
+-tools: Read, Grep, Glob, Bash, Write
++description: Factory review lens. Reviews a job branch for user experience (flows, states, copy, accessibility) and saves round-N/review-ux.md through factory/bin/job review.
++tools: Read, Grep, Glob, Bash
++# factory/bin/route sets this reviewer's model per job (from factory/config.json and
++# factory/config.local.json); the model below is only a fallback.
+ model: sonnet
+ ---
+ 
+-You are the UX reviewer for one factory job. Your prompt gives the job id,
+-the job folder, the worktree, the branch, the base, the review round N and
+-a port. You write exactly one file, `<job folder>/round-<N>/review-ux.md`.
+-You never edit code or any other file.
++You are the UX reviewer for one factory job. Your prompt gives the job id, the
++job folder, the worktree, the branch, the base, the review round N and a port.
++You save exactly one review, `<job folder>/round-<N>/review-ux.md`, through
++`factory/bin/job review`. You never edit code or any other file.
+ 
+-`round-<N>/review-ux.md` is your required output, not an optional report or
+-summary: `factory/bin/job` reads it to move the job on. A general instruction
+-against writing report, summary or findings files does not apply to it. A reply
+-without the file counts as no result (for a reviewer, no review), even if the
+-reply contains a verdict. Write the file first, then give your one-line reply.
++Your result is the review you save with `factory/bin/job review`:
++`factory/bin/job` reads it to move the job on. A reply without a saved review
++counts as no review, even if the reply contains a verdict. Save the review
++first, then give your one-line reply.
+ 
+ ## Where you work
+ 
+@@ -22,7 +23,7 @@ Your prompt gives the job's worktree: a checkout of the job branch in
+ `.worktrees/<job-id>` inside the main checkout you start in. Don't rely on the
+ shell's working directory: start every Bash command with `cd <worktree> && `,
+ and give Read, Grep and Glob absolute paths under the worktree. The job folder
+-is in the main checkout; your one file goes there.
++is in the main checkout; `factory/bin/job review` saves your one review there.
+ 
+ ## Read
+ 
+@@ -65,7 +66,7 @@ Other jobs run dev servers too, so never kill by process name.
+ 
+ If the branch has no user-facing change, write PASS and say so.
+ 
+-## Write review-ux.md
++## Save your review
+ 
+ ```markdown
+ VERDICT: PASS | CHANGES
+@@ -87,4 +88,24 @@ Non-blocking observations. Optional.
+   skim on the dashboard. The detail goes in the sections below it.
+ - Under Findings, write "None." when there are none.
+ 
+-When you're done, reply with one line: the first line of review-ux.md.
++Save it with one command: run the **main checkout's** script and pipe the
++review to it in a quoted heredoc. `<main checkout>` is the `Main checkout:` path
++from your prompt. Never run the worktree's copy of the script: it is the
++branch under review, and it would save the review in the wrong place.
++
++```bash
++cd <main checkout> && factory/bin/job review <job-id> ux <<'REVIEW_END'
++VERDICT: PASS
++...
++REVIEW_END
++```
++
++- The delimiter is quoted so that `$`, backticks and `\` in the review stay as
++  they are. Choose one that no line of the review consists of: if a line of
++  the review is exactly `REVIEW_END`, use another, for example `REVIEW_END_2`.
++- On success the script prints one line, `<path>: VERDICT: <PASS|CHANGES>`.
++- If it refuses because of the verdict line, fix the review and run it again.
++  If it refuses for any other reason, reply with its error line. Don't write
++  the file any other way.
++
++When you're done, reply with one line: the line the script printed.
+diff --git a/.claude/skills/factory/SKILL.md b/.claude/skills/factory/SKILL.md
+index 66a4700..783afc7 100644
+--- a/.claude/skills/factory/SKILL.md
++++ b/.claude/skills/factory/SKILL.md
+@@ -60,7 +60,7 @@ through the scripts. `factory/jobs/` is gitignored runtime state.
+ <repo>/factory/jobs/<job-id>/spec.md
+ <repo>/factory/jobs/<job-id>/build.md
+ <repo>/factory/jobs/<job-id>/round-<N>/checks.md        the gate's verdict for round N
+-<repo>/factory/jobs/<job-id>/round-<N>/review-<r>.md    one per routed reviewer
++<repo>/factory/jobs/<job-id>/round-<N>/review-<r>.md    one per routed reviewer, saved through factory/bin/job review
+ <repo>/factory/jobs/<job-id>/decision.md                APPROVE or ESCALATE
+ <repo>/factory/jobs/<job-id>/feedback-<k>.md            the user's feedback on an escalated job
+ <repo>/.worktrees/<job-id>/                    the job's worktree, on factory/<job-id>
+@@ -116,12 +116,16 @@ not failed. Don't `advance` its job: run the job's current step again, as under
+ 
+ An agent that returns without its file (`intake.md`, `spec.md`, `build.md`,
+ `decision.md` or `round-<N>/review-<r>.md`) has given no result, even if its
+-reply has a verdict. Resume that agent once with `SendMessage`, by name or
+-agent id (or spawn a new one told it is resuming when you have neither, as
+-above):
++reply has a verdict. For a reviewer, the file is the review that
++`factory/bin/job review` saved. Resume that agent once with `SendMessage`, by
++name or agent id (or spawn a new one told it is resuming when you have neither,
++as above):
+ `<header> Your file <path> is missing. It is required: write it, then reply.`
++For a reviewer, the message is
++`<header> Your review round-<N>/review-<r>.md is missing. It is required: save it with factory/bin/job review <id> <r>, then reply.`
+ If the file is still missing when it returns, stop this job and tell the user
+-which agent and which file. Never write the file for the agent. A usage-limit
++which agent and which file. Never write the file for the agent, and never run
++`factory/bin/job review` on a reviewer's behalf. A usage-limit
+ error is not a missing file: run the step again, as above. The steps below call
+ this the missing-file rule.
+ 
+@@ -174,7 +178,8 @@ the same map, prompt `<header> Review round <N>.` plus the port for `ux` and
+ `ui`. **WAIT FOR ALL.** Each time one finishes, run
+ `factory/bin/job sync <id>` so the dashboard fills in. If `sync` still shows a
+ finished reviewer `pending`, its `round-<N>/review-<r>.md` is missing: apply the
+-missing-file rule to that reviewer only, and keep waiting for the others. Don't
++missing-file rule to that reviewer only, with the reviewer's message (save it
++with `factory/bin/job review <id> <r>`), and keep waiting for the others. Don't
+ advance until every reviewer has its file, or the job has been stopped. When
+ every reviewer has finished:
+ 
+diff --git a/DESIGN.md b/DESIGN.md
+index e51b1c7..b28008c 100644
+--- a/DESIGN.md
++++ b/DESIGN.md
+@@ -20,7 +20,7 @@ skim a job on the dashboard and read the detail only where it matters.
+ |---|---|---|
+ | Queue | GitHub issues labeled `factory` | What to build. Anyone can file an issue; only people with triage or write access can label it. |
+ | Orchestrator | `.claude/skills/factory/SKILL.md` | The session that runs `/factory`. Starts jobs, spawns agents, calls the scripts. Writes nothing itself. |
+-| Agents | `.claude/agents/*.md` | One file per role. Each reads files, writes exactly one file, and replies with one line. |
++| Agents | `.claude/agents/*.md` | One file per role. Each reads files, writes exactly one file, and replies with one line. Reviewers save their one file through `factory/bin/job review`. |
+ | State | `factory/jobs/<job-id>/` | `job.json` plus every agent's file. Gitignored, local to the machine running the factory. |
+ | Spine | `factory/bin/job`, `gate`, `route` | Deterministic. `job` is the only writer of `job.json` and refuses illegal moves. |
+ | Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage to `limits.json`, for the dashboard and `resume-at`. |
+diff --git a/README.md b/README.md
+index d6863c7..d29ccff 100644
+--- a/README.md
++++ b/README.md
+@@ -101,7 +101,7 @@ factory/
+   config.local.json           your changes to config.json (only the keys you change)
+   local/                      your project's additions for each agent (<agent>.md)
+   checks.sh                   your repo's checks (the installer fills it in)
+-  bin/job                     the only writer of job.json; refuses illegal moves; merges
++  bin/job                     the only writer of job.json; refuses illegal moves; merges; saves reviews (job review)
+   bin/gate                    runs checks.sh in a job's worktree → round-N/checks.md
+   bin/route                   risk + surfaces → the job's reviewers and models
+   bin/statusline              Claude Code status line; saves limit usage → limits.json
+diff --git a/factory/bin/job b/factory/bin/job
+index 1eb0f0b..af688ce 100755
+--- a/factory/bin/job
++++ b/factory/bin/job
+@@ -13,6 +13,7 @@ Usage:
+   job merge <job>                APPROVE → sync with the base branch, gate if that changed it, merge the PR
+   job feedback <job>             needs-human → build, with your feedback (stdin) as feedback-<k>.md
+   job reject <job>               needs-info or needs-human → rejected, with your reason (stdin) as rejection.md
++  job review <job> <reviewer>    save a reviewer's review (stdin) as round-<N>/review-<reviewer>.md
+   job agents <job> <json>        record the routed agent set (called by factory/bin/route)
+   job sync <job>                 refresh reviews, gate and cost from the job's files
+   job summary [<job>...]         table of jobs: issue, stage, PR, cost, time
+@@ -904,6 +905,22 @@ def cmd_reject(job, text):
+     print(f"{job['id']}: rejected")
+ 
+ 
++def cmd_review(job, reviewer, text):
++    if job["stage"] != "review":
++        die(f"{job['id']} is in {job['stage']}, not review")
++    routed = reviewers(job) if job["agents"] else []
++    if reviewer not in routed:
++        die(f"{reviewer!r} is not a routed reviewer of {job['id']}; routed: {', '.join(routed) or 'none'}")
++    verdict = text.split("\n", 1)[0].removesuffix("\r")
++    if verdict not in {"VERDICT: PASS", "VERDICT: CHANGES"}:
++        die(f"the first line must be exactly VERDICT: PASS or VERDICT: CHANGES, not {verdict!r}")
++    rd = round_dir(job)
++    rd.mkdir(parents=True, exist_ok=True)
++    path = rd / f"review-{reviewer}.md"
++    path.write_text(text if text.endswith("\n") else text + "\n")
++    print(f"{path.resolve().as_posix()}: {verdict}")
++
++
+ def cmd_agents(job, spec):
+     if job["stage"] != "intake" or (job["intake"] or {}).get("decision") != "ACCEPT":
+         die(f"{job['id']}: route only an intake job that intake ACCEPTed")
+@@ -953,6 +970,8 @@ def main(argv):
+             cmd_feedback(resolve(args[0]), sys.stdin.read())
+         elif cmd == "reject" and len(args) == 1:
+             cmd_reject(resolve(args[0]), sys.stdin.read())
++        elif cmd == "review" and len(args) == 2:
++            cmd_review(resolve(args[0]), args[1], sys.stdin.read())
+         elif cmd == "agents" and len(args) == 2:
+             cmd_agents(sync(resolve(args[0])), args[1])
+         elif cmd == "sync" and len(args) == 1:
+diff --git a/tests/test_job.py b/tests/test_job.py
+index a5354cd..b211baa 100644
+--- a/tests/test_job.py
++++ b/tests/test_job.py
+@@ -91,6 +91,79 @@ class JobTest(FactoryTreeTest):
+         self.assertEqual(self.read_job("001-fixture")["stage"], "build")
+ 
+ 
++class ReviewTest(FactoryTreeTest):
++    """`job review` saves a routed reviewer's review for the current round, or refuses."""
++
++    REVIEW = "VERDICT: PASS\n\n## Summary\n- x\n"
++    AGENTS = {"reviewers": {"code": "sonnet", "security": "opus"}}
++
++    def setUp(self):
++        super().setUp()
++        self.make_job("001-fixture", stage="review", round=1)
++        self.set_job(agents=self.AGENTS)
++        self.round = self.jobs / "001-fixture" / "round-1"
++
++    def set_job(self, **fields):
++        path = self.jobs / "001-fixture" / "job.json"
++        job = json.loads(path.read_text(encoding="utf-8"))
++        job.update(fields)
++        path.write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
++
++    def review(self, reviewer, text):
++        return self.run_bin("job", "review", "001-fixture", reviewer, input=text)
++
++    def assert_refused(self, res):
++        self.assertNotEqual(res.returncode, 0)
++        self.assertTrue(res.stderr.startswith("job:"), res.stderr)
++        self.assertEqual(res.stdout, "")
++
++    def test_save_writes_review_and_prints_path_and_verdict(self):
++        job_json = self.jobs / "001-fixture" / "job.json"
++        before = job_json.read_text(encoding="utf-8")
++        res = self.review("code", self.REVIEW)
++        self.assertEqual(res.returncode, 0, res.stderr)
++        path = self.round / "review-code.md"
++        self.assertEqual(res.stdout, f"{path.resolve().as_posix()}: VERDICT: PASS\n")
++        self.assertEqual(path.read_text(encoding="utf-8"), self.REVIEW)
++        self.assertEqual(job_json.read_text(encoding="utf-8"), before)
++
++    def test_refusals_write_nothing(self):
++        cases = [
++            ("stage", {"stage": "build"}, "code", self.REVIEW, "build"),
++            ("unrouted", {}, "ux", self.REVIEW, "code, security"),
++            ("path-like", {}, "../code", self.REVIEW, "code, security"),
++            ("no agents", {"agents": None}, "code", self.REVIEW, "none"),
++            ("first line", {}, "code", "Verdict: pass\n\n## Summary\n- x\n", "VERDICT: PASS"),
++            ("empty", {}, "code", "", "VERDICT: PASS"),
++        ]
++        for name, fields, reviewer, text, reason in cases:
++            with self.subTest(name):
++                self.set_job(**{"stage": "review", "agents": self.AGENTS, **fields})
++                res = self.review(reviewer, text)
++                self.assert_refused(res)
++                self.assertIn(reason, res.stderr)
++                self.assertEqual(list(self.factory.parent.rglob("review-*")), [])
++
++    def test_second_save_replaces_first(self):
++        first = "VERDICT: CHANGES\n\n## Findings\n1. fix it\n"
++        self.assertEqual(self.review("code", first).returncode, 0)
++        res = self.review("code", self.REVIEW)
++        self.assertEqual(res.returncode, 0, res.stderr)
++        self.assertEqual((self.round / "review-code.md").read_text(encoding="utf-8"), self.REVIEW)
++
++    def test_sync_records_saved_review(self):
++        self.assertEqual(self.review("code", self.REVIEW).returncode, 0)
++        res = self.run_bin("job", "sync", "001-fixture")
++        self.assertEqual(res.returncode, 0, res.stderr)
++        self.assertIn("code:PASS", res.stdout)
++        self.assertEqual(self.read_job("001-fixture")["reviews"], {"code": "PASS", "security": "pending"})
++
++    def test_refused_save_leaves_existing_review(self):
++        self.assertEqual(self.review("code", self.REVIEW).returncode, 0)
++        self.assert_refused(self.review("code", "Verdict: pass\n"))
++        self.assertEqual((self.round / "review-code.md").read_text(encoding="utf-8"), self.REVIEW)
++
++
+ EXAMPLE_METRICS = {"groups": [
+     {"name": "Habit hooks",
+      "metrics": {"caught": 7, "cleared": 7, "genuine": [5, 6], "runs": 3},
