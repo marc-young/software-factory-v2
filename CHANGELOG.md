@@ -4,3 +4,8 @@ Changes that installed projects must act on, newest first. Head each entry
 `## #PRNUM: <title>`, with `### Applied steps` (permission allowlist entries
 and ignore lines, which the updater makes) and `### Manual steps` (anything
 else). The updater reads the entries newer than a project's pin.
+
+## #PRNUM: Builder host note: read before editing
+
+### Manual steps
+- Render the host-loaded files again after updating: `python3 -B factory/bin/factory_render.py`.
