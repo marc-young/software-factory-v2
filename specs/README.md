@@ -11,6 +11,13 @@ a format is an interface between two parts (for example the first line an agent
 writes, which a tool parses), the spec fixes that format, because it is a
 contract.
 
+The one exception to the "no file names of code" rule is each spec's
+`**Governs**:` header line, which lists the files the spec governs, as
+backticked repository paths. It is the one place a spec names code files.
+`tests.test_spec_governance` checks it: every governed file exists, every
+factory tool and agent definition is governed, and a branch that changes a
+governed file also changes a spec that governs it.
+
 The specs are derived from the reference implementation at
 `software-factory` commit `1817fb7` (2026-12-02). They were first written
 against `b6a8399` (2026-11-27); the changes since then are listed under
