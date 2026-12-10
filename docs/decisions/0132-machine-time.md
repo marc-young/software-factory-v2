@@ -5,8 +5,9 @@
 Issue #132 asks for a job card to show two times: the wall clock (from the
 job's start to its end, which includes every wait for a usage limit or a
 human) and the machine time (only the time agents and the gate's checks
-actually ran). The specs say nothing about machine time. The data already
-exists in two places: each agent run's neutral run record (spec 024 FR-006),
+actually ran). Spec 008 (US3, FR-010, FR-011) and spec 017 (US1 scenario 2)
+now describe machine time; this record keeps the choices behind them. The
+data already exists in two places: each agent run's neutral run record (spec 024 FR-006),
 read by the full sync into `agent-runs.json`, and the gate's round records
 (`round-<N>/checks.md` and `merge-checks.md`), whose `## Summary` and rerun
 lines hold the seconds the checks took.
