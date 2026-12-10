@@ -3290,6 +3290,10 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
 
 
 if __name__ == "__main__":
+    with contextlib.suppress(Exception):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    with contextlib.suppress(Exception):
+        sys.stderr.reconfigure(encoding="utf-8", newline="\n")
     # merge imports factory_gate, which imports factory_ledger: let it find this
     # module instead of loading a second copy with its own exception classes.
     sys.modules.setdefault(TOOL, sys.modules[__name__])

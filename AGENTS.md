@@ -157,7 +157,11 @@ The unattended runner, which the OS scheduler starts, runs one headless `/factor
 - Tools fail with one line on stderr and a non-zero exit, never a stack trace.
 - Text files use LF line endings, on every OS (`.gitattributes` enforces it).
   Tools write `\n`, never `\r\n`: in Python, open text files for writing with
-  `newline="\n"`, because the default writes CRLF on Windows.
+  `newline="\n"`, because the default writes CRLF on Windows. Every entry
+  point (a `.py` file with a main block directly in `factory/bin/`,
+  `evals/bin/` or an adapter's folder) starts its main block by reconfiguring
+  standard output and standard error to UTF-8 with `newline="\n"`;
+  `tests.test_entry_point_newlines` checks it.
 - Every new shipped file is added to the shipping manifest in the same PR. A
   change that installed projects must act on
   gets a changelog entry: `### Applied steps` for a new permission allowlist

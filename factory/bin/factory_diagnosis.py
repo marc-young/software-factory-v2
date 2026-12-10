@@ -67,6 +67,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import contextlib
 import difflib
 import json
 import math
@@ -716,4 +717,8 @@ def main(argv=None, root=None, shipped_path=None, local_path=None, hosts_dir=Non
 
 
 if __name__ == "__main__":
+    with contextlib.suppress(Exception):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    with contextlib.suppress(Exception):
+        sys.stderr.reconfigure(encoding="utf-8", newline="\n")
     sys.exit(main())
