@@ -11,8 +11,10 @@ else.
 > This repository was built by the factory itself. Its 26 specs were filed as
 > issues, and the previous factory turned them into **58 merged pull requests
 > (+46,811 lines) in 3 days**. Then the new factory replaced
-> the old one. It now builds its own changes; [#126](https://github.com/marc-young/software-factory-v2/pull/126)
-> (dark mode) is the first.
+> the old one. It now builds its own changes: **11 merged PRs** so far, from
+> [#126](https://github.com/marc-young/software-factory-v2/pull/126) (dark
+> mode) to [#151](https://github.com/marc-young/software-factory-v2/pull/151)
+> (Intake checks the scope against protected files).
 
 ## The problem
 
@@ -36,19 +38,32 @@ against 170 s), the gate and the code review pass, and the approver hands
 [PR #144](https://github.com/marc-young/software-factory-v2/pull/144) to a
 human. One round, $2.46.*
 
+The human said no, and that is the point of the escalation. The job had put the
+new test runner in `tests/`, outside the protected `factory/checks.sh`. That
+moved how the gate runs the checks out from under its protection. The change
+landed instead as a direct PR to the protected script
+([#146](https://github.com/marc-young/software-factory-v2/pull/146)). Then the
+factory built its own fix for the gap
+([#151](https://github.com/marc-young/software-factory-v2/pull/151)): Intake
+now rejects a request like #142 before any build spend.
+
 A job's trip, as the forge sees it:
 
 1. You file an issue and label it `factory`. The label is the trust boundary:
    only labeled issues ever reach an agent.
 2. **Intake** accepts it, asks the author a question (`factory:needs-info`) or
    rejects it with a reason. It also sets the risk (low, medium, high) and the
-   surfaces (UI, security).
+   surfaces (UI, security). A request whose core needs a protected file is
+   rejected, with the file named, so that a human makes the change in a direct
+   PR.
 3. **Spec writer** turns the issue into acceptance criteria that anyone with
    the repo can check.
 4. **Builder** works in its own git worktree and branch, commits and opens a
    draft PR.
 5. **Gate** (a tool) runs the *main checkout's* checks against the branch,
-   reruns flaky tests and fails any branch that touches a protected file.
+   reruns flaky tests and fails any branch that touches a protected file. It
+   also fails a branch that changes a file a spec governs without updating
+   that spec, so the specs stay true.
 6. **Router** (a tool) picks the reviewers and their model tier from the risk
    and the surfaces. **Reviewers** (code, security, UX, UI) each save a
    verdict.
@@ -127,32 +142,36 @@ rules hold it together (from the [constitution](.specify/memory/constitution.md)
 | Host adapter (Claude Code) | [`factory/hosts/claude-code/`](factory/hosts/claude-code) |
 | Dashboard | [`factory/dashboard.html`](factory/dashboard.html) |
 | 26 specs, in build order | [`specs/`](specs/README.md) |
-| 58 decision records | [`docs/decisions/`](docs/decisions) |
+| 63 decision records | [`docs/decisions/`](docs/decisions) |
 | Reviewer eval harness | [`evals/`](evals/README.md) |
 
 ## Results (evals)
 
 The factory's own records give the evaluation: every job's `job.json`,
-`decision.md` and agent-run log, across **86 jobs in three public repos**.
+`decision.md` and agent-run log, across **97 jobs in three public repos**.
 These are this factory's predecessor
 ([software-factory](https://github.com/marc-young/software-factory), 62 jobs),
 a separate web app ([LeetCoach](https://github.com/marc-young/LeetCoach), 23
-jobs) and this repo since its rebuild (1 job). The 58 rebuild PRs were built
+jobs) and this repo since its rebuild (12 jobs). The 58 rebuild PRs were built
 by the previous factory. Their job folders didn't survive the promotion, so
 only the forge metrics below cover them.
 
 | Metric | Result | Target |
 |---|---|---|
-| Accepted issues that ended as a merged PR | **80 / 80 (100%)** | 100% |
-| Merged in the first round (gate and every reviewer passed at once) | **68 / 80 (85%)** | ≥ 80% |
+| Accepted issues that ended as a merged PR | **90 / 91 (99%)** | 100% |
+| Merged in the first round (gate and every reviewer passed at once) | **74 / 90 (82%)** | ≥ 80% |
 | Product work merged with no human (LeetCoach) | **12 / 17 (71%)** | ≥ 2/3 |
 | Issues Intake rejected before any build spend (LeetCoach) | 6 / 23 (26%) | (none) |
-| Reviewer verdicts that asked for changes | 7 / 158 (4.4%) | (none) |
+| Reviewer verdicts that asked for changes | 10 / 178 (5.6%) | (none) |
 | Rebuild: specs → merged PRs | **26 specs → 58 PRs in 3 days** | (none) |
 
-On the factory's own repos, the Approver escalates far more (32 of 62), **by
-design**: any change to how the factory judges or measures itself goes to a
-human. The rebuild escalated 48 of its 58 PRs for that reason.
+The one accepted issue that didn't merge is #142, the demo above: a human
+rejected the factory's PR and made the change directly.
+
+On the factory's own repos, the Approver escalates far more (42 of 74), **by
+design**: any change to how the factory judges or measures itself, or to the
+prompts its agents run on, goes to a human. The rebuild escalated 48 of its 58
+PRs for that reason, and this repo 10 of its 12 jobs since.
 
 **Before/after: a design the eval talked us out of.** Intake and the spec
 writer together are about a third of agent cost, so merging them into one
@@ -180,14 +199,14 @@ same clean diff unchanged, which must pass. The current reviewers, on their
 routed models, each review every case once, with no retries. Grading uses
 keywords only, with no model in the loop. The result is the committed
 baseline [`evals/reviewers/baseline.json`](evals/reviewers/baseline.json),
-from 2026-12-09.
+from 2026-12-10.
 
 | Case kind | Result | What it means |
 |---|---|---|
 | Real misses | **2 / 4 caught** | All 4 bugs got through review in production; 2 are now caught |
 | Planted bugs | **8 / 8 caught** | Every hidden defect found by at least one routed reviewer |
 | Controls | **6 / 7 clean** | One false alarm: a small-tier code reviewer claimed CRLF line endings that aren't there |
-| Reviews saved | **28 / 30** | 2 medium-tier code reviewers ended without saving their review (no retries in an eval) |
+| Reviews saved | **29 / 30** | 1 medium-tier code reviewer ended without saving its review (no retries in an eval) |
 | Cost of the run | **$3.53** | 30 reviewer runs, $0.01 to $0.43 each |
 
 The two real misses still missed are the hard kind. One is a gate that
@@ -203,11 +222,13 @@ priced by `prices_usd_per_mtok` in [`factory/config.json`](factory/config.json).
 
 | Per merged PR | p50 | p95 | n |
 |---|---|---|---|
-| Agent cost | **$1.45** | $5.28 | 75 |
-| Wall time, issue to merge | **26 min** | 9.5 h | 79 |
+| Agent cost | **$1.63** | $5.33 | 85 |
+| Wall time, issue to merge | **30 min** | 7.6 h | 90 |
 
 The p95 wall time is mostly a job waiting for a human. Machine time is the sum
-of the agents' runs below plus the gate.
+of the agents' runs below plus the gate, less any wait for a usage limit. The
+Ledger records it per job and per phase, and each card on the board shows it
+next to the wall time.
 
 | Agent (predecessor, 38 jobs) | Share of cost | Median cost | Median time |
 |---|---|---|---|
@@ -224,8 +245,11 @@ What keeps cost down:
 - **Routing by risk.** A low-risk change gets one code reviewer on the small
   tier. Security review on the large tier runs only when Intake flags the
   security surface.
-- **Bounded rounds.** Three rounds at most (`max_rounds`), then a human. 85%
+- **Bounded rounds.** Three rounds at most (`max_rounds`), then a human. 82%
   of jobs need one.
+- **A fast gate.** The checks run each test module in its own process,
+  several at once, the slowest first. The gate now runs 1,509 tests in about
+  90 s, where job 006's gate took 641 s.
 - **The finish nudge.** A hook runs the fast checks when the builder is about
   to finish, so the gate rarely fails on something the builder could have caught.
 - **Tools, not tokens.** Moving state, running checks, routing, merging and
@@ -248,8 +272,8 @@ at run time or in tests.
 
 ```sh
 git clone https://github.com/marc-young/software-factory-v2 && cd software-factory-v2
-python3 -B -m unittest discover -s tests -t .      # the whole suite: 1,457 tests
-bash factory/checks.sh                             # exactly what the gate runs
+python3 -B -m unittest discover -s tests -t .      # the whole suite: 1,509 tests, one process
+bash factory/checks.sh                             # exactly what the gate runs, modules in parallel
 ```
 
 **See the board:**
