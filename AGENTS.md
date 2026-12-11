@@ -37,7 +37,12 @@ and a project the factory builds itself. Read these before any change:
   `sys.dont_write_bytecode = True` before its first local import, and every
   command below runs Python with `-B`.
 - Tests: `unittest`, run from the repository root (tests import as `tests.<module>`):
-  - All: `python3 -B -m unittest discover -s tests -t .`
+  - All: `python3 -B -m unittest discover -s tests -t .`, in one process.
+    `factory/checks.sh` instead runs each test module in its own process,
+    several at a time, the slow modules first; it prints an `ok` line per
+    passing module and the full output of each failing one.
+    `FACTORY_TEST_WORKERS` sets the number of workers (default: the CPU
+    count); `1` runs the suite in one process.
   - One module: `python3 -B -m unittest tests.test_ledger`
   - One test: `python3 -B -m unittest tests.test_ledger.LedgerTest.test_intake_to_build_is_not_a_legal_transition`
 - Lint / format: no installed linter. `factory/checks.sh` compiles every
