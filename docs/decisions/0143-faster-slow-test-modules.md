@@ -1,0 +1,81 @@
+# 0143: Build the slow modules' git fixtures once and split the largest modules
+
+## Context
+
+Issue #143 asks to speed up the six slowest test modules (`test_update`,
+`test_gate`, `test_next`, `test_ledger_merge`, `test_ledger`,
+`test_install`) without losing coverage: no module over 60 seconds, and the
+serial suite at most half its time. Every round runs the suite twice, so its
+time is paid twice.
+
+Measured before any change, almost all of these modules' time is git
+processes: each git call costs about 12 to 20 ms on the build machine, a push
+or fetch 50 to 150 ms. Python itself is a few percent. The time splits into:
+
+- **per-test repository setup**: `git init`, four `git config` calls per
+  repository, a seed commit, a push, a clone and a `git worktree add`, about
+  20 git calls in every test of `test_gate`, `test_next` and
+  `test_ledger_merge`, and about 12 in `test_update` and `test_install`;
+- **per-file fixture commits**: one `git hash-object` and one
+  `git update-index` per file in `test_update`, `test_install` and the Gate's
+  staged commits;
+- **the tools under test**, which run git themselves (the updater about 40
+  calls per run, the Gate about 20) and run the fixture checks scripts;
+- **waits**: two credential tests fetch from `https://...@127.0.0.1:9`, a
+  closed port that Windows takes about 2 seconds to refuse; the 0.5 s sleep in
+  `test_a_second_move_waits_for_the_lock` is what that test checks.
+
+## Decision
+
+1. **A shared template helper, `tests/repo_template.py`.** A test's setUp
+   calls `from_template(self, self.make_repos)`: the first test of the class
+   runs `make_repos` once into a class temporary folder (removed by a class
+   cleanup), and every test gets its own copy of that folder. The attributes
+   `make_repos` sets are set on each test with their paths moved into the
+   test's folder. A `key` gives a class several templates (the Ledger's
+   `make_repos(changelog, ahead)`, the Gate's upstream per changelog pair).
+2. **The copy points git's absolute paths at the copy.** Git writes absolute
+   paths into a repository's `config` (remote URLs), a linked worktree's
+   `.git` file and the main repository's `worktrees/<name>/gitdir`. The copy
+   rewrites exactly those files, in the three forms git uses (native, forward
+   slashes, and the config file's escaped backslashes), so a copy's pushes
+   and fetches reach only its own origin. The rewrite opens the file in place,
+   because Windows refuses to replace the hidden `.git` file. Hook samples are
+   not copied.
+3. **`stage_index` writes many index entries in two git calls**
+   (`hash-object -w --no-filters --stdin-paths`, then
+   `update-index --add -z --index-info`): the same blobs, modes and paths as
+   one `hash-object` and one `update-index --cacheinfo` per file. Fixture
+   commits that wrote files one `git add` at a time now add them in one call.
+4. **Port 0 instead of port 9** in the two credential tests: the fetch still
+   fails with the redacted URL in the error, at once instead of after the
+   operating system's retries.
+5. **Splits by user story**, keeping every test name and the class fixture:
+   `test_update` keeps User Story 1 and the fixture class `UpdateFixture`;
+   User Story 2 moves to `test_update_steps` (`StepsTest`) and User Story 3 to
+   `test_update_check` (`CheckTest`). `test_gate` keeps User Stories 1 to 5
+   and the fixture class `GateFixture`; User Story 6 moves to
+   `test_gate_update` (`GateUpdateTest`). The fixture classes hold no test,
+   so importing them runs nothing twice. Every name other modules import
+   (`changelog`, `entry`, `MergeForge`, the Ledger test names) stays where it
+   was.
+6. **Not done.** Caching each updater scenario as its own template made
+   `test_update` slower (most scenarios are used once, so each one paid its
+   build plus a copy). Turning off git's automatic maintenance in the fixture
+   repositories saved about 9 % of `test_update`, but it is not one of the
+   means the spec allows. `factory/checks.sh` is protected, so the new modules
+   are not in its `SLOW` list.
+
+## Consequences
+
+- Each module of the suite runs in under 60 seconds on its own; the measured
+  times are in the job's build report.
+- The serial suite drops by about a third, not by half: the tools under test
+  still start the same git processes, and the other modules are unchanged.
+  The rest of the time is the tools' own git calls, which the tests check.
+- A test class whose `make_repos` read per-test state would share one build
+  across its tests; the helper's docstring says `make_repos` may read only
+  what setUp sets the same way for every test.
+- A human can add `test_update_steps`, `test_gate_update` and
+  `test_update_check` to the `SLOW` list in `factory/checks.sh`, so the
+  parallel run starts them first.
