@@ -65,7 +65,9 @@ from pathlib import Path
 
 # The slowest modules, started first. Update it when the seconds on the ok
 # lines show a module has become one of the slowest or stopped being one.
-SLOW = ("test_update", "test_gate", "test_next", "test_ledger_merge")
+SLOW = ("test_gate_update", "test_update_steps", "test_update_applied",
+        "test_update_check", "test_update", "test_gate", "test_next",
+        "test_ledger_merge")
 
 value = os.environ.get("FACTORY_TEST_WORKERS", "")
 if value == "":
