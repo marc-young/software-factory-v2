@@ -1,8 +1,9 @@
 """Tests for the Ledger's merge command (spec 007 User Story 1).
 
-Every test builds a temporary bare origin, a main checkout cloned from it with
+Every test gets a temporary bare origin, a main checkout cloned from it with
 its own fixture factory/checks.sh and factory/jobs/ inside, and the job's
-workspace on factory/<id> at a published commit, as test_gate does. The forge
+workspace on factory/<id> at a published commit, as test_gate does, built once
+per class and copied into each test's folder (tests/repo_template.py). The forge
 is a fake client that records its calls; the forge client's own PR merge runs
 through a fake runner. Nothing touches the product's jobs folder, the real
 forge or the network.

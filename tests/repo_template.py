@@ -12,6 +12,10 @@ folder, so no test's repositories reach another test's.
 
 make_repos must build the same repositories for every test of the class: it
 may read only what setUp sets the same way for every test.
+
+stage_index records many index entries with two git calls instead of two per
+file. Both helpers only save git process starts; the tests check what they
+checked before.
 """
 
 import sys

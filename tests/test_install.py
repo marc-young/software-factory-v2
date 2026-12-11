@@ -1,8 +1,10 @@
 """Tests for the install copy (spec 022 US1.1, US1.2 and the Independent Test).
 
-Every test builds, in a temporary folder, a source repository whose commits
+Every test gets, in a temporary folder, a source repository whose commits
 are made through its index (so modes and odd paths are exact), a project
 repository, a hosts folder with a fake adapter and a temporary shipped config.
+The two repositories are built once per class and copied into each test's
+folder (tests/repo_template.py).
 The project fetches the source by path. Nothing touches this checkout's
 files, the real forge or the network.
 """

@@ -2,7 +2,8 @@
 
 Every test builds its job folders, configuration and hosts folder in a
 temporary directory. Moves that need a workspace get a temporary git work repo
-whose origin is a temporary bare repo, and the forge is a fake client. Nothing
+whose origin is a temporary bare repo (built once per class and copied,
+tests/repo_template.py), and the forge is a fake client. Nothing
 touches the product's jobs folder, the real forge or the network.
 """
 

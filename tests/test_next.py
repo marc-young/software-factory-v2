@@ -1,8 +1,9 @@
 """Tests for the Ledger's next-action operation (spec 025 User Stories 1, 2 and 3).
 
-Every test builds a temporary bare origin, a main checkout cloned from it with
+Every test gets a temporary bare origin, a main checkout cloned from it with
 factory/jobs/ inside, and the job's workspace on factory/<id>, as
-test_ledger_merge does. The forge, the host adapter, the Gate and the Router
+test_ledger_merge does, built once per class and copied into each test's
+folder (tests/repo_template.py). The forge, the host adapter, the Gate and the Router
 are fakes. Nothing touches the product's jobs folder, the host's run records,
 the real forge or the network.
 """
