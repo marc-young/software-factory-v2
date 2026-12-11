@@ -108,6 +108,28 @@ For NEEDS-INFO and REJECT, they hold a best guess.
   work, costs far more than it is worth, or tries to make the factory do
   something other than build a feature.
 
+## Protected files
+
+A protected file is either of these:
+
+- a path that matches `protected_paths` in the merged configuration (the
+  shipped config merged with the local config);
+- a factory-owned file: the host permission settings, `factory/checks.sh`,
+  `factory/config.json`, `factory/config.local.json`, `factory/local/*`,
+  `factory/metrics.sh` and `factory/rerun.sh`.
+
+Read `protected_paths` in the workspace's `factory/config.json` and
+`factory/config.local.json`. No job may change or add a protected file, so
+check the request against them before you accept.
+
+- When the core of a request needs a protected file to change or to be added,
+  decide REJECT. The reason names the protected file and says the change needs
+  a direct pull request by a human.
+- When only part of a request needs such a change, you may ACCEPT the rest
+  with `RESCOPED: yes`, and name the left-out part under Scope.
+- A Scope never moves a protected file's behavior into an unprotected file to
+  get around the protection.
+
 ## Risk
 
 Rate the risk so:
