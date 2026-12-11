@@ -1,7 +1,9 @@
 """Tests for the Job Ledger's create command (spec 003 User Story 2, spec 004).
 
-Every test builds a temporary bare origin, a main checkout cloned from it with
-factory/jobs/ inside, a configuration and a hosts folder. The forge is a fake
+Every test gets a temporary bare origin, a main checkout cloned from it with
+factory/jobs/ inside, a configuration and a hosts folder. The repositories are
+built once per class and copied into each test's folder
+(tests/repo_template.py). The forge is a fake
 client, and the forge client's own reads run through a fake runner. Nothing
 touches the product's jobs folder, the real forge or the network.
 """
@@ -24,6 +26,7 @@ sys.path.insert(0, str(BIN_DIR))
 
 import factory_forge
 import factory_ledger
+from tests.repo_template import from_template, no_maintenance
 
 HOST = "fake-host"
 CONFIG = {
@@ -126,7 +129,7 @@ class CreateTest(unittest.TestCase):
         self.write_config()
         self.local = self.dir / "config.local.json"
         self.forge = FakeForge()
-        self.make_repos()
+        from_template(self, self.make_repos)
         self.jobs = self.main / "factory" / "jobs"
         self.jobs.mkdir(parents=True)
 
@@ -143,12 +146,14 @@ class CreateTest(unittest.TestCase):
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(repo, "config", key, value)
+        no_maintenance(repo)
 
     def make_repos(self):
         """A bare origin with one commit on main, and the main checkout cloned from it."""
         self.origin = self.dir / "origin.git"
         seed = self.dir / "seed"
         git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        no_maintenance(self.origin)
         git(self.dir, "init", "-q", "-b", "main", str(seed))
         self.configure(seed)
         (seed / "README.md").write_bytes(b"base\n")

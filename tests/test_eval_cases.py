@@ -5,7 +5,9 @@ this checkout's git repository; a case whose base comes from another
 repository is fetched from it the first time, so that check needs the network
 once in a fresh clone. The fixture tests write their cases into a
 temporary folder and their patches' base commits into a temporary git
-repository, both under the system temp folder (FR-003). Their upstream
+repository, both under the system temp folder (FR-003); the repositories are
+built once per class and copied into each test's folder
+(tests/repo_template.py). Their upstream
 repository is a local bare repository that an https:// URL maps to with
 url.<path>.insteadOf. No fixture test touches a real job folder, the host's run
 records, the forge or the network.
@@ -26,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "evals" / "bin"))
 
 import eval_cases
+from tests.repo_template import from_template, no_maintenance
 
 CASES_ROOT = ROOT / "evals" / "reviewers"
 CONFIG = ROOT / "factory" / "config.json"
@@ -81,17 +84,21 @@ class CaseFixture(unittest.TestCase):
         self.dir = Path(tmp.name)
         self.root = self.dir / "reviewers"
         self.root.mkdir()
+        from_template(self, self.make_repos)
+
+    # ---- fixtures --------------------------------------------------------
+
+    def make_repos(self):
         self.repo = self.dir / "repo"
         git(self.dir, "init", "-q", "-b", "main", str(self.repo))
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(self.repo, "config", key, value)
+        no_maintenance(self.repo)
         (self.repo / "app.py").write_bytes(BASE_FILE)
         git(self.repo, "add", "app.py")
         git(self.repo, "commit", "-q", "-m", "Base")
         self.base = git(self.repo, "rev-parse", "HEAD")
-
-    # ---- fixtures --------------------------------------------------------
 
     def record(self, **fields):
         record = {
@@ -338,13 +345,14 @@ class RepoFetchTest(CaseFixture):
 
     URL = "https://example.invalid/upstream"
 
-    def setUp(self):
-        super().setUp()
+    def make_repos(self):
+        super().make_repos()
         source = self.dir / "source"
         git(self.dir, "init", "-q", "-b", "main", str(source))
         for key, value in (("user.name", "Upstream"), ("user.email", "up@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(source, "config", key, value)
+        no_maintenance(source)
         (source / "app.py").write_bytes(BASE_FILE)
         git(source, "add", "app.py")
         git(source, "commit", "-q", "-m", "Upstream base")

@@ -1,7 +1,9 @@
 """Tests for grading reviewer eval cases (spec 023 US3).
 
 Each test uses a temporary eval root, cases root, baseline path and git
-repository (FR-003), and a fake host adapter for run records. The source
+repository (FR-003), and a fake host adapter for run records. The repository
+is built once per class and copied into each test's folder
+(tests/repo_template.py). The source
 factory folder is the real factory/, read only. Nothing touches a real
 job folder, the host's run records, the forge, the network or the real
 baseline.
@@ -31,6 +33,7 @@ import eval_prepare
 import factory_config
 import factory_hosts
 import factory_route
+from tests.repo_template import from_template, no_maintenance
 
 SOURCE = ROOT / "factory"
 TOOL_FILE = ROOT / "evals" / "bin" / "eval_grade.py"
@@ -113,17 +116,21 @@ class GradeTest(unittest.TestCase):
         self.cases.mkdir()
         self.root = self.dir / "runs"
         self.baseline = self.dir / "baseline.json"
+        from_template(self, self.make_repos)
+
+    # ---- fixtures --------------------------------------------------------
+
+    def make_repos(self):
         self.repo = self.dir / "repo"
         git(self.dir, "init", "-q", "-b", "main", str(self.repo))
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(self.repo, "config", key, value)
+        no_maintenance(self.repo)
         (self.repo / "app.py").write_bytes(BASE_FILE)
         git(self.repo, "add", "app.py")
         git(self.repo, "commit", "-q", "-m", "Base")
         self.base = git(self.repo, "rev-parse", "HEAD")
-
-    # ---- fixtures --------------------------------------------------------
 
     def make_case(self, name, expect="CHANGES", findings=None, routed=None, reviews=None):
         """A case and its prepared eval job, written directly. Return the job dir."""

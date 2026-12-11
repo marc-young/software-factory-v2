@@ -1,8 +1,9 @@
 """Tests for job workspaces: the reset, the ignore entry and cleanup (spec 004).
 
-Every test builds a temporary bare origin, a main checkout cloned from it with
+Every test gets a temporary bare origin, a main checkout cloned from it with
 factory/jobs/ inside, a configuration and a hosts folder, and creates jobs with
-a fake forge. An unremovable workspace is simulated by substituting the
+a fake forge. The repositories are built once per class and copied into each
+test's folder (tests/repo_template.py). An unremovable workspace is simulated by substituting the
 Ledger's git runner. Nothing touches the product's jobs folder, the real forge
 or the network.
 """
@@ -26,6 +27,7 @@ sys.path.insert(0, str(BIN_DIR))
 
 import factory_forge
 import factory_ledger
+from tests.repo_template import from_template, no_maintenance
 from tests.test_ledger_create import (AUTHOR, CONFIG, HOST, OPERATOR, STRANGER, STRANGER_TEXT,
                                       FakeForge, comment, git)
 
@@ -64,7 +66,7 @@ class WorkspacesTest(unittest.TestCase):
         self.shipped = self.dir / "config.json"
         self.shipped.write_text(json.dumps(CONFIG), encoding="utf-8")
         self.local = self.dir / "config.local.json"
-        self.make_repos()
+        from_template(self, self.make_repos)
         self.jobs = self.main / "factory" / "jobs"
         self.jobs.mkdir(parents=True)
 
@@ -74,12 +76,14 @@ class WorkspacesTest(unittest.TestCase):
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(repo, "config", key, value)
+        no_maintenance(repo)
 
     def make_repos(self):
         """A bare origin with one commit on main, and the main checkout cloned from it."""
         self.origin = self.dir / "origin.git"
         seed = self.dir / "seed"
         git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        no_maintenance(self.origin)
         git(self.dir, "init", "-q", "-b", "main", str(seed))
         self.configure(seed)
         (seed / "README.md").write_bytes(b"base\n")

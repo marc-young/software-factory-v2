@@ -1,8 +1,9 @@
 """Tests for the unattended runner: one locked, logged, headless run (spec 026 User Story 1).
 
-Every test builds, in a temporary folder, a project repository with a bare
-origin, a hosts folder with a fake adapter that declares its own headless
-command, temporary configs and a fake host CLI, which the runner starts
+Every test gets, in a temporary folder, a project repository with a bare
+origin (built once per class and copied into each test's folder, see
+tests/repo_template.py), a hosts folder with a fake adapter that declares its
+own headless command, temporary configs and a fake host CLI, which the runner starts
 through FACTORY_HOST_CLI. The fake records its arguments, its working
 directory, what it read on standard input and the lock's content, prints to
 both streams and exits with a chosen code. Nothing touches this checkout's
@@ -29,6 +30,7 @@ sys.path.insert(0, str(BIN_DIR))
 
 import factory_hosts
 import factory_unattended
+from tests.repo_template import from_template, no_maintenance
 from tests.test_ledger_create import CONFIG, HOST, git
 
 HEADLESS = ["fake-cli", "--once", "{prompt}", "--plain"]
@@ -64,6 +66,7 @@ def configure(repo):
     for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                        ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
         git(repo, "config", key, value)
+    no_maintenance(repo)
 
 
 def sleeping_child():
@@ -89,16 +92,7 @@ class RunnerTest(unittest.TestCase):
         self.shipped = self.dir / "config.json"
         self.shipped.write_text(json.dumps(CONFIG), encoding="utf-8")
         self.local = self.dir / "config.local.json"
-        self.origin = self.dir / "origin.git"
-        git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
-        self.root = self.dir / "project"
-        git(self.dir, "init", "-q", "-b", "main", str(self.root))
-        configure(self.root)
-        (self.root / "README.md").write_text("project\n", encoding="utf-8")
-        git(self.root, "add", "README.md")
-        git(self.root, "commit", "-q", "-m", "Start")
-        git(self.root, "remote", "add", "origin", str(self.origin))
-        git(self.root, "push", "-q", "-u", "origin", "main")
+        from_template(self, self.make_repos)
         self.record = self.dir / "record.json"
         self.cli = self.make_fake_cli()
         self.env = dict(os.environ, FACTORY_HOST_CLI=str(self.cli),
@@ -108,6 +102,20 @@ class RunnerTest(unittest.TestCase):
         self.lock = self.logs / "unattended.lock"
 
     # ---- fixtures --------------------------------------------------------
+
+    def make_repos(self):
+        """A bare origin, and the project with one commit pushed to it."""
+        self.origin = self.dir / "origin.git"
+        git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        no_maintenance(self.origin)
+        self.root = self.dir / "project"
+        git(self.dir, "init", "-q", "-b", "main", str(self.root))
+        configure(self.root)
+        (self.root / "README.md").write_text("project\n", encoding="utf-8")
+        git(self.root, "add", "README.md")
+        git(self.root, "commit", "-q", "-m", "Start")
+        git(self.root, "remote", "add", "origin", str(self.origin))
+        git(self.root, "push", "-q", "-u", "origin", "main")
 
     def write_adapter(self, declarations):
         folder = self.hosts / HOST

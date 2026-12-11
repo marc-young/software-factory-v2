@@ -1,8 +1,10 @@
 """Tests for the install copy (spec 022 US1.1, US1.2 and the Independent Test).
 
-Every test builds, in a temporary folder, a source repository whose commits
+Every test gets, in a temporary folder, a source repository whose commits
 are made through its index (so modes and odd paths are exact), a project
 repository, a hosts folder with a fake adapter and a temporary shipped config.
+The two repositories are built once per class and copied into each test's
+folder (tests/repo_template.py).
 The project fetches the source by path. Nothing touches this checkout's
 files, the real forge or the network.
 """
@@ -26,6 +28,7 @@ BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
 import factory_install
+from tests.repo_template import from_template, no_maintenance, stage_index
 from tests.test_ledger_create import CONFIG, HOST, git
 
 HOST_FOLDER = ".fake-host"
@@ -57,6 +60,7 @@ def configure(repo):
     for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                        ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
         git(repo, "config", key, value)
+    no_maintenance(repo)
 
 
 def text_and_mode(value):
@@ -77,13 +81,17 @@ class InstallTest(unittest.TestCase):
         }), encoding="utf-8")
         self.shipped = self.dir / "config.json"
         self.shipped.write_text(json.dumps(CONFIG), encoding="utf-8")
+        from_template(self, self.make_repos)
+
+    # ---- fixtures --------------------------------------------------------
+
+    def make_repos(self):
+        """The source, and the project with a first commit."""
         self.source = self.make_repo("source")
         self.project = self.make_repo("project")
         (self.project / "README.md").write_text("project\n", encoding="utf-8")
         git(self.project, "add", "README.md")
         git(self.project, "commit", "-q", "-m", "Start")
-
-    # ---- fixtures --------------------------------------------------------
 
     def make_repo(self, name):
         repo = self.dir / name
@@ -96,12 +104,7 @@ class InstallTest(unittest.TestCase):
         files = dict(FILES if files is None else files)
         if manifest is not None:
             files[MANIFEST] = manifest
-        for name, value in files.items():
-            text, mode = text_and_mode(value)
-            sha = subprocess.run(["git", "-C", str(self.source), "hash-object", "-w", "--stdin"],
-                                 input=text, capture_output=True,
-                                 check=True).stdout.decode().strip()
-            git(self.source, "update-index", "--add", "--cacheinfo", f"{mode},{sha},{name}")
+        stage_index(self.source, {name: text_and_mode(value) for name, value in files.items()})
         git(self.source, "commit", "-q", "--allow-empty", "-m", "Source")
         return git(self.source, "rev-parse", "HEAD")
 
@@ -369,12 +372,13 @@ class InstallTest(unittest.TestCase):
         self.assertEqual([], list(outside.iterdir()))
 
     def test_credentials_in_from_are_never_printed(self):
+        # Port 0 fails at once; a closed port takes seconds to refuse on some systems.
         code, lines, err = self.run_install(
-            "--from", "https://someone:s3cret-token@127.0.0.1:9/factory.git")
+            "--from", "https://someone:s3cret-token@127.0.0.1:0/factory.git")
         self.assertEqual(2, code)
         self.assertNotIn("s3cret-token", err + "\n".join(lines))
         self.assertNotIn("someone", err + "\n".join(lines))
-        self.assertIn("https://127.0.0.1:9/factory.git", err)
+        self.assertIn("https://127.0.0.1:0/factory.git", err)
 
     def test_the_command_line_writes_no_bytecode_and_no_traceback(self):
         caches = [path for path in (BIN_DIR / "__pycache__",) if path.exists()]

@@ -1,9 +1,10 @@
 """Tests for the rules report: applied local rules against their predictions (spec 020).
 
-Every test builds a temporary git repository with committed rule markers
-(committer times set through GIT_COMMITTER_DATE), diagnoses, job folders with
-agent-run logs and round files, a configuration, an adapter folder and a fake
-adapter. Nothing touches the product's jobs folder, the host's run records or
+Every test gets a temporary git repository (its first commit built once per
+class and copied into each test's folder, see tests/repo_template.py) with
+committed rule markers (committer times set through GIT_COMMITTER_DATE),
+diagnoses, job folders with agent-run logs and round files, a configuration,
+an adapter folder and a fake adapter. Nothing touches the product's jobs folder, the host's run records or
 the forge.
 """
 
@@ -28,6 +29,7 @@ sys.path.insert(0, str(BIN_DIR))
 import factory_diagnosis
 import factory_forge
 import factory_health
+from tests.repo_template import from_template, no_maintenance
 from tests.test_health import CONFIG, HOST, FakeAdapter, FakeForge, row
 
 T = "2026-11-10T12:00:00+00:00"
@@ -49,15 +51,9 @@ class RulesTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
-        self.root = self.dir / "project"
+        from_template(self, self.make_repos)
         self.jobs = self.root / "factory" / "jobs"
         self.jobs.mkdir(parents=True)
-        self.git("init", "-q", "-b", "main")
-        for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
-                           ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
-            self.git("config", key, value)
-        (self.root / "README.md").write_bytes(b"readme\n")
-        self.commit("start", "2026-11-01T00:00:00+00:00", "README.md")
         self.hosts = self.dir / "hosts"
         (self.hosts / HOST).mkdir(parents=True)
         (self.hosts / HOST / "adapter.json").write_text(
@@ -68,6 +64,18 @@ class RulesTest(unittest.TestCase):
         self.count = 0
 
     # ---- fixtures --------------------------------------------------------
+
+    def make_repos(self):
+        """The project repository with its first commit."""
+        self.root = self.dir / "project"
+        self.root.mkdir()
+        self.git("init", "-q", "-b", "main")
+        for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
+                           ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
+            self.git("config", key, value)
+        no_maintenance(self.root)
+        (self.root / "README.md").write_bytes(b"readme\n")
+        self.commit("start", "2026-11-01T00:00:00+00:00", "README.md")
 
     def git(self, *args, when=None, root=None):
         env = dict(os.environ)
@@ -368,6 +376,7 @@ class RulesTest(unittest.TestCase):
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("commit.gpgsign", "false")):
             self.git("config", key, value, root=root)
+        no_maintenance(root)
         (root / "factory" / "local").mkdir(parents=True)
         (root / "factory" / "local" / "builder.md").write_bytes(f"{marker('r1')}\n".encode())
         self.git("add", "-A", root=root)

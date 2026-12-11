@@ -1,8 +1,9 @@
 """Tests for the Ledger's merge command (spec 007 User Story 1).
 
-Every test builds a temporary bare origin, a main checkout cloned from it with
+Every test gets a temporary bare origin, a main checkout cloned from it with
 its own fixture factory/checks.sh and factory/jobs/ inside, and the job's
-workspace on factory/<id> at a published commit, as test_gate does. The forge
+workspace on factory/<id> at a published commit, as test_gate does, built once
+per class and copied into each test's folder (tests/repo_template.py). The forge
 is a fake client that records its calls; the forge client's own PR merge runs
 through a fake runner. Nothing touches the product's jobs folder, the real
 forge or the network.
@@ -26,6 +27,7 @@ import factory_forge
 import factory_gate
 import factory_ledger
 from tests import test_ledger
+from tests.repo_template import from_template, no_maintenance
 from tests.test_ledger_create import CONFIG, HOST, git
 
 JOB = "009-merge-me"
@@ -90,7 +92,7 @@ class MergeTest(unittest.TestCase):
         self.shipped.write_text(json.dumps(dict(CONFIG, merge_method="merge")),
                                 encoding="utf-8")
         self.local = self.dir / "config.local.json"
-        self.make_repos()
+        from_template(self, self.make_repos)
         self.jobs = self.main / "factory" / "jobs"
         self.job_dir = self.jobs / JOB
         (self.job_dir / "round-1").mkdir(parents=True)
@@ -105,12 +107,14 @@ class MergeTest(unittest.TestCase):
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(repo, "config", key, value)
+        no_maintenance(repo)
 
     def make_repos(self):
         """A bare origin, the main checkout, and the workspace at a published commit."""
         self.origin = self.dir / "origin.git"
         self.seed = self.dir / "seed"
         git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        no_maintenance(self.origin)
         git(self.dir, "init", "-q", "-b", "main", str(self.seed))
         self.configure(self.seed)
         for name, text in (("README.md", "base\n"), ("notes.txt", "notes\n"),

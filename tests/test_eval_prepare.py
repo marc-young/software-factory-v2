@@ -1,7 +1,8 @@
 """Tests for preparing reviewer eval cases (spec 023 US2).
 
-Each test builds a temporary git repository, cases root and eval root, all
-under the system temp folder (FR-003). The source factory folder is the real
+Each test gets a temporary git repository, cases root and eval root, all
+under the system temp folder (FR-003); the repository is built once per class
+and copied into each test's folder (tests/repo_template.py). The source factory folder is the real
 factory/, read only. Nothing touches a real job folder, the host's run
 records, the forge or the network, and nothing writes to the default root.
 """
@@ -28,6 +29,7 @@ import factory_config
 import factory_hosts
 import factory_ledger
 import factory_route
+from tests.repo_template import from_template, no_maintenance
 
 SOURCE = ROOT / "factory"
 TOOL_FILE = ROOT / "evals" / "bin" / "eval_prepare.py"
@@ -67,11 +69,19 @@ class PrepareTest(unittest.TestCase):
         self.cases = self.dir / "cases"
         self.cases.mkdir()
         self.root = self.dir / "runs"
+        from_template(self, self.make_repos)
+        self.config = load_config()
+
+    # ---- fixtures --------------------------------------------------------
+
+    def make_repos(self):
+        """The repository with the base commit and a later one."""
         self.repo = self.dir / "repo"
         git(self.dir, "init", "-q", "-b", "main", str(self.repo))
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(self.repo, "config", key, value)
+        no_maintenance(self.repo)
         (self.repo / "app.py").write_bytes(BASE_FILE)
         git(self.repo, "add", "app.py")
         git(self.repo, "commit", "-q", "-m", "Base")
@@ -79,9 +89,6 @@ class PrepareTest(unittest.TestCase):
         (self.repo / "app.py").write_bytes(BASE_FILE + b"# later\n")
         git(self.repo, "commit", "-q", "-am", "Later fix")
         self.later = git(self.repo, "rev-parse", "HEAD")
-        self.config = load_config()
-
-    # ---- fixtures --------------------------------------------------------
 
     def make_case(self, name, patch=PATCH, **fields):
         record = {
@@ -296,6 +303,7 @@ class PrepareTest(unittest.TestCase):
         for key, value in (("user.name", "Upstream"), ("user.email", "up@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(source, "config", key, value)
+        no_maintenance(source)
         (source / "app.py").write_bytes(BASE_FILE)
         git(source, "add", "app.py")
         git(source, "commit", "-q", "-m", "Upstream base")

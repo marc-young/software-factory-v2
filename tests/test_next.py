@@ -1,8 +1,9 @@
 """Tests for the Ledger's next-action operation (spec 025 User Stories 1, 2 and 3).
 
-Every test builds a temporary bare origin, a main checkout cloned from it with
+Every test gets a temporary bare origin, a main checkout cloned from it with
 factory/jobs/ inside, and the job's workspace on factory/<id>, as
-test_ledger_merge does. The forge, the host adapter, the Gate and the Router
+test_ledger_merge does, built once per class and copied into each test's
+folder (tests/repo_template.py). The forge, the host adapter, the Gate and the Router
 are fakes. Nothing touches the product's jobs folder, the host's run records,
 the real forge or the network.
 """
@@ -30,6 +31,7 @@ import factory_ledger
 import factory_next
 import factory_route
 from tests import test_ledger_create
+from tests.repo_template import from_template, no_maintenance
 from tests.test_ledger_create import HOST, git
 from tests.test_ledger_merge import MergeForge
 
@@ -134,7 +136,7 @@ class NextTest(unittest.TestCase):
         self.shipped = self.dir / "config.json"
         self.shipped.write_text(json.dumps(CONFIG), encoding="utf-8")
         self.local = self.dir / "config.local.json"
-        self.make_repos()
+        from_template(self, self.make_repos)
         self.jobs = self.main / "factory" / "jobs"
         self.job_dir = self.jobs / JOB
         self.job_dir.mkdir(parents=True)
@@ -148,6 +150,7 @@ class NextTest(unittest.TestCase):
         self.origin = self.dir / "origin.git"
         seed = self.dir / "seed"
         git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        no_maintenance(self.origin)
         git(self.dir, "init", "-q", "-b", "main", str(seed))
         self.configure(seed)
         (seed / "README.md").write_bytes(b"base\n")
@@ -172,6 +175,7 @@ class NextTest(unittest.TestCase):
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(repo, "config", key, value)
+        no_maintenance(repo)
 
     def write_record(self, stage, files=None, **fields):
         record = {"id": JOB, "issue": ISSUE, "title": "Next action", "stage": stage,
