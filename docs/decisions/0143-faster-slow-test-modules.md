@@ -52,7 +52,10 @@ or fetch 50 to 150 ms. Python itself is a few percent. The time splits into:
    operating system's retries.
 5. **Splits by user story**, keeping every test name and the class fixture:
    `test_update` keeps User Story 1 and the fixture class `UpdateFixture`;
-   User Story 2 moves to `test_update_steps` (`StepsTest`) and User Story 3 to
+   User Story 2 moves to `test_update_steps` (`StepsTest`: manual steps,
+   local rules, refusals) and `test_update_applied` (`AppliedTest`: the
+   settings and `.gitignore` edits), because User Story 2 alone took over
+   60 seconds while the machine was busy; User Story 3 moves to
    `test_update_check` (`CheckTest`). `test_gate` keeps User Stories 1 to 5
    and the fixture class `GateFixture`; User Story 6 moves to
    `test_gate_update` (`GateUpdateTest`). The fixture classes hold no test,
@@ -76,6 +79,6 @@ or fetch 50 to 150 ms. Python itself is a few percent. The time splits into:
 - A test class whose `make_repos` read per-test state would share one build
   across its tests; the helper's docstring says `make_repos` may read only
   what setUp sets the same way for every test.
-- A human can add `test_update_steps`, `test_gate_update` and
-  `test_update_check` to the `SLOW` list in `factory/checks.sh`, so the
-  parallel run starts them first.
+- A human can add `test_gate_update`, `test_update_steps`,
+  `test_update_applied` and `test_update_check` to the `SLOW` list in
+  `factory/checks.sh`, so the parallel run starts them first.

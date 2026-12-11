@@ -8,8 +8,8 @@ copied into each test's folder (tests/repo_template.py). The project fetches
 the upstream by path. The update issue and PR go to a fake forge. Nothing
 touches this checkout's files, the real forge or the network.
 
-UpdateFixture holds the fixture; test_update_steps (User Story 2) and
-test_update_check (User Story 3) use it too.
+UpdateFixture holds the fixture; test_update_steps and test_update_applied
+(User Story 2) and test_update_check (User Story 3) use it too.
 """
 
 import sys
@@ -211,6 +211,26 @@ class UpdateFixture(unittest.TestCase):
         if new_log is not None:
             new[CHANGELOG] = new_log
         return base, self.upstream_commit(new)
+
+    def run_applied(self, settings, entries, gitignore=None, **kwargs):
+        """The project's settings (None: none) and .gitignore; upstream adds entries."""
+        project = {}
+        if settings is not None:
+            project[PERMS_PATH] = settings
+        if gitignore is not None:
+            project[GITIGNORE] = gitignore
+        _, new = self.log_scenario(kwargs.pop("base_log", None), changelog(*entries),
+                                   project=project, **kwargs)
+        self.old_head = git(self.project, "rev-parse", "HEAD")
+        return new, self.run_update()
+
+    def assert_refused(self, code, lines, err, before, expected):
+        self.assertEqual((code, lines), (2, []), err)
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertIn(expected, err)
+        self.assertEqual(git(self.project, "for-each-ref", "refs/heads/factory-update"), "")
+        self.assertEqual(self.state(), before)
+        self.assertEqual(git(self.project, "status", "--porcelain"), "")
 
     def run_update(self, *args, cwd=None, forge=None, upstream=True):
         """(exit code, stdout lines, stderr text); --from is the upstream unless given.
