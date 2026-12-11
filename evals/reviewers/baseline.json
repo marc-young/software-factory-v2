@@ -1,0 +1,77 @@
+{
+  "cases": [
+    "001-control",
+    "001-subset-route-assert",
+    "002-control",
+    "002-unescaped-repo-name",
+    "005-gh-allowlist",
+    "007-pycache-and-ignore-steps",
+    "008-control",
+    "008-single-slash-taskkill",
+    "009-control",
+    "009-reinclude-under-ignored-dir",
+    "013-case-sensitive-gate",
+    "016-control",
+    "016-meaningless-helpers",
+    "016-protected-file-written",
+    "018-control",
+    "018-gate-skip-or",
+    "019-long-metric-keys",
+    "020-control",
+    "020-reviewer-name-prefix"
+  ],
+  "commit": "bd2e9f90d751e8303c1b509052b8dfb3c3998cb6",
+  "date": "2026-12-10",
+  "reviewers": [
+    {
+      "cases": 8,
+      "caught": 4,
+      "definition_sha256": "2f182cf83fa44d5927c93eae933e3dd061a6dbb088a37de05251479882d572da",
+      "false_alarms": 1,
+      "missed": 0,
+      "model": "haiku",
+      "no_review": 0,
+      "reviewer": "code"
+    },
+    {
+      "cases": 2,
+      "caught": 0,
+      "definition_sha256": "b079d53d1e4ed2427675ff1e37b0b85a516434a9547f1ff9f671b730f463d0cf",
+      "false_alarms": 0,
+      "missed": 1,
+      "model": "sonnet",
+      "no_review": 0,
+      "reviewer": "ux"
+    },
+    {
+      "cases": 3,
+      "caught": 1,
+      "definition_sha256": "0195c2d0b2c1ecd03fdcc01cea0d1dfdc7e0db38f8a336e92bb11e3081530c23",
+      "false_alarms": 0,
+      "missed": 1,
+      "model": "haiku",
+      "no_review": 0,
+      "reviewer": "ui"
+    },
+    {
+      "cases": 10,
+      "caught": 5,
+      "definition_sha256": "2f182cf83fa44d5927c93eae933e3dd061a6dbb088a37de05251479882d572da",
+      "false_alarms": 0,
+      "missed": 2,
+      "model": "sonnet",
+      "no_review": 1,
+      "reviewer": "code"
+    },
+    {
+      "cases": 7,
+      "caught": 3,
+      "definition_sha256": "c444409d5ab368861f005c0532b9ef82222520c11d660971f8087b468031b139",
+      "false_alarms": 0,
+      "missed": 1,
+      "model": "opus",
+      "no_review": 0,
+      "reviewer": "security"
+    }
+  ]
+}
