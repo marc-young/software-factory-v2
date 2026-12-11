@@ -1,4 +1,4 @@
-# 0143: Build the slow modules' git fixtures once and split the largest modules
+# 0143: Build the git-heavy test modules' fixtures once and split the largest modules
 
 ## Context
 
@@ -7,6 +7,12 @@ Issue #143 asks to speed up the six slowest test modules (`test_update`,
 `test_install`) without losing coverage: no module over 60 seconds, and the
 serial suite at most half its time. Every round runs the suite twice, so its
 time is paid twice.
+
+The first build met the 60-second limit but cut the serial suite by about a
+third, not by half. The human's feedback then accepted that result and
+dropped the serial target, and asked for two more means: turn off git's
+automatic maintenance and garbage collection in the fixture repositories, and
+use the same template helper in all the git-heavy test modules.
 
 Measured before any change, almost all of these modules' time is git
 processes: each git call costs about 12 to 20 ms on the build machine, a push
@@ -62,23 +68,42 @@ or fetch 50 to 150 ms. Python itself is a few percent. The time splits into:
    so importing them runs nothing twice. Every name other modules import
    (`changelog`, `entry`, `MergeForge`, the Ledger test names) stays where it
    was.
-6. **Not done.** Caching each updater scenario as its own template made
+6. **No automatic maintenance in the fixture repositories** (after the
+   feedback). `no_maintenance(repo)` in `tests/repo_template.py` sets
+   `maintenance.auto=false` and `receive.autogc=false`. Without them git
+   starts a maintenance process after each commit, fetch and merge, and
+   garbage collection in a repository that receives a push: about 20 ms per
+   commit and push on the build machine. Every fixture repository of the
+   git-heavy modules gets it: each configure helper calls it, and each bare
+   origin that receives pushes calls it after `git init`. The settings live in
+   the repository's config, so the tools under test run with them too; they
+   change no result, only which background processes git starts. A bare
+   repository that only serves fetches (the eval upstreams) runs no
+   maintenance and is left as it is. The one-off repositories of a single test
+   in `test_route` and `test_ledger_feedback` are left too: setting two
+   options there costs more git calls than it saves.
+7. **The template in all the git-heavy modules** (after the feedback):
+   `test_ledger_create`, `test_ledger_workspaces`, `test_unattended`,
+   `test_spec_governance`, `test_eval_cases`, `test_eval_prepare`,
+   `test_eval_grade`, `test_rules`, `test_diagnosis` (its `ApplyTest`) and
+   `test_ledger_queue` build their repositories in a `make_repos` that
+   `from_template` runs once per class. A repository a single test makes (a
+   second clone, a fresh repository, an upstream for a fetch test) stays in
+   that test.
+8. **Not done.** Caching each updater scenario as its own template made
    `test_update` slower (most scenarios are used once, so each one paid its
-   build plus a copy). Turning off git's automatic maintenance in the fixture
-   repositories saved about 9 % of `test_update`, but it is not one of the
-   means the spec allows. `factory/checks.sh` is protected, so the new modules
-   are not in its `SLOW` list.
+   build plus a copy). `factory/checks.sh` is protected, so the builder did
+   not change its `SLOW` list (a human has since added the split modules).
 
 ## Consequences
 
 - Each module of the suite runs in under 60 seconds on its own; the measured
   times are in the job's build report.
-- The serial suite drops by about a third, not by half: the tools under test
-  still start the same git processes, and the other modules are unchanged.
-  The rest of the time is the tools' own git calls, which the tests check.
+- The serial suite does not drop by half: the tools under test still start
+  the same git processes, which the tests check. The human accepted that and
+  dropped the serial target.
 - A test class whose `make_repos` read per-test state would share one build
   across its tests; the helper's docstring says `make_repos` may read only
   what setUp sets the same way for every test.
-- A human can add `test_gate_update`, `test_update_steps`,
-  `test_update_applied` and `test_update_check` to the `SLOW` list in
-  `factory/checks.sh`, so the parallel run starts them first.
+- A new test module that builds git repositories should build them with
+  `from_template` and turn off maintenance with `no_maintenance`.
