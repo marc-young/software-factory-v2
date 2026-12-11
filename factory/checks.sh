@@ -50,7 +50,72 @@ if ! ls tests/test_*.py >/dev/null 2>&1; then
   echo "factory/checks.sh: tests/ has no test_*.py" >&2
   exit 1
 fi
-"$py" -B -m unittest discover -s tests -t .
+# Each tests/test_*.py module runs in its own process, FACTORY_TEST_WORKERS at
+# a time (default: the CPU count), the slowest modules first so they don't
+# finish last. Output is printed once every module is done, so it is the same
+# on every run: an ok line per passing module in start order, then each failing
+# module's full unittest output (its FAIL:/ERROR: headers unchanged), then the
+# total, then a line naming the failing modules, last, where the Gate record's
+# tail shows it. A module that exits non-zero or runs no test fails.
+# FACTORY_TEST_WORKERS=1 runs the suite in one process, as before.
+"$py" -B -c '
+import os, re, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+# The slowest modules, started first. Update it when the seconds on the ok
+# lines show a module has become one of the slowest or stopped being one.
+SLOW = ("test_update", "test_gate", "test_next", "test_ledger_merge")
+
+value = os.environ.get("FACTORY_TEST_WORKERS", "")
+if value == "":
+    workers = os.cpu_count() or 1
+elif value.isascii() and value.isdigit() and int(value) >= 1:
+    workers = int(value)
+else:
+    print(f"factory/checks.sh: FACTORY_TEST_WORKERS must be a positive integer, not {value!r}",
+          file=sys.stderr)
+    sys.exit(2)
+
+env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+if workers == 1:
+    sys.exit(subprocess.run(
+        [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-t", "."],
+        env=env, stdin=subprocess.DEVNULL).returncode)
+
+names = sorted(p.stem for p in Path("tests").glob("test_*.py"))
+names = [n for n in SLOW if n in names] + [n for n in names if n not in SLOW]
+ran = re.compile(r"^Ran (\d+) tests?\b", re.MULTILINE)
+
+def run(name):
+    start = time.monotonic()
+    done = subprocess.run(
+        [sys.executable, "-B", "-m", "unittest", "tests." + name],
+        env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    counts = ran.findall(done.stdout)
+    return done.stdout, done.returncode, int(counts[-1]) if counts else 0, time.monotonic() - start
+
+print(f"{len(names)} test modules, {workers} at a time", flush=True)
+start = time.monotonic()
+with ThreadPoolExecutor(max_workers=workers) as pool:
+    results = list(pool.map(run, names))
+total = 0
+failing = []
+for name, (output, code, tests, seconds) in zip(names, results):
+    total += tests
+    if code != 0 or tests == 0:
+        failing.append((name, output))
+    else:
+        print(f"ok tests.{name} ({tests} tests, {seconds:.1f}s)")
+for name, output in failing:
+    print(f"\n==== FAILED tests.{name}\n{output.rstrip()}")
+print(f"\nRan {total} tests in {time.monotonic() - start:.1f}s")
+if failing:
+    print("tests: failing modules: " + ", ".join("tests." + n for n, _ in failing))
+    sys.exit(1)
+print("OK")
+'
 
 echo "== no bytecode"
 # Constitution XII: tools and tests leave no caches behind.
