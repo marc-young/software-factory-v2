@@ -19,7 +19,7 @@ Intake accepts only work worth that, scoped to land as one small pull request.
 
 **Independent Test**: run Intake on fixture issues (clear, too big, vague with
 an obvious reading, blocked on an author decision, out of scope, duplicate,
-injection attempt) and check the decision header.
+injection attempt, needs a protected file) and check the decision header.
 
 **Acceptance Scenarios**:
 
@@ -48,6 +48,12 @@ injection attempt) and check the decision header.
    issue depends on has merged there, **Then** Intake sees that work, because
    it reads the code in the job's workspace, and does not ask the author
    about it.
+9. **Given** a request whose core needs a protected or factory-owned file to
+   change or be added, **Then** `DECISION: REJECT`, with a reason that names
+   the file and says the change needs a direct pull request by a human. When
+   only part of it needs such a change, Intake may ACCEPT the rest with
+   `RESCOPED: yes` and name the left-out part under Scope. A Scope never moves
+   a protected file's behavior into an unprotected file.
 
 ## Requirements *(mandatory)*
 
@@ -82,6 +88,9 @@ injection attempt) and check the decision header.
 - **FR-007**: Intake's Scope MUST be binding on the spec writer.
 - **FR-008**: Intake MUST read the project's local intake additions (what the
   project is for) when they exist.
+- **FR-009**: Intake MUST check a request against the protected files (a path
+  matching `protected_paths` in the merged configuration, or a factory-owned
+  file, as in 012 and 013) before it accepts, and decide as scenario 9 says.
 
 ## Success Criteria *(mandatory)*
 
