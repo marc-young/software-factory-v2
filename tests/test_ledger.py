@@ -28,6 +28,7 @@ sys.path.insert(0, str(BIN_DIR))
 
 import factory_forge
 import factory_ledger
+from tests.repo_template import from_template
 
 HOST = "fake-host"
 CONFIG = {
@@ -146,7 +147,15 @@ class LedgerTest(unittest.TestCase):
         return json.loads(self.record_bytes(job))
 
     def make_repos(self, changelog=None, ahead=True):
-        """A bare origin with main, and a work repo on the job branch."""
+        """A bare origin with main, and a work repo on the job branch.
+
+        The repositories are built once per class for each changelog and ahead,
+        and copied into self.dir.
+        """
+        from_template(self, lambda: self.build_repos(changelog, ahead), key=(changelog, ahead))
+        return self.work
+
+    def build_repos(self, changelog, ahead):
         origin = self.dir / "origin.git"
         work = self.dir / "work"
         git(self.dir, "init", "-q", "--bare", "-b", "main", str(origin))
@@ -168,7 +177,6 @@ class LedgerTest(unittest.TestCase):
             git(work, "commit", "-q", "-m", "Add the feature")
         self.origin = origin
         self.work = work
-        return work
 
     def origin_ref(self, branch=BRANCH):
         done = subprocess.run(

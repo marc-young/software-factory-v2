@@ -26,6 +26,7 @@ import factory_forge
 import factory_gate
 import factory_ledger
 from tests import test_ledger
+from tests.repo_template import from_template
 from tests.test_ledger_create import CONFIG, HOST, git
 
 JOB = "009-merge-me"
@@ -90,7 +91,7 @@ class MergeTest(unittest.TestCase):
         self.shipped.write_text(json.dumps(dict(CONFIG, merge_method="merge")),
                                 encoding="utf-8")
         self.local = self.dir / "config.local.json"
-        self.make_repos()
+        from_template(self, self.make_repos)
         self.jobs = self.main / "factory" / "jobs"
         self.job_dir = self.jobs / JOB
         (self.job_dir / "round-1").mkdir(parents=True)

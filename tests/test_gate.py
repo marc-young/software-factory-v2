@@ -33,6 +33,7 @@ import factory_gate
 import factory_ledger
 import factory_nudge
 import factory_update
+from tests.repo_template import from_template, stage_index
 from tests.test_ledger_create import CONFIG, HOST, git
 from tests.test_update import changelog, entry
 
@@ -58,7 +59,7 @@ class GateTest(unittest.TestCase):
         self.shipped = self.dir / "config.json"
         self.shipped.write_text(json.dumps(CONFIG), encoding="utf-8")
         self.local = self.dir / "config.local.json"
-        self.make_repos()
+        from_template(self, self.make_repos)
         self.jobs = self.main / "factory" / "jobs"
         self.job_dir = self.jobs / JOB
         self.job_dir.mkdir(parents=True)
@@ -129,27 +130,29 @@ class GateTest(unittest.TestCase):
             path = self.workspace / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(text if isinstance(text, bytes) else text.encode())
-            git(self.workspace, "add", name)
+        if write:
+            git(self.workspace, "add", "--", *dict(write))
         for name in remove:
             git(self.workspace, "rm", "-q", name)
         for old, new in rename:
             (self.workspace / new).parent.mkdir(parents=True, exist_ok=True)
             git(self.workspace, "mv", old, new)
-        for name, text in dict(stage).items():
-            self.stage(self.workspace, name, text)
+        self.stage_all(self.workspace, stage)
         git(self.workspace, "commit", "-q", "-m", message)
         return git(self.workspace, "rev-parse", "HEAD")
 
     def stage(self, repo, name, text, mode="100644"):
-        blob = self.dir / "blob.txt"
-        blob.write_bytes(text if isinstance(text, bytes) else text.encode())
-        sha = git(repo, "hash-object", "-w", str(blob))
-        git(repo, "update-index", "--add", "--cacheinfo", f"{mode},{sha},{name}")
+        self.stage_all(repo, {name: text}, {name: mode})
+
+    def stage_all(self, repo, files, modes=None):
+        """Record {path: text} (with {path: mode}) in repo's index exactly as given."""
+        stage_index(repo, {name: (text if isinstance(text, bytes) else text.encode(),
+                                  (modes or {}).get(name, "100644"))
+                           for name, text in dict(files).items()})
 
     def base_commit(self, stage, modes=None, remove=()):
         """Add {path: text} (with {path: mode}) to origin/main and start the job branch from it."""
-        for name, text in stage.items():
-            self.stage(self.seed, name, text, (modes or {}).get(name, "100644"))
+        self.stage_all(self.seed, stage, modes)
         for name in remove:
             git(self.seed, "rm", "-q", "--cached", name)
         git(self.seed, "commit", "-q", "-m", "More base")
@@ -1317,7 +1320,8 @@ class GateTest(unittest.TestCase):
             path = repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(text if isinstance(text, bytes) else text.encode())
-            git(repo, "add", name)
+        if files:
+            git(repo, "add", "--", *files)
         git(repo, "commit", "-q", "--allow-empty", "-m", "Upstream")
         return git(repo, "rev-parse", "HEAD")
 
@@ -1327,23 +1331,28 @@ class GateTest(unittest.TestCase):
         The new commit's changelog adds #2, whose applied steps allow New(x) and
         New(y). The base's permission settings are base_perms (JSON, or text).
         """
-        self.upstream = self.dir / "upstream"
-        git(self.dir, "init", "-q", "-b", "main", str(self.upstream))
-        self.configure(self.upstream)
         if old_log is None:
             old_log = changelog(entry(1, applied=[("allow", "Old(a)")]))
         if new_log is None:
             new_log = changelog(entry(2, applied=[("allow", "New(x)"), ("gitignore", "tmp/"),
                                                   ("allow", "New(y)")]),
                                 entry(1, applied=[("allow", "Old(a)")]))
-        self.old_pin = self.upstream_commit({"CHANGELOG.md": old_log} if old_log else {})
-        self.new_pin = self.upstream_commit({"CHANGELOG.md": new_log} if new_log else {})
+        from_template(self, lambda: self.build_upstream(old_log, new_log),
+                      key=("upstream", old_log, new_log))
         if url:
             self.local.write_text(json.dumps({"upstream_url": str(self.upstream)}),
                                   encoding="utf-8")
         if not isinstance(base_perms, (str, bytes)):
             base_perms = json.dumps(base_perms, indent=2) + "\n"
         self.base_commit({PIN: f"{self.old_pin}\n", PERMS: base_perms})
+
+    def build_upstream(self, old_log, new_log):
+        """The upstream repository with the old pin and the new pin on main."""
+        self.upstream = self.dir / "upstream"
+        git(self.dir, "init", "-q", "-b", "main", str(self.upstream))
+        self.configure(self.upstream)
+        self.old_pin = self.upstream_commit({"CHANGELOG.md": old_log} if old_log else {})
+        self.new_pin = self.upstream_commit({"CHANGELOG.md": new_log} if new_log else {})
 
     def settings(self, allow=None, **changes):
         """BASE_PERMS with permissions.allow replaced and top-level keys changed, as text."""

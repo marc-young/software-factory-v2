@@ -30,6 +30,7 @@ import factory_ledger
 import factory_next
 import factory_route
 from tests import test_ledger_create
+from tests.repo_template import from_template
 from tests.test_ledger_create import HOST, git
 from tests.test_ledger_merge import MergeForge
 
@@ -134,7 +135,7 @@ class NextTest(unittest.TestCase):
         self.shipped = self.dir / "config.json"
         self.shipped.write_text(json.dumps(CONFIG), encoding="utf-8")
         self.local = self.dir / "config.local.json"
-        self.make_repos()
+        from_template(self, self.make_repos)
         self.jobs = self.main / "factory" / "jobs"
         self.job_dir = self.jobs / JOB
         self.job_dir.mkdir(parents=True)

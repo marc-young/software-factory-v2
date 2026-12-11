@@ -29,6 +29,7 @@ import factory_forge
 import factory_gate
 import factory_hosts
 import factory_update
+from tests.repo_template import from_template, stage_index
 from tests.test_ledger_create import CONFIG, HOST, git
 
 HOST_FOLDER = ".fake-host"
@@ -118,13 +119,17 @@ class UpdateTest(unittest.TestCase):
         self.shipped = self.dir / "config.json"
         self.shipped.write_text(json.dumps(CONFIG), encoding="utf-8")
         self.local = self.dir / "config.local.json"
+        from_template(self, self.make_repos)
+
+    # ---- fixtures --------------------------------------------------------
+
+    def make_repos(self):
+        """The upstream, a bare origin and the project with origin as its remote."""
         self.upstream = self.make_repo("upstream")
         self.origin = self.dir / "origin.git"
         git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
         self.project = self.make_repo("project")
         git(self.project, "remote", "add", "origin", str(self.origin))
-
-    # ---- fixtures --------------------------------------------------------
 
     def make_repo(self, name):
         repo = self.dir / name
@@ -137,14 +142,9 @@ class UpdateTest(unittest.TestCase):
         files = dict(files or {})
         if manifest is not None:
             files["factory/manifest.txt"] = "".join(f"{entry}\n" for entry in manifest)
-        for name, value in files.items():
-            text, mode = text_and_mode(value)
-            sha = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
-                                 input=text, capture_output=True,
-                                 check=True).stdout.decode().strip()
-            git(repo, "update-index", "--add", "--cacheinfo", f"{mode},{sha},{name}")
-        for name in remove:
-            git(repo, "update-index", "--force-remove", name)
+        stage_index(repo, {name: text_and_mode(value) for name, value in files.items()})
+        if remove:
+            git(repo, "update-index", "--force-remove", "--", *remove)
         git(repo, "commit", "-q", "--allow-empty", "-m", message)
         return git(repo, "rev-parse", "HEAD")
 
@@ -153,6 +153,7 @@ class UpdateTest(unittest.TestCase):
 
     def project_commit(self, files=None, remove=(), message="Project"):
         """Write {path: text or (text, mode)} into the project's tree and commit it."""
+        chmod = {"+x": [], "-x": []}
         for name, value in dict(files or {}).items():
             text, mode = text_and_mode(value)
             path = self.project / name
@@ -160,8 +161,10 @@ class UpdateTest(unittest.TestCase):
             path.write_bytes(text)
             if os.name != "nt":
                 os.chmod(path, 0o755 if mode == "100755" else 0o644)
-            git(self.project, "add", f"--chmod={'+x' if mode == '100755' else '-x'}",
-                "--", name)
+            chmod["+x" if mode == "100755" else "-x"].append(name)
+        for flag, names in chmod.items():
+            if names:
+                git(self.project, "add", f"--chmod={flag}", "--", *names)
         for name in remove:
             git(self.project, "rm", "-q", "--", name)
         git(self.project, "commit", "-q", "--allow-empty", "-m", message)
@@ -1129,11 +1132,12 @@ class UpdateTest(unittest.TestCase):
 
     def test_credentials_never_printed(self):
         self.simple_scenario()
-        code, lines, err = self.run_update("--from", "https://user:s3cret@127.0.0.1:9/x.git")
+        # Port 0 fails at once; a closed port takes seconds to refuse on some systems.
+        code, lines, err = self.run_update("--from", "https://user:s3cret@127.0.0.1:0/x.git")
         self.assertEqual((code, lines), (2, []))
         self.assertNotIn("s3cret", err)
         self.assertNotIn("user:", err)
-        self.assertIn("https://127.0.0.1:9/x.git", err)
+        self.assertIn("https://127.0.0.1:0/x.git", err)
 
     def test_check_body_shows_the_configured_url_without_credentials(self):
         self.simple_scenario()
