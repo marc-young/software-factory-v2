@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "factory" / "bin"))
 
 import factory_config
+from tests.repo_template import from_template, no_maintenance
 from tests.test_ledger_create import git
 
 GOVERNS = "**Governs**:"
@@ -224,24 +225,30 @@ def governs_line(*paths):
 
 
 class FakeRepoTest(unittest.TestCase):
-    """A bare origin, a main checkout cloned from it and a job worktree, all temporary."""
+    """A bare origin, a main checkout cloned from it and a job worktree, all temporary.
+
+    The repositories are built once per class and copied into each test's
+    folder (tests/repo_template.py).
+    """
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name).resolve()
-        self.make_repos()
+        from_template(self, self.make_repos)
         self.job_dir = self.main / "factory" / "jobs" / JOB
 
     def configure(self, repo):
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(repo, "config", key, value)
+        no_maintenance(repo)
 
     def make_repos(self):
         origin = self.dir / "origin.git"
         seed = self.dir / "seed"
         git(self.dir, "init", "-q", "--bare", "-b", BASE, str(origin))
+        no_maintenance(origin)
         git(self.dir, "init", "-q", "-b", BASE, str(seed))
         self.configure(seed)
         self.write(seed, {
