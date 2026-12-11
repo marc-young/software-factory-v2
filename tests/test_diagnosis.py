@@ -4,7 +4,8 @@ Every test builds its project root, configuration, adapter folder and
 diagnoses in a temporary directory. Forge calls go through the real forge
 client with a fake command runner, so the recorded arguments and stdin are
 the ones the forge's command-line client would get; apply runs in temporary
-git repositories. Nothing touches the product's jobs folder, the host's run
+git repositories, built once per class and copied into each test's folder
+(tests/repo_template.py). Nothing touches the product's jobs folder, the host's run
 records or the real forge.
 """
 
@@ -29,6 +30,7 @@ import factory_diagnosis
 import factory_forge
 import factory_health
 import factory_ledger
+from tests.repo_template import from_template, no_maintenance
 
 HOST = "fake-host"
 CONFIG = {
@@ -476,10 +478,17 @@ class ProposeUpstreamTest(DiagnosisTestCase):
 class ApplyTest(DiagnosisTestCase):
     def setUp(self):
         super().setUp()
+        from_template(self, self.make_repos)
+        self.count = 0
+
+    def make_repos(self):
+        """The project repository with the local config and a local rule committed."""
+        self.root = self.dir / "project"
         git(self.dir, "init", "-q", "-b", "main", str(self.root))
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(self.root, "config", key, value)
+        no_maintenance(self.root)
         (self.root / "factory" / "local").mkdir(parents=True)
         self.config_path = self.root / "factory" / "config.local.json"
         put(self.config_path, json.dumps({"gate": {"x": 1, "y": 2}, "s": 1}))
@@ -487,7 +496,6 @@ class ApplyTest(DiagnosisTestCase):
         put(self.root / "README.md", "readme\n")
         git(self.root, "add", "-A")
         git(self.root, "commit", "-q", "-m", "start")
-        self.count = 0
 
     def folder(self):
         """A new folder outside the repository, so each diagnosis keeps the name NAME."""
