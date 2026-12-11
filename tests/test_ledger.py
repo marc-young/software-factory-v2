@@ -29,7 +29,7 @@ sys.path.insert(0, str(BIN_DIR))
 
 import factory_forge
 import factory_ledger
-from tests.repo_template import from_template
+from tests.repo_template import from_template, no_maintenance
 
 HOST = "fake-host"
 CONFIG = {
@@ -160,10 +160,12 @@ class LedgerTest(unittest.TestCase):
         origin = self.dir / "origin.git"
         work = self.dir / "work"
         git(self.dir, "init", "-q", "--bare", "-b", "main", str(origin))
+        no_maintenance(origin)
         git(self.dir, "init", "-q", "-b", "main", str(work))
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(work, "config", key, value)
+        no_maintenance(work)
         (work / "README.md").write_bytes(b"base\n")
         if changelog is not None:
             (work / "CHANGELOG.md").write_bytes(changelog)

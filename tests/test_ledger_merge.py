@@ -27,7 +27,7 @@ import factory_forge
 import factory_gate
 import factory_ledger
 from tests import test_ledger
-from tests.repo_template import from_template
+from tests.repo_template import from_template, no_maintenance
 from tests.test_ledger_create import CONFIG, HOST, git
 
 JOB = "009-merge-me"
@@ -107,12 +107,14 @@ class MergeTest(unittest.TestCase):
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(repo, "config", key, value)
+        no_maintenance(repo)
 
     def make_repos(self):
         """A bare origin, the main checkout, and the workspace at a published commit."""
         self.origin = self.dir / "origin.git"
         self.seed = self.dir / "seed"
         git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        no_maintenance(self.origin)
         git(self.dir, "init", "-q", "-b", "main", str(self.seed))
         self.configure(self.seed)
         for name, text in (("README.md", "base\n"), ("notes.txt", "notes\n"),

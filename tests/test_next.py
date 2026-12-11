@@ -31,7 +31,7 @@ import factory_ledger
 import factory_next
 import factory_route
 from tests import test_ledger_create
-from tests.repo_template import from_template
+from tests.repo_template import from_template, no_maintenance
 from tests.test_ledger_create import HOST, git
 from tests.test_ledger_merge import MergeForge
 
@@ -150,6 +150,7 @@ class NextTest(unittest.TestCase):
         self.origin = self.dir / "origin.git"
         seed = self.dir / "seed"
         git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        no_maintenance(self.origin)
         git(self.dir, "init", "-q", "-b", "main", str(seed))
         self.configure(seed)
         (seed / "README.md").write_bytes(b"base\n")
@@ -174,6 +175,7 @@ class NextTest(unittest.TestCase):
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(repo, "config", key, value)
+        no_maintenance(repo)
 
     def write_record(self, stage, files=None, **fields):
         record = {"id": JOB, "issue": ISSUE, "title": "Next action", "stage": stage,

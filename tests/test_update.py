@@ -33,7 +33,7 @@ import factory_forge
 import factory_gate
 import factory_hosts
 import factory_update
-from tests.repo_template import from_template, stage_index
+from tests.repo_template import from_template, no_maintenance, stage_index
 from tests.test_ledger_create import CONFIG, HOST, git
 
 HOST_FOLDER = ".fake-host"
@@ -72,6 +72,7 @@ def configure(repo):
     for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                        ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
         git(repo, "config", key, value)
+    no_maintenance(repo)
 
 
 class FakeForge:
@@ -134,6 +135,7 @@ class UpdateFixture(unittest.TestCase):
         self.upstream = self.make_repo("upstream")
         self.origin = self.dir / "origin.git"
         git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        no_maintenance(self.origin)
         self.project = self.make_repo("project")
         git(self.project, "remote", "add", "origin", str(self.origin))
 

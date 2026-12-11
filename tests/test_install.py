@@ -28,7 +28,7 @@ BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
 import factory_install
-from tests.repo_template import from_template, stage_index
+from tests.repo_template import from_template, no_maintenance, stage_index
 from tests.test_ledger_create import CONFIG, HOST, git
 
 HOST_FOLDER = ".fake-host"
@@ -60,6 +60,7 @@ def configure(repo):
     for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                        ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
         git(repo, "config", key, value)
+    no_maintenance(repo)
 
 
 def text_and_mode(value):

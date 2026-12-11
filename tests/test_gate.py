@@ -33,7 +33,7 @@ import factory_config
 import factory_gate
 import factory_ledger
 import factory_nudge
-from tests.repo_template import from_template, stage_index
+from tests.repo_template import from_template, no_maintenance, stage_index
 from tests.test_ledger_create import CONFIG, HOST, git
 
 JOB = "007-gate-me"
@@ -75,12 +75,14 @@ class GateFixture(unittest.TestCase):
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
             git(repo, "config", key, value)
+        no_maintenance(repo)
 
     def make_repos(self):
         """A bare origin, the main checkout cloned from it, and the job's workspace."""
         self.origin = self.dir / "origin.git"
         seed = self.dir / "seed"
         git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        no_maintenance(self.origin)
         git(self.dir, "init", "-q", "-b", "main", str(seed))
         self.configure(seed)
         for name, text in (("README.md", "base\n"), ("notes.txt", "notes\n"),

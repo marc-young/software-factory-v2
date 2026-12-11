@@ -2,7 +2,8 @@
 
 Each test gets a copy of a bare origin, a clone of it and a linked worktree,
 built once for the class; the tests check that a copy reaches only its own
-repositories. Everything is in temporary folders.
+repositories and keeps git's automatic maintenance off. Everything is in
+temporary folders.
 """
 
 import sys
@@ -13,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.repo_template import from_template, run_git, stage_index
+from tests.repo_template import from_template, no_maintenance, run_git, stage_index
 from tests.test_ledger_create import git
 
 
@@ -28,11 +29,13 @@ class RepoTemplateTest(unittest.TestCase):
         self.origin = self.dir / "origin.git"
         self.main = self.dir / "main"
         git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        no_maintenance(self.origin)
         git(self.dir, "clone", "-q", "-c", "core.autocrlf=false", str(self.origin),
             str(self.main))
         for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
                            ("commit.gpgsign", "false")):
             git(self.main, "config", key, value)
+        no_maintenance(self.main)
         git(self.main, "commit", "-q", "--allow-empty", "-m", "Base")
         git(self.main, "push", "-q", "origin", "main")
         self.workspace = self.main / ".worktrees" / "job"
@@ -67,6 +70,11 @@ class RepoTemplateTest(unittest.TestCase):
         self.assertEqual(git(template / "origin.git", "for-each-ref", "--format=%(refname)"),
                          "refs/heads/main")
         self.assertFalse((template / "main" / ".worktrees" / "job" / "feature.txt").exists())
+
+    def test_the_copies_run_no_automatic_maintenance(self):
+        for repo in (self.origin, self.main, self.workspace):
+            self.assertEqual(git(repo, "config", "--get", "maintenance.auto"), "false", repo)
+            self.assertEqual(git(repo, "config", "--get", "receive.autogc"), "false", repo)
 
     def test_stage_index_records_paths_and_modes_as_given(self):
         files = {"run.sh": (b"#!/bin/sh\n", "100755"), "a dir/x.txt": (b"x\r\n", "100644"),

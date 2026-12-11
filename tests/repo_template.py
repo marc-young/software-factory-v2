@@ -14,8 +14,9 @@ make_repos must build the same repositories for every test of the class: it
 may read only what setUp sets the same way for every test.
 
 stage_index records many index entries with two git calls instead of two per
-file. Both helpers only save git process starts; the tests check what they
-checked before.
+file. no_maintenance turns off git's automatic maintenance in a fixture
+repository. The helpers only save git process starts; the tests check what
+they checked before.
 """
 
 import sys
@@ -32,6 +33,10 @@ from pathlib import Path
 # The files in which git writes absolute paths: a repository's config, a
 # worktree's .git file and a linked worktree's gitdir file.
 PATH_FILES = ("config", ".git", "gitdir")
+
+# Git starts a maintenance process after commits, fetches and merges, and
+# garbage collection in a repository that receives a push, unless these are off.
+NO_MAINTENANCE = (("maintenance.auto", "false"), ("receive.autogc", "false"))
 
 
 def from_template(test, build, key=()):
@@ -88,6 +93,12 @@ def stage_index(repo, files):
     info = b"".join(f"{mode} {sha}\t".encode() + name.encode() + b"\0"
                     for (name, (_, mode)), sha in zip(files.items(), shas))
     run_git(repo, ["update-index", "--add", "-z", "--index-info"], info)
+
+
+def no_maintenance(repo):
+    """Turn off git's automatic maintenance and garbage collection in repo."""
+    for key, value in NO_MAINTENANCE:
+        run_git(repo, ["config", key, value], None)
 
 
 def run_git(repo, args, data):
