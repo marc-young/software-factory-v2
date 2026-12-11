@@ -123,7 +123,10 @@ class RenderTest(TestCase):
         text = (target / "agents" / "builder.md").read_text(encoding="utf-8")
         notes = (ADAPTER_DIR / "notes" / "builder.md").read_text(encoding="utf-8")
         self.assertTrue(text.endswith("\n\n" + notes))
-        self.assertIn("## Host notes: reading before editing", text)
+        for phrase in ("## Host notes: reading before editing, and waiting", "does not carry over",
+                       "even when it is empty", "run_in_background"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
 
     def test_us1_1_orchestrator_gets_the_spawn_message_and_stop_notes(self):
         # Spec 016 US2: the host terms for carrying out next actions live in the notes.
