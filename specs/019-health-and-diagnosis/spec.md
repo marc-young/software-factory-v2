@@ -43,12 +43,24 @@ Check the PATTERN lines and the JSON.
    failed when the count reaches `health.loop_threshold`, default 5; rows
    without the count are not counted); `gate-fail` (per gated round, charged
    to that round's latest builder run, else `builder/?`); `escapes` (per job,
-   `job/-`, failed when any feedback file exists).
+   `job/-`, failed when any feedback file exists); `reverts` (per job in
+   `merged` with an integer `pr`, `job/-`, timed by the job's start, failed
+   when a commit on `origin/<base_branch>` has a line starting
+   `This reverts commit <sha>` and `<sha>` resolves to the job's merge commit:
+   subject `Merge pull request #<pr> from <owner>/<branch>` with the job's
+   `pr` and `branch`, or a subject ending `(#<pr>)` with the job's `pr`; a job
+   reverted more than once is one failure). **Given** a revert of a commit
+   that is no window job's merge commit (for example a plain commit with no
+   PR reference), **Then** it counts for no job.
 5. **Given** a bad threshold in config (`window`, `min_count`, `min_jobs`,
    `max_open_proposals` or `loop_threshold` not a positive integer), an
    unreadable agent-run log, or an unknown argument, **Then** it fails cleanly.
-6. **Given** plain health, **Then** it reads files only and never calls the
-   forge. It finds merged fixes from the job folders, the same way the
+6. **Given** plain health or `--json`, **Then** it reads files and, only when
+   a window job in `merged` has an integer `pr`, the local
+   `origin/<base_branch>` history (git, no fetch), and never calls the forge.
+   When that history can't be read (`base_branch` missing,
+   `origin/<base_branch>` not resolving, or git failing) while such a job
+   needs it, it fails cleanly. It finds merged fixes from the job folders, the same way the
    dashboard's Mitigations table does (017). An unreadable or incomplete job
    folder records no fix.
 7. **Given** a pattern with a merged fix, a job (in the window or not) in

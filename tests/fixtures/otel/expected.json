@@ -1,0 +1,496 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "software-factory"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "software-factory"
+          },
+          "schemaUrl": "https://opentelemetry.io/schemas/1.37.0",
+          "spans": [
+            {
+              "traceId": "12c33396a69126b9ddcffbba4555f465",
+              "spanId": "87ca8d4f14c76db5",
+              "name": "job 042-export-the-widgets",
+              "kind": 1,
+              "startTimeUnixNano": "1796115600000000000",
+              "endTimeUnixNano": "1796121000000000000",
+              "attributes": [
+                {
+                  "key": "factory.job.id",
+                  "value": {
+                    "stringValue": "042-export-the-widgets"
+                  }
+                },
+                {
+                  "key": "factory.job.stage",
+                  "value": {
+                    "stringValue": "review"
+                  }
+                }
+              ]
+            },
+            {
+              "traceId": "12c33396a69126b9ddcffbba4555f465",
+              "spanId": "b74e6fa3dd4806ba",
+              "parentSpanId": "87ca8d4f14c76db5",
+              "name": "round 1",
+              "kind": 1,
+              "startTimeUnixNano": "1796116200000000000",
+              "endTimeUnixNano": "1796118000000000000",
+              "attributes": [
+                {
+                  "key": "factory.round",
+                  "value": {
+                    "intValue": "1"
+                  }
+                },
+                {
+                  "key": "factory.gate",
+                  "value": {
+                    "stringValue": "FAIL"
+                  }
+                }
+              ]
+            },
+            {
+              "traceId": "12c33396a69126b9ddcffbba4555f465",
+              "spanId": "1af6dc4e39ca6ccb",
+              "parentSpanId": "b74e6fa3dd4806ba",
+              "name": "invoke_agent builder",
+              "kind": 1,
+              "startTimeUnixNano": "1796116260123456789",
+              "endTimeUnixNano": "1796117100000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "invoke_agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.provider.name",
+                  "value": {
+                    "stringValue": "neutral-provider"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.name",
+                  "value": {
+                    "stringValue": "builder"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.id",
+                  "value": {
+                    "stringValue": "run-builder-1"
+                  }
+                },
+                {
+                  "key": "gen_ai.request.model",
+                  "value": {
+                    "stringValue": "nh-large-1"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.input_tokens",
+                  "value": {
+                    "intValue": "2090100"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.output_tokens",
+                  "value": {
+                    "intValue": "30000"
+                  }
+                },
+                {
+                  "key": "factory.usage.input",
+                  "value": {
+                    "intValue": "100"
+                  }
+                },
+                {
+                  "key": "factory.usage.output",
+                  "value": {
+                    "intValue": "30000"
+                  }
+                },
+                {
+                  "key": "factory.usage.cache_write_5m",
+                  "value": {
+                    "intValue": "90000"
+                  }
+                },
+                {
+                  "key": "factory.usage.cache_write_1h",
+                  "value": {
+                    "intValue": "0"
+                  }
+                },
+                {
+                  "key": "factory.usage.cache_read",
+                  "value": {
+                    "intValue": "2000000"
+                  }
+                },
+                {
+                  "key": "factory.round",
+                  "value": {
+                    "intValue": "1"
+                  }
+                },
+                {
+                  "key": "factory.cost_usd",
+                  "value": {
+                    "doubleValue": 3.0
+                  }
+                },
+                {
+                  "key": "factory.turns",
+                  "value": {
+                    "intValue": "60"
+                  }
+                },
+                {
+                  "key": "factory.tool_calls",
+                  "value": {
+                    "intValue": "80"
+                  }
+                },
+                {
+                  "key": "factory.machine_seconds",
+                  "value": {
+                    "doubleValue": 839.9
+                  }
+                },
+                {
+                  "key": "factory.end_kind",
+                  "value": {
+                    "stringValue": "limit"
+                  }
+                }
+              ],
+              "status": {
+                "code": 2,
+                "message": "limit"
+              }
+            },
+            {
+              "traceId": "12c33396a69126b9ddcffbba4555f465",
+              "spanId": "39fec3d457c810c9",
+              "parentSpanId": "b74e6fa3dd4806ba",
+              "name": "invoke_agent builder",
+              "kind": 1,
+              "startTimeUnixNano": "1796117160000000000",
+              "endTimeUnixNano": "1796117970500000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "invoke_agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.provider.name",
+                  "value": {
+                    "stringValue": "neutral-provider"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.name",
+                  "value": {
+                    "stringValue": "builder"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.id",
+                  "value": {
+                    "stringValue": "run-builder-2"
+                  }
+                },
+                {
+                  "key": "gen_ai.request.model",
+                  "value": {
+                    "stringValue": "nh-large-1"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.input_tokens",
+                  "value": {
+                    "intValue": "940050"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.output_tokens",
+                  "value": {
+                    "intValue": "12000"
+                  }
+                },
+                {
+                  "key": "factory.usage.input",
+                  "value": {
+                    "intValue": "50"
+                  }
+                },
+                {
+                  "key": "factory.usage.output",
+                  "value": {
+                    "intValue": "12000"
+                  }
+                },
+                {
+                  "key": "factory.usage.cache_write_5m",
+                  "value": {
+                    "intValue": "40000"
+                  }
+                },
+                {
+                  "key": "factory.usage.cache_write_1h",
+                  "value": {
+                    "intValue": "0"
+                  }
+                },
+                {
+                  "key": "factory.usage.cache_read",
+                  "value": {
+                    "intValue": "900000"
+                  }
+                },
+                {
+                  "key": "factory.round",
+                  "value": {
+                    "intValue": "1"
+                  }
+                },
+                {
+                  "key": "factory.cost_usd",
+                  "value": {
+                    "doubleValue": 1.5
+                  }
+                },
+                {
+                  "key": "factory.turns",
+                  "value": {
+                    "intValue": "30"
+                  }
+                },
+                {
+                  "key": "factory.tool_calls",
+                  "value": {
+                    "intValue": "40"
+                  }
+                },
+                {
+                  "key": "factory.machine_seconds",
+                  "value": {
+                    "doubleValue": 810.5
+                  }
+                },
+                {
+                  "key": "factory.end_kind",
+                  "value": {
+                    "stringValue": "handback"
+                  }
+                }
+              ]
+            },
+            {
+              "traceId": "12c33396a69126b9ddcffbba4555f465",
+              "spanId": "87dd3c1a619371e4",
+              "parentSpanId": "87ca8d4f14c76db5",
+              "name": "round 2",
+              "kind": 1,
+              "startTimeUnixNano": "1796118300000000000",
+              "endTimeUnixNano": "1796121000000000000",
+              "attributes": [
+                {
+                  "key": "factory.round",
+                  "value": {
+                    "intValue": "2"
+                  }
+                }
+              ]
+            },
+            {
+              "traceId": "12c33396a69126b9ddcffbba4555f465",
+              "spanId": "92dde6fecad12dc7",
+              "parentSpanId": "87dd3c1a619371e4",
+              "name": "invoke_agent reviewer-code",
+              "kind": 1,
+              "startTimeUnixNano": "1796119200000000000",
+              "endTimeUnixNano": "1796120400000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "invoke_agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.provider.name",
+                  "value": {
+                    "stringValue": "neutral-provider"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.name",
+                  "value": {
+                    "stringValue": "reviewer-code"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.id",
+                  "value": {
+                    "stringValue": "run-reviewer-code-1"
+                  }
+                },
+                {
+                  "key": "factory.round",
+                  "value": {
+                    "intValue": "2"
+                  }
+                },
+                {
+                  "key": "factory.tool_calls",
+                  "value": {
+                    "intValue": "15"
+                  }
+                },
+                {
+                  "key": "factory.end_kind",
+                  "value": {
+                    "stringValue": "handback"
+                  }
+                }
+              ]
+            },
+            {
+              "traceId": "12c33396a69126b9ddcffbba4555f465",
+              "spanId": "0fbc8f4631ff6978",
+              "parentSpanId": "87ca8d4f14c76db5",
+              "name": "invoke_agent intake",
+              "kind": 1,
+              "startTimeUnixNano": "1796115630250000000",
+              "endTimeUnixNano": "1796115850500000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "invoke_agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.provider.name",
+                  "value": {
+                    "stringValue": "neutral-provider"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.name",
+                  "value": {
+                    "stringValue": "intake"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.id",
+                  "value": {
+                    "stringValue": "run-intake-1"
+                  }
+                },
+                {
+                  "key": "gen_ai.request.model",
+                  "value": {
+                    "stringValue": "nh-large-1"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.input_tokens",
+                  "value": {
+                    "intValue": "250020"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.output_tokens",
+                  "value": {
+                    "intValue": "4000"
+                  }
+                },
+                {
+                  "key": "factory.usage.input",
+                  "value": {
+                    "intValue": "20"
+                  }
+                },
+                {
+                  "key": "factory.usage.output",
+                  "value": {
+                    "intValue": "4000"
+                  }
+                },
+                {
+                  "key": "factory.usage.cache_write_5m",
+                  "value": {
+                    "intValue": "50000"
+                  }
+                },
+                {
+                  "key": "factory.usage.cache_write_1h",
+                  "value": {
+                    "intValue": "0"
+                  }
+                },
+                {
+                  "key": "factory.usage.cache_read",
+                  "value": {
+                    "intValue": "200000"
+                  }
+                },
+                {
+                  "key": "factory.cost_usd",
+                  "value": {
+                    "doubleValue": 0.41
+                  }
+                },
+                {
+                  "key": "factory.turns",
+                  "value": {
+                    "intValue": "9"
+                  }
+                },
+                {
+                  "key": "factory.tool_calls",
+                  "value": {
+                    "intValue": "12"
+                  }
+                },
+                {
+                  "key": "factory.machine_seconds",
+                  "value": {
+                    "doubleValue": 220.25
+                  }
+                },
+                {
+                  "key": "factory.end_kind",
+                  "value": {
+                    "stringValue": "handback"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

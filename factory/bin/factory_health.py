@@ -6,8 +6,9 @@ PATTERN line for each row with at least `min_count` failures in at least
 `min_jobs` jobs, or HEALTH: OK. A row whose pattern has a merged fix (a merged
 job whose issue body holds the pattern's marker) counts only the activity that
 started after that fix job ended; --all ignores fixes. Plain health and --json
-read files only: never the forge, git or the host's run records. Health writes
-nothing.
+read files and, for the `reverts` kind, the local origin/<base_branch> git
+history (only when a merged window job has a PR; no fetch): never the forge or
+the host's run records. Health writes nothing.
 
 --diagnose (User Story 2) prints, for each flagged row, a `DIAGNOSE <name>
 <path>` line and the diagnostician's prompt line, or one `SKIP` line when the
@@ -41,6 +42,7 @@ import factory_config
 import factory_forge
 import factory_hosts
 import factory_ledger
+import factory_update
 
 TOOL = "factory_health"
 DEFAULTS = {"window": 30, "min_count": 3, "min_jobs": 2, "max_open_proposals": 2,
@@ -54,7 +56,10 @@ NO_BUILDER = "builder/?"
 ESCAPE_WHO = "job/-"
 # The kinds of 019 US1.4, in its order; the dashboard's pattern-kinds block must equal it.
 KINDS = ("no-result", "abnormal-end", "verdict-mismatch", "denials", "tool-errors",
-         "looked-at-nothing", "loop", "gate-fail", "escapes")
+         "looked-at-nothing", "loop", "gate-fail", "escapes", "reverts")
+REVERT_LINE = re.compile(r"This reverts commit ([0-9a-fA-F]{7,40})(?![0-9a-fA-F])")
+MERGE_SUBJECT = re.compile(r"Merge pull request #(\d+) from [^/\s]+/(\S+)")
+SQUASH_SUBJECT = re.compile(r"\(#(\d+)\)$")
 BODY = "## Body"
 COMMENTS = "## Comments"
 TIME = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(?:(Z)|([+-]\d{2}):?(\d{2}))$")
@@ -248,6 +253,81 @@ def read_window(folders):
     return window
 
 
+# ---- reverts -----------------------------------------------------------------
+
+def merged_with_pr(window):
+    """(job id, record) for each window job in merged whose record has an integer pr."""
+    found = []
+    for folder, _ in window:
+        record = job_record(folder)
+        if record is not None and record.get("stage") == "merged" \
+                and factory_ledger.is_int(record.get("pr")):
+            found.append((folder.name, record))
+    return found
+
+
+def git_text(root, *args):
+    """git's standard output in root; a failure to run or a non-zero exit is a HealthError."""
+    try:
+        code, stdout = factory_update.git(root, *args, check=False)
+    except factory_update.UpdateError as e:
+        raise HealthError(str(e)) from None
+    if code != 0:
+        raise HealthError(f"git {args[0]} failed (exit {code})")
+    return stdout.decode("utf-8", "replace")
+
+
+def resolve(root, name):
+    try:
+        return factory_update.resolve(root, name)
+    except factory_update.UpdateError as e:
+        raise HealthError(str(e)) from None
+
+
+def reverted_subjects(root, config):
+    """The subject of every commit that a commit on origin/<base_branch> reverts."""
+    base = config.get("base_branch")
+    if not isinstance(base, str) or not base:
+        raise HealthError(f"base_branch must be a branch name, found "
+                          f"{factory_config.quote(base)}")
+    tip = resolve(root, f"refs/remotes/origin/{base}")
+    if tip is None:
+        raise HealthError(one_line(f"origin/{base} does not resolve in {Path(root).as_posix()}"))
+    shas = []
+    for message in git_text(root, "log", "--format=%B%x00", tip).split("\0"):
+        for line in message.splitlines():
+            match = REVERT_LINE.match(line)
+            if match:
+                shas.append(match.group(1))
+    subjects = set()
+    for sha in dict.fromkeys(shas):
+        full = resolve(root, sha)
+        if full is not None:
+            subjects.add(git_text(root, "log", "-1", "--format=%s", full).strip())
+    return subjects
+
+
+def belongs(subject, pr, branch):
+    """Whether a commit subject is the merge or squash commit of the job's PR."""
+    merge = MERGE_SUBJECT.fullmatch(subject)
+    if merge and int(merge.group(1)) == pr and merge.group(2) == branch:
+        return True
+    squash = SQUASH_SUBJECT.search(subject)
+    return squash is not None and int(squash.group(1)) == pr
+
+
+def revert_events(window, root, config):
+    """One `reverts` event per merged window job with a PR; git runs only when one exists."""
+    jobs = merged_with_pr(window)
+    if not jobs:
+        return []
+    subjects = reverted_subjects(root, config)
+    return [Event(ESCAPE_WHO, "reverts", job_id,
+                  any(belongs(s, record["pr"], record.get("branch")) for s in subjects),
+                  parse_time(record.get("started_at")))
+            for job_id, record in jobs]
+
+
 # ---- merged fixes ------------------------------------------------------------
 
 @dataclass
@@ -396,6 +476,7 @@ def report(jobs_dir, config, adapter, last, use_fixes, env):
     events = []
     for folder, rows in window:
         events += job_events(folder, rows, adapter, limits["loop_threshold"])
+    events += revert_events(window, Path(os.path.abspath(jobs_dir)).parent.parent, config)
     fixes = merged_fixes(jobs_dir) if use_fixes else []
     location = factory_hosts.run_records_location(adapter, jobs_dir.parent.parent, env)
     return {

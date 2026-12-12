@@ -1,0 +1,7 @@
+{"time": "2026-12-01T09:00:00Z", "kind": "created", "job": "042-export-the-widgets", "round": null, "issue": 42}
+{"time": "2026-12-01T09:05:00Z", "kind": "move", "job": "042-export-the-widgets", "round": null, "from": "intake", "to": "spec", "cause": "move"}
+{"time": "2026-12-01T09:10:00Z", "kind": "move", "job": "042-export-the-widgets", "round": 1, "from": "spec", "to": "build", "cause": "move"}
+{"time": "2026-12-01T09:40:00Z", "kind": "move", "job": "042-export-the-widgets", "round": 1, "from": "build", "to": "gate", "cause": "move"}
+{"time": "2026-12-01T09:45:00Z", "kind": "move", "job": "042-export-the-widgets", "round": 2, "from": "gate", "to": "build", "cause": "move"}
+{"time": "not a time", "kind": "refused", "job": "042-export-the-widgets", "round": 3, "operation": "move", "to": "merging", "error": "not a legal move"}
+{"time": "2026-12-01T10:30:00Z", "kind": "move", "job": "042-export-the-widgets", "round": 2, "from": "gate", "to": "review", "cause": "move"}

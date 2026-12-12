@@ -10,6 +10,7 @@
   "max_concurrent_subagents": 10,
   "short_name": "^claude-([^-]+)",
   "usage_categories":["input", "output", "cache_write_5m", "cache_write_1h", "cache_read"],
+  "genai_provider": "anthropic",
   "tool_classes": {
     "Read": "read",
     "Grep": "search",
