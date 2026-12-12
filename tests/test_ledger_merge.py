@@ -198,7 +198,7 @@ class MergeTest(unittest.TestCase):
 
     def job_files(self):
         return sorted(p.relative_to(self.job_dir).as_posix() for p in self.job_dir.rglob("*")
-                      if p.name != factory_ledger.LOCK)
+                      if p.name not in (factory_ledger.LOCK, factory_ledger.EVENTS))
 
     def section(self, text, heading):
         lines = text.split("\n")

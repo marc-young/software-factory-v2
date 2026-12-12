@@ -103,9 +103,9 @@ class FeedbackRejectTest(unittest.TestCase):
         return json.loads(self.record_bytes(job))
 
     def files(self, job=JOB):
-        """The job folder's files, without the lock file every command may create."""
+        """The job folder's files, without the lock file and the event log."""
         return sorted(p.name for p in (self.jobs / job).iterdir()
-                      if p.name != factory_ledger.LOCK)
+                      if p.name not in (factory_ledger.LOCK, factory_ledger.EVENTS))
 
     def run_main(self, *argv, data=b""):
         out, err = io.StringIO(), io.StringIO()

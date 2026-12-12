@@ -25,6 +25,18 @@ review-<reviewer>.md. Record-routing (a function the Router calls, no
 subcommand) saves a job's routed reviewers, only while the job is in intake
 and intake.md says DECISION: ACCEPT.
 
+The event log (002 FR-016) is <job folder>/events.jsonl, one JSON object per
+line, only ever appended to, under the job's lock. Each event has time, kind,
+job and round (null below 1), then its kind's keys: created (issue), after a
+create's save; move (from, to, cause: move, queue, feedback, reject or merge;
+gate on a move out of gate, reason on a move to a waiting stage, pr on a move
+to merged), after a move's save and before its forge writes; refused
+(operation, from, to, reason: the printed line) for a refused move, queue,
+feedback, reject or merge. A failed created or move append only adds a
+warning line; a failed refused append adds nothing. read_events() skips a
+line that isn't a JSON object, with one warning naming the line. A job
+without a log is valid.
+
 A sync also runs the project's optional metrics script, factory/metrics.sh in
 the main checkout (spec 009), before it takes the job's lock: bash from PATH
 runs it with the main checkout as its working directory and the absolute job
@@ -217,6 +229,7 @@ TOOL = "factory_ledger"
 JOBS_DIR = factory_config.FACTORY_DIR / "jobs"
 RECORD = "job.json"
 LOCK = "job.lock"
+EVENTS = "events.jsonl"
 
 STAGES = (
     "intake", "needs-info", "spec", "build", "gate", "review", "approve",
@@ -267,9 +280,11 @@ class Refusal(Exception):
     """A refused move. Its message is the one line to print.
 
     A failed git command also carries git's own one-line error as detail.
+    logged is set once the refusal's event is in the job's event log.
     """
 
     detail = ""
+    logged = False
 
 
 class UsageError(Exception):
@@ -278,6 +293,14 @@ class UsageError(Exception):
 
 def one_line(text):
     return factory_config.one_line(text)
+
+
+def refusal_line(error):
+    """The one line a command prints for a refusal: the message, after the tool name."""
+    message = str(error)
+    if not message.startswith(f"{TOOL}: "):
+        message = f"{TOOL}: {message}"
+    return one_line(message)
 
 
 def is_legal(current, to):
@@ -497,6 +520,71 @@ def report_section(text, heading):
     return ""
 
 
+# ---- event log -------------------------------------------------------------
+
+def append_event(job_dir, kind, record, fields):
+    """Append one event, its kind's fields after the common keys, to the job's events.jsonl.
+
+    The caller holds the job's lock; round comes from the record.
+
+    The file is only ever opened for appending. When it doesn't end with a
+    newline, one is written first, so the event starts its own line. Raise
+    OSError when the append fails.
+    """
+    job_dir = Path(job_dir)
+    event = {"time": utc_now(), "kind": kind, "job": job_dir.name,
+             "round": round_number(record), **fields}
+    line = (json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8")
+    with open(job_dir / EVENTS, "a+b") as f:
+        if f.seek(0, os.SEEK_END) > 0:
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":
+                line = b"\n" + line
+        f.write(line)
+
+
+def log_refusal(job_dir, operation, record, to, error):
+    """Append a refused event under the held lock; a failed append adds nothing.
+
+    record is the job's record, or None when it can't be read.
+    """
+    record = record if isinstance(record, dict) else {}
+    with contextlib.suppress(OSError):
+        append_event(job_dir, "refused", record,
+                     {"operation": operation, "from": record.get("stage"), "to": to,
+                      "reason": refusal_line(error)})
+    error.logged = True
+
+
+def read_events(job_dir):
+    """The job's events and one warning per skipped line: (events, warnings).
+
+    A line that isn't UTF-8 JSON or not a JSON object is skipped with a
+    warning naming the file and the line number; an empty line is skipped
+    silently. A missing file has no events.
+    """
+    path = Path(job_dir) / EVENTS
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return [], []
+    except OSError as e:
+        return [], [one_line(f"{path}: cannot read: {e.strerror or e}")]
+    events, warnings = [], []
+    for number, raw in enumerate(data.split(b"\n"), 1):
+        if not raw.strip():
+            continue
+        try:
+            event = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            event = None
+        if not isinstance(event, dict):
+            warnings.append(f"{path}: line {number} is not a JSON object; skipped")
+            continue
+        events.append(event)
+    return events, warnings
+
+
 # ---- git -------------------------------------------------------------------
 
 def git(workspace, *args, check=True):
@@ -593,6 +681,9 @@ class Move:
         self.intake = ""
         self.rejection = ""
         self.effects = []
+        # For the move event: the round the move leaves, and the ## Why it wrote.
+        self.from_round = round_number(record)
+        self.escalation = None
         # Set by the merge command (spec 007): its moves, and an escalation's reason.
         self.by_merge = False
         self.why = None
@@ -679,6 +770,7 @@ class Move:
         # Every check has passed: from here on the move only writes.
         if self.to == "needs-human" and escalation is not None:
             write_text(self.job_dir / DECISION, f"ESCALATE\n\n## Why\n{escalation}\n")
+            self.escalation = escalation
         if fetched is not None:
             self.keep_intake()
             write_text(self.job_dir / SNAPSHOT, snapshot(*fetched))
@@ -784,6 +876,30 @@ class Move:
             return None
         what = "; couldn't ".join(failed)
         return one_line(f"{self.id}: moved to {self.to}, but couldn't {what}; do it by hand")
+
+    def log_move(self, cause):
+        """Append the saved move's event, after the save. Never raises.
+
+        Return None, or the one warning line when the append failed.
+        """
+        fields = {"from": self.stage, "to": self.to, "cause": cause}
+        if self.stage == "gate":
+            try:
+                found = gate_verdict(self.job_dir, self.from_round)
+            except Refusal:
+                found = ""
+            fields["gate"] = (found.split() or [None])[0]
+        if self.to in WAITING:
+            fields["reason"] = self.escalation
+        if self.to == "merged":
+            pr = self.record.get("pr")
+            fields["pr"] = pr if is_int(pr) else None
+        try:
+            append_event(self.job_dir, "move", self.record, fields)
+        except OSError as e:
+            return one_line(f"{self.id}: moved to {self.to}, but couldn't append to {EVENTS}: "
+                            f"{e.strerror or e}")
+        return None
 
     # ---- needs-info -> intake (002 FR-004) ------------------------------------
 
@@ -1189,34 +1305,50 @@ class Move:
         self.record["branch"] = self.branch
 
 
-def move(jobs_dir, job, to, config, forge, project_root=None):
+def move(jobs_dir, job, to, config, forge, project_root=None, cause="move"):
     """Move a job under its lock, or raise Refusal.
 
-    Checks and evidence, then the local writes, then the save, then the forge
-    writes (still under the lock), then the terminal cleanup. Return the job
+    Checks and evidence, then the local writes, then the save, then the move
+    event (cause), then the forge writes (still under the lock), then the
+    terminal cleanup. Return the job
     id, the saved record, the forge writes' warning and the cleanup's warning
     (each None when there is none). A failed forge write never undoes the move.
     """
     jobs_dir = Path(jobs_dir)
     project_root = jobs_dir.parent.parent if project_root is None else project_root
     job_dir = find_job(jobs_dir, job)
-    record, failed, warning = make_move(job_dir, to, config, forge, project_root)
+    record, failed, warning = make_move(job_dir, to, config, forge, project_root, cause=cause)
     return job_dir.name, record, failed, warning
 
 
-def make_move(job_dir, to, config, forge, project_root, by_merge=False, why=None):
+def make_move(job_dir, to, config, forge, project_root, by_merge=False, why=None,
+              cause="move"):
     """move() for a found job folder. by_merge and why are the merge command's evidence.
 
-    Return the saved record, the forge writes' warning and the cleanup's warning.
+    The event log gets a move event after the save, with cause, or a refused
+    event with cause as the operation. Return the saved record, the forge
+    writes' warning (with a failed event append's, joined by "; ") and the
+    cleanup's warning.
     """
     with job_lock(job_dir):
-        step = Move(job_dir, read_record(job_dir), to, config, forge, project_root)
-        step.by_merge, step.why = by_merge, why
-        record = step.run()
-        save_record(job_dir, record)
-        failed = step.make_effects()
+        before = None
+        try:
+            before = read_record(job_dir)
+            step = Move(job_dir, dict(before), to, config, forge, project_root)
+            step.by_merge, step.why = by_merge, why
+            record = step.run()
+            save_record(job_dir, record)
+        except Refusal as e:
+            log_refusal(job_dir, cause, before, to, e)
+            raise
+        failed = join_warnings(step.log_move(cause), step.make_effects())
     warning = cleanup(project_root, job_dir.name) if record["stage"] in TERMINAL else None
     return record, failed, warning
+
+
+def join_warnings(*warnings):
+    """The warning lines that are not None, joined by "; ", or None."""
+    return "; ".join(w for w in warnings if w) or None
 
 
 def operator_move(jobs_dir, job, to, data, config, forge, project_root=None):
@@ -1224,35 +1356,43 @@ def operator_move(jobs_dir, job, to, data, config, forge, project_root=None):
 
     Under the job's lock: check the stage, the operator's text and the
     operator, write the feedback or rejection file, then make the move as
-    move() does. A refused move puts the file back as it was. Return the job
+    move() does, logged with the cause feedback or reject. A refused move puts
+    the file back as it was, then logs the refusal. Return the job
     id, the file's name, the saved record, the forge writes' warning and the
     cleanup's warning.
     """
     jobs_dir = Path(jobs_dir)
     project_root = jobs_dir.parent.parent if project_root is None else project_root
     job_dir = find_job(jobs_dir, job)
+    cause = "feedback" if to == "build" else "reject"
     with job_lock(job_dir):
-        step = Move(job_dir, read_record(job_dir), to, config, forge, project_root)
-        name, text = step.operator_file(data)
-        path = job_dir / name
+        before = None
         try:
-            previous = path.read_bytes()
-        except FileNotFoundError:
-            previous = None
-        except OSError as e:
-            step.refuse(f"{path}: cannot read: {e.strerror or e}")
-        try:
-            write_text(path, text)
-            record = step.run()
-            save_record(job_dir, record)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                if previous is None:
-                    path.unlink()
-                else:
-                    path.write_bytes(previous)
+            before = read_record(job_dir)
+            step = Move(job_dir, dict(before), to, config, forge, project_root)
+            name, text = step.operator_file(data)
+            path = job_dir / name
+            try:
+                previous = path.read_bytes()
+            except FileNotFoundError:
+                previous = None
+            except OSError as e:
+                step.refuse(f"{path}: cannot read: {e.strerror or e}")
+            try:
+                write_text(path, text)
+                record = step.run()
+                save_record(job_dir, record)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    if previous is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(previous)
+                raise
+        except Refusal as e:
+            log_refusal(job_dir, cause, before, to, e)
             raise
-        failed = step.make_effects()
+        failed = join_warnings(step.log_move(cause), step.make_effects())
     warning = cleanup(project_root, job_dir.name) if record["stage"] in TERMINAL else None
     return job_dir.name, name, record, failed, warning
 
@@ -1578,13 +1718,29 @@ def merge(jobs_dir, job, config, forge, hosts_dir, project_root=None, env=None):
     """The merge command (spec 007): merge an approved job's PR through the forge.
 
     Return (job id, the line to print, [warning lines]); raise Refusal before
-    the job enters merging. Each stage change is a locked move; the lock is
-    not held while the checks run.
+    the job enters merging. Each stage change is a locked move, logged with
+    the cause merge; the lock is not held while the checks run. A refusal of
+    merge's own (not a refused move, which is logged already) is logged too.
     """
     jobs_dir = Path(jobs_dir)
     project_root = jobs_dir.parent.parent if project_root is None else project_root
     env = os.environ if env is None else env
     job_dir = find_job(jobs_dir, job)
+    try:
+        return merge_job(job_dir, config, forge, hosts_dir, project_root, env)
+    except Refusal as e:
+        if not e.logged:
+            with contextlib.suppress(OSError), job_lock(job_dir):
+                try:
+                    record = read_record(job_dir)
+                except Refusal:
+                    record = None
+                log_refusal(job_dir, "merge", record, None, e)
+        raise
+
+
+def merge_job(job_dir, config, forge, hosts_dir, project_root, env):
+    """merge() for a found job folder."""
     job_id = job_dir.name
     record = read_record(job_dir)
     pr, method, current, workspace = merge_settings(job_dir, record, config, project_root)
@@ -1592,7 +1748,8 @@ def merge(jobs_dir, job, config, forge, hosts_dir, project_root=None, env=None):
     warnings = []
 
     def step(to, why=None):
-        _, failed, warning = make_move(job_dir, to, config, forge, project_root, True, why)
+        _, failed, warning = make_move(job_dir, to, config, forge, project_root, True, why,
+                                       cause="merge")
         warnings.extend(w for w in (failed, warning) if w)
 
     try:
@@ -1632,10 +1789,7 @@ def run_merge(jobs_dir, job, shipped_path, local_path, hosts_dir, forge, out, er
         print(one_line(f"{TOOL}: {e}"), file=err)
         return 2
     except (Refusal, factory_config.ConfigError) as e:
-        message = str(e)
-        if not message.startswith(f"{TOOL}: "):
-            message = f"{TOOL}: {message}"
-        print(one_line(message), file=err)
+        print(refusal_line(e), file=err)
         return 1
     except Exception as e:  # constitution XII: one line, never a stack trace
         print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
@@ -1842,7 +1996,11 @@ class Creation:
 
 
 def create(jobs_dir, number, config, forge, project_root=None):
-    """Create the job for an issue. Return (id, saved record), or raise Refusal."""
+    """Create the job for an issue, or raise Refusal.
+
+    After the save, the event log gets a created event. Return (id, saved
+    record, warning), the warning None unless that append failed.
+    """
     jobs_dir = Path(jobs_dir)
     project_root = jobs_dir.parent.parent if project_root is None else project_root
     concurrency, max_rounds, base, queue = create_settings(config)
@@ -1895,7 +2053,14 @@ def create(jobs_dir, number, config, forge, project_root=None):
     except BaseException:
         creation.roll_back()
         raise
-    return job_id, record
+    warning = None
+    try:
+        with job_lock(creation.job_dir):
+            append_event(creation.job_dir, "created", record, {"issue": number})
+    except OSError as e:
+        warning = one_line(f"{job_id}: created, but couldn't append to {EVENTS}: "
+                           f"{e.strerror or e}")
+    return job_id, record, warning
 
 
 # ---- queue -----------------------------------------------------------------
@@ -1953,7 +2118,7 @@ def merged_pre_pass(jobs_dir, project_root, config, forge, err):
         try:
             # The sweep below retries the move's cleanup and prints its warning.
             _, _, failed, _ = move(jobs_dir, folder.name, "merged", config, forge,
-                                   project_root)
+                                   project_root, cause="queue")
         except (Refusal, UsageError) as e:
             print(one_line(f"{TOOL}: {e}"), file=err)
             continue
@@ -3315,8 +3480,8 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         )
         forge = factory_forge.Forge() if forge is None else forge
         if args.command == "create":
-            job_id, record = create(JOBS_DIR if jobs_dir is None else jobs_dir,
-                                    int(args.issue), config, forge)
+            job_id, record, failed = create(JOBS_DIR if jobs_dir is None else jobs_dir,
+                                            int(args.issue), config, forge)
         elif args.command == "queue":
             rows = queue(JOBS_DIR if jobs_dir is None else jobs_dir, config, forge, err)
         elif args.command in ("feedback", "reject"):
@@ -3338,10 +3503,7 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         print(one_line(f"{TOOL}: {e}"), file=err)
         return 2
     except (Refusal, factory_config.ConfigError) as e:
-        message = str(e)
-        if not message.startswith(f"{TOOL}: "):
-            message = f"{TOOL}: {message}"
-        print(one_line(message), file=err)
+        print(refusal_line(e), file=err)
         return 1
     except Exception as e:  # constitution XII: one line, never a stack trace
         print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
