@@ -191,6 +191,23 @@ to needs-human and prints "<id>: needs-human: <reason>". The job lock is held
 only during each move, never while the checks run. The plain move command
 refuses -> merging and merging -> needs-human: they need merge's evidence.
 
+The run-start and run-end commands (spec 008 User Story 5) bracket each
+/factory run with a run summary, factory/logs/runs/<run id>.json, outside every
+job folder. run-start takes the run id from the UTC time (YYYYMMDD-HHMMSS,
+then -2, -3, ... when taken), writes the summary with id and start set and
+every other key (end, usage, cost_usd, turns, peak_context, note) null, and
+prints "RUN <id>"; it needs no configuration, forge or git. run-end sets end,
+asks the active adapter for the orchestrator session holding the "RUN <id>"
+tool result and sums its agent messages with a model timed within [start,
+end]: usage per declared category, turns, peak_context (the largest input-side
+sum of one message, every category but output) and cost_usd, priced like
+agent-run rows. A missing price keeps the counts with a null cost and the
+price error as note; no run records, no record, a warning or a raising read
+give null counts and a one-line note. It rewrites the summary and prints
+"RUN <id>: cost <c> USD, peak context <p> tokens" (n/a when null). Neither
+reads or writes a job file, and no other operation reads the run summaries,
+so the orchestrator's cost is never in a job's cost or the summary total.
+
     python3 -B factory_ledger.py move <job> <stage>
     python3 -B factory_ledger.py sync <job>
     python3 -B factory_ledger.py review <job> <reviewer>  < review text
@@ -204,8 +221,12 @@ refuses -> merging and merging -> needs-human: they need merge's evidence.
     python3 -B factory_ledger.py queue
     python3 -B factory_ledger.py merge <job>
     python3 -B factory_ledger.py next <job> [<name> [--limit]]
+    python3 -B factory_ledger.py run-start
+    python3 -B factory_ledger.py run-end <id>
 
-<job> is a job id or an issue number; <issue> is an issue number. Exit codes:
+<job> is a job id or an issue number; <issue> is an issue number. run-end
+exits 2 for a malformed <id>, 1 for an unknown one or a configuration or
+adapter failure, else 0. Exit codes:
 0 moved, synced, saved, summarized, created, cleaned up or queue printed
 (feedback, reject, answer and request included; merge reaching merged or
 needs-human), 1 refused, 2 usage
@@ -3617,6 +3638,171 @@ def run_review(jobs_dir, job, reviewer, inp, out, err):
     return 0
 
 
+# ---- run summaries (spec 008 User Story 5) ------------------------------------
+
+RUN_SUMMARY_KEYS = ("id", "start", "end", "usage", "cost_usd", "turns", "peak_context", "note")
+RUN_ID_FORMAT = "%Y%m%d-%H%M%S"
+RUN_MARKER = "RUN {id}"
+NOTE_LIMIT = 200
+RUN_NO_RECORD = "orchestrator record: not found"
+RUN_NO_RUN_RECORDS = "the host provides no run records"
+
+
+def run_summaries_dir(jobs_dir):
+    """factory/logs/runs/, next to the jobs folder, never inside a job folder."""
+    return Path(jobs_dir).parent / "logs" / "runs"
+
+
+def write_run_summary(path, summary):
+    """Write a run summary through a temporary file in its folder and an atomic replace."""
+    text = json.dumps({key: summary[key] for key in RUN_SUMMARY_KEYS}, indent=2,
+                      ensure_ascii=False) + "\n"
+    try:
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="run.", suffix=".tmp")
+    except OSError as e:
+        raise Refusal(one_line(f"{path.parent}: cannot write: {e.strerror or e}")) from None
+    try:
+        with open(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except OSError as e:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise Refusal(one_line(f"{path}: cannot save: {e.strerror or e}")) from None
+
+
+def run_start(jobs_dir, now=None):
+    """Write a new run summary with only id and start set. Return the run id."""
+    now = datetime.now(timezone.utc) if now is None else now
+    folder = run_summaries_dir(jobs_dir)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise Refusal(one_line(f"{folder}: cannot create: {e.strerror or e}")) from None
+    base = now.strftime(RUN_ID_FORMAT)
+    run_id, k = base, 2
+    while (folder / f"{run_id}.json").exists():
+        run_id, k = f"{base}-{k}", k + 1
+    summary = dict.fromkeys(RUN_SUMMARY_KEYS)
+    summary.update(id=run_id, start=now.strftime(TIME_FORMAT))
+    write_run_summary(folder / f"{run_id}.json", summary)
+    return run_id
+
+
+def read_run_summary(path, run_id):
+    """The saved run summary, or raise Refusal naming the run id."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise Refusal(f"run {run_id}: no run summary {path.name}") from None
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        raise Refusal(one_line(f"run {run_id}: cannot read {path.name}: {e}")) from None
+    if not isinstance(data, dict) or not isinstance(data.get("start"), str):
+        raise Refusal(f"run {run_id}: {path.name} is not a run summary with a start")
+    return data
+
+
+def run_window_usage(run_id, record, start, end, categories, prices):
+    """(usage, turns, peak_context, cost_usd, note) of the record's agent messages with a model
+    timed within [start, end]; a missing price gives a null cost and the price error as note."""
+    low, high = record_time(start), record_time(end)
+    messages = []
+    for message in record.get("messages") or ():
+        if message.get("role") != "agent" or message.get("model") is None:
+            continue
+        moment = record_time(message.get("time"))
+        if moment is not None and low is not None and high is not None and low <= moment <= high:
+            messages.append(message)
+    usage = dict.fromkeys(categories, 0)
+    peak = 0
+    for message in messages:
+        tokens = message.get("usage") or {}
+        for category in categories:
+            usage[category] += tokens.get(category) or 0
+        peak = max(peak, sum(tokens.get(c) or 0 for c in categories if c != OUTPUT))
+    try:
+        cost = round(sum(message_cost(run_id, m, categories, prices) for m in messages), 6)
+    except Refusal as e:
+        return usage, len(messages), peak, None, str(e)
+    return usage, len(messages), peak, cost, None
+
+
+def run_end(jobs_dir, run_id, config, adapter, project_root):
+    """Recompute and save a run summary from the orchestrator's record. Return the summary."""
+    path = run_summaries_dir(jobs_dir) / f"{run_id}.json"
+    saved = read_run_summary(path, run_id)
+    summary = dict.fromkeys(RUN_SUMMARY_KEYS)
+    summary.update(id=run_id, start=saved["start"], end=utc_now())
+    note = None
+    try:
+        log = factory_hosts.session_record(adapter, project_root, RUN_MARKER.format(id=run_id))
+    except Exception as e:  # the host's data never fails a run-end
+        note = f"orchestrator record: {type(e).__name__}: {e}"
+    else:
+        if not log.available:
+            note = RUN_NO_RUN_RECORDS
+        elif log.record is None:
+            note = f"orchestrator record: {log.warnings[0]}" if log.warnings else RUN_NO_RECORD
+        else:
+            usage, turns, peak, cost, note = run_window_usage(
+                run_id, log.record, summary["start"], summary["end"],
+                adapter.declarations["usage_categories"],
+                config.get("prices_usd_per_mtok") or {})
+            summary.update(usage=usage, turns=turns, peak_context=peak, cost_usd=cost)
+    summary["note"] = None if note is None else one_line(note)[:NOTE_LIMIT]
+    write_run_summary(path, summary)
+    return summary
+
+
+def run_end_line(summary):
+    """RUN <id>: cost <c> USD, peak context <p> tokens, n/a for a null value."""
+    cost, peak = summary["cost_usd"], summary["peak_context"]
+    return (f"RUN {summary['id']}: cost {'n/a' if cost is None else f'{cost:.2f}'} USD, "
+            f"peak context {'n/a' if peak is None else peak} tokens")
+
+
+def run_run_start(jobs_dir, out, err):
+    """The run-start command: no configuration, no forge, no git, no job file."""
+    try:
+        run_id = run_start(jobs_dir)
+    except Refusal as e:
+        print(one_line(f"{TOOL}: {e}"), file=err)
+        return 1
+    except Exception as e:  # constitution XII: one line, never a stack trace
+        print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
+        return 1
+    print(RUN_MARKER.format(id=run_id), file=out)
+    return 0
+
+
+def run_run_end(jobs_dir, run_id, shipped_path, local_path, hosts_dir, adapter, out, err):
+    """The run-end command: the configuration and the adapter's session read, no forge, no git."""
+    if not SAFE_RUN_ID.fullmatch(run_id) or run_id in (".", ".."):
+        print(one_line(f"{TOOL}: the run id must match {SAFE_RUN_ID.pattern} and not be . or "
+                       f"..; found {run_id!r}"), file=err)
+        return 2
+    jobs_dir = Path(jobs_dir)
+    hosts_dir = factory_config.HOSTS_DIR if hosts_dir is None else hosts_dir
+    try:
+        read_run_summary(run_summaries_dir(jobs_dir) / f"{run_id}.json", run_id)
+        config = factory_config.load(TOOL, shipped_path, local_path,
+                                     factory_config.HostRegistry(hosts_dir))
+        if adapter is None:
+            adapter = factory_hosts.load_adapter(config["host"], hosts_dir)
+        summary = run_end(jobs_dir, run_id, config, adapter, jobs_dir.parent.parent)
+    except (Refusal, factory_config.ConfigError, factory_hosts.HostError) as e:
+        message = str(e)
+        if not message.startswith(f"{TOOL}: "):
+            message = f"{TOOL}: {message}"
+        print(one_line(message), file=err)
+        return 1
+    except Exception as e:  # constitution XII: one line, never a stack trace
+        print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
+        return 1
+    print(run_end_line(summary), file=out)
+    return 0
+
+
 # ---- command line ------------------------------------------------------------
 
 class Parser(argparse.ArgumentParser):
@@ -3739,6 +3925,20 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
                     "action, issue, job, stage, note.",
         out=out, err=err,
     )
+    commands.add_parser(
+        "run-start", help="start a run summary and print its run id",
+        description="Write a new run summary factory/logs/runs/<run id>.json with the run's "
+                    "start time and print RUN <run id>.",
+        out=out, err=err,
+    )
+    run_end_parser = commands.add_parser(
+        "run-end", help="end a run summary with the orchestrator's usage",
+        description="Set the run summary's end time and the orchestrator's usage, turns, "
+                    "peak context and cost from the host's record of its session, then print "
+                    "the cost and peak context. Changes no job file.",
+        out=out, err=err,
+    )
+    run_end_parser.add_argument("run_id", metavar="<id>", help="the run id run-start printed")
     try:
         args = parser.parse_args(argv)
     except SystemExit as e:
@@ -3751,6 +3951,11 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
                         local_path, hosts_dir, adapter, out, err)
     if args.command == "summary":
         return run_summary(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, out, err)
+    if args.command == "run-start":
+        return run_run_start(JOBS_DIR if jobs_dir is None else jobs_dir, out, err)
+    if args.command == "run-end":
+        return run_run_end(JOBS_DIR if jobs_dir is None else jobs_dir, args.run_id, shipped_path,
+                           local_path, hosts_dir, adapter, out, err)
     if args.command == "review":
         return run_review(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, args.reviewer,
                           sys.stdin.buffer if inp is None else inp, out, err)
