@@ -1004,7 +1004,7 @@ class LedgerTest(unittest.TestCase):
         json.loads(before)
         self.assertEqual(sorted(p.name for p in folder.iterdir() if p.suffix == ".tmp"), [])
         self.assertEqual(sorted(p.name for p in folder.iterdir()),
-                         ["intake.md", "job.json", "job.lock"])
+                         ["events.jsonl", "intake.md", "job.json", "job.lock"])
 
     # ---- spec 003 User Story 3: moves talk to the issue and the PR -----------
 
