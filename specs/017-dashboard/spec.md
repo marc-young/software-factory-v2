@@ -38,6 +38,19 @@ every stage, and check the columns and cards.
    repository, as a link.
 5. **Given** the footer, **Then** it shows the commands, how many jobs are
    running, and the total API-equivalent cost.
+6. **Given** a job in a running stage whose record has a running-agents
+   snapshot (008 US5), **Then** its card shows one item per valid entry: the
+   agent, `round <n>`, the elapsed time since the run's start as `H:MM:SS`
+   (ticking), `<k> tool calls`, `last tool call <HH:MM:SS> UTC` or `no tool
+   call yet`, and `snapshot <duration> old` (ticking). An item is stuck, and
+   shows a text label, not only a colour, when now − start passes
+   `stuck_after.elapsed_seconds` (`stuck: running over <H:MM:SS>`) or the
+   snapshot time − the last tool call (or the start, with none) passes
+   `stuck_after.idle_seconds` (`stuck: no tool call for over <H:MM:SS>`). An
+   entry or threshold that does not parse is skipped or checks nothing. A job
+   without a snapshot, or in a waiting or terminal stage, shows no item. The
+   data comes from the `job.json` the page already reads; every string goes
+   through the escaper.
 
 ---
 

@@ -158,6 +158,35 @@ and clean, and a temporary job folder; sync, then read `runs/`.
    id, **Then** nothing is saved for it, `metrics_error` gets a `runs:` note,
    and the sync and every later move still succeed.
 
+---
+
+### User Story 5 - The board sees running agents (Priority: P2)
+
+While the orchestrator waits on its agents, the user can't tell a long run
+from a stuck one. The Ledger writes a running-agents snapshot into the job
+record, from the host's unfinished run records, on every sync and next-action
+save and on its `live` command, and the board (017 US1.6) shows it and flags
+stuck runs.
+
+**Independent Test**: a fake adapter with fixture neutral run records, one
+unfinished, temporary job folders and a fixed clock; sync, save or run `live`,
+then read `job.json`.
+
+**Acceptance Scenarios**:
+
+1. **Given** a name in `next.running` and an unfinished run tied to the job of
+   that agent (for a reviewer, of the name's round), **Then** `running_agents`
+   holds its entry: start and last tool call cut to the second, the distinct
+   tool calls, the job's round, and `taken_at` the time of the save.
+2. **Given** only a finished run, a run of another job or round, or a run of an
+   agent not in `next.running`, **Then** there is no entry; with no entry, or
+   without run records, `running_agents` is removed.
+3. **Given** a local `stuck_runs` value, **Then** `stuck_after` holds it; a bad
+   value gives the defaults and a `live:` note last in `metrics_error`.
+4. **Given** `live` with no job, **Then** every job not in a terminal stage is
+   refreshed and `<id>: <n> running` printed for each; with jobs, only those;
+   an unknown job exits 1 and saves nothing. No other record field changes.
+
 ### Edge Cases
 
 - The path in prompts uses forward slashes on every platform, so matching
@@ -293,6 +322,42 @@ and clean, and a temporary job folder; sync, then read `runs/`.
   move.
 - **FR-022**: The diagnostician reads a run's copy when its host record has
   expired or there are none (019 US2.1).
+- **FR-023**: The stuck thresholds MUST come from the optional `stuck_runs`
+  setting (001), an object with positive integers `elapsed_seconds` (default
+  5400) and `idle_seconds` (default 900); a missing key takes its default. A
+  setting that is not an object, or a present key that is not a positive
+  integer, MUST give both defaults and the note `live: stuck_runs must be an
+  object, found <value>` or `live: stuck_runs.<key> must be a positive
+  integer, found <value>`.
+- **FR-024**: The running-agents snapshot MUST be built from the job record,
+  the job folder and the run log. For each name in `next.running`, in order,
+  the agent is the name less its `-<job id>` suffix and anything after it; the
+  matching run is a run tied to the job (FR-001) of that agent with `finished`
+  not `true` and, for a reviewer name `…-r<N>`, whose first prompt's round
+  (FR-003) is N; of several, the latest `start`. A name with no match, or whose
+  run's start does not parse, gets no entry. An entry is `{name, agent, round,
+  run, start, tool_calls, last_tool_call}`: the job record's round, the run
+  id, the start in UTC as `YYYY-MM-DDTHH:MM:SSZ`, the distinct tool calls
+  (FR-003), and the time, in the same format, of the last agent message with a
+  tool call, or null. With an entry the record's `running_agents` MUST be
+  `{taken_at, stuck_after: {elapsed_seconds, idle_seconds}, runs: [entry…]}`
+  with the thresholds in effect; with none, or without run records (024 H8),
+  it MUST be removed.
+- **FR-025**: Every full sync and every next-action save (025 FR-007) MUST set
+  the snapshot from the run log they read. A `stuck_runs` note goes into
+  `metrics_error` as `live: …` after the `agent runs:` and `runs:` notes,
+  through the same join and 200-character cut. Building it MUST never fail the
+  sync or the save: an unexpected error removes `running_agents` and adds a
+  `live: <reason>` note.
+- **FR-026**: `factory_ledger.py live [<job> …]` MUST load the configuration
+  and the adapter as `sync` does, read the run log once and run no metrics
+  script, forge or git. With no job it refreshes every job not in a terminal
+  stage; with jobs (id or issue number, any stage) only those, all resolved
+  before anything is saved, an unknown one printing one line on stderr and
+  exiting 1. For each job, in id order, under its lock, it sets or removes
+  only `running_agents` (FR-024) and prints `<id>: <n> running`. A bad
+  `stuck_runs` prints its `live:` note once on stderr and still exits 0;
+  configuration, adapter and Ledger errors print one line and exit 1.
 
 ### Key Entities
 
@@ -306,6 +371,10 @@ and clean, and a temporary job folder; sync, then read `runs/`.
   they never count.
 - **Run copy**: `runs/<run id>.json` in the job folder, a trimmed copy of a
   failing finished run's neutral record (FR-014), written once by the Ledger.
+- **Running-agents snapshot**: `running_agents` in the job record (FR-024),
+  the unfinished runs of the agents the orchestrator waits on, with the stuck
+  thresholds in effect; refreshed, never kept stale, by every sync, save and
+  `live`.
 - **Short model**: the active adapter's short name for a host model id (024
   FR-004), for example the id without its vendor prefix, cut at the first
   `-`.
