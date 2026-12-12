@@ -45,7 +45,8 @@ import factory_ledger
 import factory_update
 
 TOOL = "factory_health"
-DEFAULTS = {"window": 30, "min_count": 3, "min_jobs": 2, "max_open_proposals": 2}
+DEFAULTS = {"window": 30, "min_count": 3, "min_jobs": 2, "max_open_proposals": 2,
+            "loop_threshold": factory_ledger.LOOP_THRESHOLD}
 # The one label a filed proposal carries (019 US3.1); only a human adds the queue label.
 PROPOSED_LABEL = "factory:proposed"
 MARKER_LINE = re.compile(r"<!-- factory-pattern: (\S+) (\S+) -->")
@@ -55,7 +56,7 @@ NO_BUILDER = "builder/?"
 ESCAPE_WHO = "job/-"
 # The kinds of 019 US1.4, in its order; the dashboard's pattern-kinds block must equal it.
 KINDS = ("no-result", "abnormal-end", "verdict-mismatch", "denials", "tool-errors",
-         "looked-at-nothing", "gate-fail", "escapes", "reverts")
+         "looked-at-nothing", "loop", "gate-fail", "escapes", "reverts")
 REVERT_LINE = re.compile(r"This reverts commit ([0-9a-fA-F]{7,40})(?![0-9a-fA-F])")
 MERGE_SUBJECT = re.compile(r"Merge pull request #(\d+) from [^/\s]+/(\S+)")
 SQUASH_SUBJECT = re.compile(r"\(#(\d+)\)$")
@@ -115,7 +116,8 @@ def parse_time(value):
 # ---- settings ----------------------------------------------------------------
 
 def settings(config):
-    """window, min_count, min_jobs and max_open_proposals from the health setting, else defaults."""
+    """window, min_count, min_jobs, max_open_proposals and loop_threshold from the health
+    setting, else defaults."""
     values = dict(DEFAULTS)
     if "health" not in config:
         return values
@@ -187,7 +189,7 @@ def has_feedback(job_dir):
         return False
 
 
-def job_events(job_dir, rows, adapter):
+def job_events(job_dir, rows, adapter, loop_threshold):
     """Every counted run of one job, by the kinds of 019 US1.4."""
     job_id = job_dir.name
     record = job_record(job_dir)
@@ -214,6 +216,9 @@ def job_events(job_dir, rows, adapter):
             seen = row.get("looked_at")
             add(who, "looked-at-nothing", isinstance(seen, str) and seen.startswith("nothing"),
                 start)
+        repeats = row.get("loop_repeats")
+        if factory_ledger.is_int(repeats):
+            add(who, "loop", repeats >= loop_threshold, start)
     for number, gate in gate_rounds(job_dir):
         builders = [r for r in rows if r.get("agent") == "builder" and r.get("round") == number]
         if builders:
@@ -470,7 +475,7 @@ def report(jobs_dir, config, adapter, last, use_fixes, env):
     window = read_window(window_jobs(jobs_dir, limits["window"]))
     events = []
     for folder, rows in window:
-        events += job_events(folder, rows, adapter)
+        events += job_events(folder, rows, adapter, limits["loop_threshold"])
     events += revert_events(window, Path(os.path.abspath(jobs_dir)).parent.parent, config)
     fixes = merged_fixes(jobs_dir) if use_fixes else []
     location = factory_hosts.run_records_location(adapter, jobs_dir.parent.parent, env)
