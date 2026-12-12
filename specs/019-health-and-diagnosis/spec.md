@@ -69,8 +69,10 @@ The prompt holds only tool output, never issue text.
 **Acceptance Scenarios**:
 
 1. **Given** a pattern, **Then** the diagnostician reads each job's agent-run
-   log and files, the matching runs' host records (falling back to job files
-   when a record has expired, or when the host keeps none), the portable
+   log and files, the matching runs' host records (when a record has expired,
+   or when the host keeps none, falling back first to the run's copy
+   `runs/<run id>.json` in the job folder (008 US4), when it exists, then to
+   the other job files), the portable
    agent definitions involved and their rendered files, the
    orchestrator, the tools it needs, and the project's local layer. It writes
    one diagnosis named `<date>-<agent>-<kind>`.
