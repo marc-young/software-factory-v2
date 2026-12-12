@@ -31,6 +31,8 @@
       "Bash(python -B factory/bin/factory_next.py:*)",
       "Bash(python3 -B factory/bin/factory_nudge.py:*)",
       "Bash(python -B factory/bin/factory_nudge.py:*)",
+      "Bash(python3 -B factory/bin/factory_otel.py:*)",
+      "Bash(python -B factory/bin/factory_otel.py:*)",
       "Bash(python3 -B factory/bin/factory_render.py:*)",
       "Bash(python -B factory/bin/factory_render.py:*)",
       "Bash(python3 -B factory/bin/factory_resume.py:*)",
