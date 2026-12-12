@@ -1,0 +1,81 @@
+{
+  "runs": [
+    {
+      "id": "run-intake-1",
+      "agent": "intake",
+      "model": "nh-large-1",
+      "round": null,
+      "start": "2026-12-01T09:00:30.250Z",
+      "end": "2026-12-01T09:04:10.5Z",
+      "machine_seconds": 220.25,
+      "tool_calls": 12,
+      "resumes": 0,
+      "end_kind": "handback",
+      "usage": {
+        "input": 20,
+        "output": 4000,
+        "cache_write_5m": 50000,
+        "cache_write_1h": 0,
+        "cache_read": 200000
+      },
+      "cost_usd": 0.41,
+      "cache_read_ratio": 0.8,
+      "turns": 9
+    },
+    {
+      "id": "run-builder-1",
+      "agent": "builder",
+      "model": "nh-large-1",
+      "round": 1,
+      "start": "2026-12-01T09:11:00.123456789Z",
+      "end": "2026-12-01T09:25:00Z",
+      "machine_seconds": 839.9,
+      "tool_calls": 80,
+      "resumes": 0,
+      "end_kind": "limit",
+      "usage": {
+        "input": 100,
+        "output": 30000,
+        "cache_write_5m": 90000,
+        "cache_write_1h": 0,
+        "cache_read": 2000000
+      },
+      "cost_usd": 3,
+      "cache_read_ratio": 0.95,
+      "turns": 60
+    },
+    {
+      "id": "run-builder-2",
+      "agent": "builder",
+      "model": "nh-large-1",
+      "round": 1,
+      "start": "2026-12-01T10:26:00+01:00",
+      "end": "2026-12-01T09:39:30.5Z",
+      "machine_seconds": 810.5,
+      "tool_calls": 40,
+      "resumes": 1,
+      "end_kind": "handback",
+      "usage": {
+        "input": 50,
+        "output": 12000,
+        "cache_write_5m": 40000,
+        "cache_write_1h": 0,
+        "cache_read": 900000
+      },
+      "cost_usd": 1.5,
+      "cache_read_ratio": 0.94,
+      "turns": 30
+    },
+    {
+      "id": "run-reviewer-code-1",
+      "agent": "reviewer-code",
+      "model": null,
+      "round": 2,
+      "start": "2026-12-01T10:00:00Z",
+      "end": "2026-12-01T10:20:00Z",
+      "tool_calls": 15,
+      "resumes": 0,
+      "end_kind": "handback"
+    }
+  ]
+}

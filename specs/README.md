@@ -62,6 +62,7 @@ a spec is meant to be one issue, built as one pull request.
 | 021 | [self-update](021-self-update/spec.md) | Merge a newer upstream factory into an installed project; applied and manual changelog steps | 001, 005 |
 | 022 | [install](022-install/spec.md) | Install the factory into a project | all shipped specs |
 | 023 | [reviewer-evals](023-reviewer-evals/spec.md) | Replay known reviewer misses and controls; grade without a model | 014, 008 |
+| 027 | [otel-export](027-otel-export/spec.md) | Export one job as OpenTelemetry spans (OTLP/JSON), off by default | 002, 008, 024 |
 
 ## Glossary
 
