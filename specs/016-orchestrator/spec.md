@@ -49,7 +49,16 @@ tells the user.
    questions waiting on authors. When health printed a PATTERN line, it offers
    `/factory diagnose` in one line, and never runs it unasked.
 5. **Given** a headless run started by the unattended runner (026), **Then**
-   it behaves the same, and ends when nothing is queued or running.
+   it behaves the same, run-start and run-end (scenario 6) included, and ends
+   when nothing is queued or running.
+6. **Given** the run starts, **Then**, before the resume booking, the
+   orchestrator runs the Ledger's `run-start` (008 US5) and keeps the run id
+   from its `RUN <id>` line; a failure is reported in one line, and the run
+   goes on without a summary. **Given** the end-of-run report, **Then**, after
+   what waits on a human, it runs `run-end <id>` with that id and relays its
+   line; a failure, or a lost id, is reported in one line. `/factory run <n>`
+   does the same: `run-start` before it creates or starts the job, and
+   `run-end` after its end-of-run report.
 
 ---
 
@@ -126,6 +135,11 @@ tells the user.
   their definitions from it (015 FR-004).
 - **FR-010**: When `/factory run` starts, and each time a next-action call
   moved a job, it MUST refresh the resume booking (018).
+- **FR-011**: Every `/factory run` and `/factory run <n>`, headless runs
+  included, MUST start with the Ledger's `run-start` and end, after its
+  end-of-run report, with `run-end <id>` for the id `run-start` printed
+  (US1.6), so each run leaves one run summary of the orchestrator's own usage
+  and cost (008 US5). A failure of either is one line and never stops the run.
 
 ## Success Criteria *(mandatory)*
 
