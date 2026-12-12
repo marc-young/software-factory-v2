@@ -97,6 +97,11 @@ rows and the Factory group.
     is a non-empty JSON array of strings (005 US5), **Then** it counts as one
     `flaky passes`, and the breakdown counts `flaky <test>` once per distinct
     test in it. A `FLAKY:` header that isn't such an array is ignored.
+12. **Given** a run in which one call (same class, name, path and command)
+    failed three times under three call ids and another call failed once,
+    **Then** its row says `loop_repeats: 3` (FR-023). Identical calls that all
+    succeed give 0, different calls that each fail once give 1, and a clean
+    run gives 0.
 
 ---
 
@@ -141,8 +146,9 @@ and clean, and a temporary job folder; sync, then read `runs/`.
 **Acceptance Scenarios**:
 
 1. **Given** a finished run whose row fails a per-run kind (no-result,
-   abnormal-end, verdict-mismatch, denials, tool-errors, looked-at-nothing, or
-   the latest builder run of a round whose gate record says `GATE: FAIL`),
+   abnormal-end, verdict-mismatch, denials, tool-errors, looked-at-nothing,
+   loop, or the latest builder run of a round whose gate record says
+   `GATE: FAIL`),
    **Then** the sync writes `runs/<run id>.json`. A clean run, an earlier
    builder run of a failed round that is otherwise clean, and a run with
    `finished: false` get none.
@@ -157,6 +163,10 @@ and clean, and a temporary job folder; sync, then read `runs/`.
 5. **Given** a write that fails, a bad `run_copies` setting or an unsafe run
    id, **Then** nothing is saved for it, `metrics_error` gets a `runs:` note,
    and the sync and every later move still succeed.
+6. **Given** a bad `health` setting or a bad `health.loop_threshold`, **Then**
+   `metrics_error` gets a `runs:` note (FR-024), no row counts as failing
+   `loop` in that call, and the copies for the other failing kinds are still
+   saved.
 
 ### Edge Cases
 
@@ -182,9 +192,10 @@ and clean, and a temporary job folder; sync, then read `runs/`.
   (from `Build round N`, `Review round N` or `Final round: N` in the first
   prompt), start and end times, distinct tool calls, resumes, required file,
   `file_first_try`, `recovered`, end (`handback`, `limit`, `api-error` or
-  `interrupted`), reviewer reply verdict, tool errors, denials, `looked_at`,
-  `machine_seconds` (FR-010), and `usage`, `cost_usd`, `cache_read_ratio`,
-  `turns`, `definition` and `upstream` (FR-012).
+  `interrupted`), reviewer reply verdict, tool errors, denials,
+  `loop_repeats` (FR-023), `looked_at`, `machine_seconds` (FR-010), and
+  `usage`, `cost_usd`, `cache_read_ratio`, `turns`, `definition` and
+  `upstream` (FR-012).
 - **FR-004**: The required file MUST be: intake file for intake, spec for the
   spec writer, build report for the builder, decision for the approver,
   `round-<N>/review-<r>.md` for reviewer `r`.
@@ -252,8 +263,9 @@ and clean, and a temporary job folder; sync, then read `runs/`.
   the job in the current run log, in merged-row order, whose record has
   `finished: true`, whose merged row fails a per-run kind of 019 US1.4
   (no-result, abnormal-end, verdict-mismatch, denials, tool-errors,
-  looked-at-nothing, or being the builder row charged with a `GATE: FAIL`
-  round), decided exactly as health decides them, and that has no file yet at
+  looked-at-nothing, loop, or being the builder row charged with a
+  `GATE: FAIL` round), decided exactly as health decides them (loop with the
+  threshold of FR-024), and that has no file yet at
   `runs/<run id>.json`. `escapes` saves nothing; a row whose record is gone
   from the log saves nothing and adds no note.
 - **FR-014**: A run copy MUST be UTF-8 JSON with a 2-space indent and LF line
@@ -293,6 +305,23 @@ and clean, and a temporary job folder; sync, then read `runs/`.
   move.
 - **FR-022**: The diagnostician reads a run's copy when its host record has
   expired or there are none (019 US2.1).
+- **FR-023**: A row's `loop_repeats` MUST be the largest number of failing
+  calls in the run that share one key, or 0 when the run has no failing call,
+  counted from the neutral run record only. A call is a dict in an agent
+  message's `tool_calls`; it fails when a tool message in the same run has
+  `call_id` equal to the call's `id` and `ok` exactly `false`. Its key is its
+  `class`, `name`, `path` and `command` together, a missing or non-string
+  value counting as absent. Each distinct call id counts once; a call with no
+  `id`, or with no failing result, counts nothing. Rows saved before this
+  field existed have none, and health counts no `loop` run for them.
+- **FR-024**: Run copies MUST decide `loop` with the optional
+  `health.loop_threshold` (001, 019 US1.4), a positive integer with the code
+  default 5, the same constant health uses. A `health` setting that is not an
+  object, or a `loop_threshold` that is not a positive integer, MUST add the
+  note `runs: health must be an object, found <value>` or
+  `runs: health.loop_threshold must be a positive integer, found <value>`;
+  then no row counts as failing `loop` in that call, the other kinds' copies
+  are still saved, and the sync never fails (FR-021).
 
 ### Key Entities
 
