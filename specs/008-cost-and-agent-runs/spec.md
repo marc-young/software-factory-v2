@@ -168,6 +168,42 @@ and clean, and a temporary job folder; sync, then read `runs/`.
    `loop` in that call, and the copies for the other failing kinds are still
    saved.
 
+---
+
+### User Story 5 - Each run shows what the orchestrator cost (Priority: P2)
+
+The orchestrator's own tokens are in no job's cost (FR-002), so they went
+unmeasured. Each `/factory run` (and `/factory run <n>`, and a headless run)
+starts with the Ledger's `run-start` and ends with its `run-end` (016 FR-011),
+which write one run summary, `factory/logs/runs/<run id>.json`, outside every
+job folder: the run's start and end, and the orchestrator's usage, cost, turns
+and peak context, read from the host's record of the orchestrator's session
+(024 US2).
+
+**Independent Test**: temporary `factory/jobs/` and `factory/logs/` folders
+and a fake adapter whose session read returns a fixture neutral record; run
+`run-start`, then `run-end`, and read the summary.
+
+**Acceptance Scenarios**:
+
+1. **When** `run-start` runs, **Then** it writes `factory/logs/runs/<id>.json`
+   with `id` and `start` set and every other key null, and prints
+   `RUN <id>`, where `<id>` is the UTC time as `YYYYMMDD-HHMMSS` (with `-2`,
+   `-3`, ... when that summary exists). It needs no configuration, forge or
+   git.
+2. **Given** an orchestrator record holding the `RUN <id>` line, **When**
+   `run-end <id>` runs, **Then** the summary gets its `end` and the usage,
+   turns, peak context and cost of the record's agent messages with a model
+   timed within `[start, end]`, and the command prints
+   `RUN <id>: cost <c> USD, peak context <p> tokens`.
+3. **Given** a used model with no price, **Then** the counts are kept,
+   `cost_usd` is null and `note` is the price error.
+4. **Given** a host without run records, no record, a warning or a read that
+   raises, **Then** the counts and cost are null, `note` says why in one
+   line, the summary is written and `run-end` exits 0.
+5. **Given** a run summary, **Then** no job's `cost_usd`, agent-run log,
+   machine time or the summary table's total changes.
+
 ### Edge Cases
 
 - The path in prompts uses forward slashes on every platform, so matching
@@ -186,8 +222,9 @@ and clean, and a temporary job folder; sync, then read `runs/`.
 - **FR-002**: Cost MUST be the sum of the numeric `cost_usd` of the job's
   agent-run rows, rounded to cents, so rows of runs whose host records have
   expired keep counting. A row with no numeric `cost_usd` adds 0. With run
-  records and no rows the cost is 0. A row's cost is API-equivalent; the
-  orchestrator's own tokens are not counted.
+  records and no rows the cost is 0. A row's cost is API-equivalent. The
+  orchestrator's own tokens are counted only in run summaries (FR-025 to
+  FR-029), never in a job's cost.
 - **FR-003**: Each agent-run row MUST hold: run id, agent type, model, round
   (from `Build round N`, `Review round N` or `Final round: N` in the first
   prompt), start and end times, distinct tool calls, resumes, required file,
@@ -322,6 +359,44 @@ and clean, and a temporary job folder; sync, then read `runs/`.
   `runs: health.loop_threshold must be a positive integer, found <value>`;
   then no row counts as failing `loop` in that call, the other kinds' copies
   are still saved, and the sync never fails (FR-021).
+- **FR-025**: `run-start` MUST take the run id from the current UTC time as
+  `YYYYMMDD-HHMMSS`, appending `-<k>` with the smallest free `k` from 2 when
+  `factory/logs/runs/<id>.json` exists; create `factory/logs/runs/` when
+  needed; write `<id>.json` with exactly the keys `id`, `start`
+  (`YYYY-MM-DDTHH:MM:SSZ`), `end`, `usage`, `cost_usd`, `turns`,
+  `peak_context` and `note`, all but `id` and `start` null, through a temporary file in the same
+  folder and an atomic replace, as UTF-8 JSON with a 2-space indent, LF line
+  endings and a final newline; and print exactly `RUN <id>`. It needs no
+  forge, git or configuration.
+- **FR-026**: `run-end <id>` MUST exit 2 with one line for an `<id>` that
+  doesn't match `^[A-Za-z0-9._-]+$` or is `.` or `..`, and exit 1 with one
+  line naming the id, writing nothing, when `factory/logs/runs/<id>.json` is
+  missing or isn't a JSON object with a string `start`. It loads the
+  configuration and the active adapter (a failure exits 1 with one line), sets
+  `end`, and reads the orchestrator's record with the marker `RUN <id>`
+  (024 US2.9). Calling it again recomputes the summary with a new `end`.
+- **FR-027**: With a record, `run-end` MUST count the record's agent messages
+  that have a model and whose `time` is within `[start, end]`, compared as
+  instants: `usage` one integer per declared category (every category a key,
+  0 when unused); `turns` their number; `peak_context` the largest, over them,
+  of a message's tokens in every declared category except `output` (0 with
+  none); `cost_usd` the sum of their prices (FR-012), rounded to 6 decimals;
+  `note` null. A model with no price row or no rate for a used category keeps
+  the counts, with `cost_usd` null and `note` the price error line.
+- **FR-028**: Without run records, `usage`, `turns`, `cost_usd` and
+  `peak_context` MUST be null and `note` `the host provides no run records`.
+  With run records and no record they are null and `note` is
+  `orchestrator record: <first warning>`, or `orchestrator record: not found`
+  with no warning; a read that raises gives
+  `orchestrator record: <exception type>: <message>`. Every `note` is one line
+  cut to 200 characters. None of these is a failure: `run-end` rewrites the
+  summary (format of FR-025, keeping `id` and `start`), prints
+  `RUN <id>: cost <c> USD, peak context <p> tokens` (`<c>` with two decimals,
+  each `n/a` when null) and exits 0.
+- **FR-029**: `run-start` and `run-end` MUST never read or write a file under
+  `factory/jobs/`, and no other Ledger operation reads `factory/logs/runs/`.
+  The orchestrator's cost is never added to a job's `cost_usd`, agent-run log,
+  machine time or the summary table's total.
 
 ### Key Entities
 
@@ -335,6 +410,11 @@ and clean, and a temporary job folder; sync, then read `runs/`.
   they never count.
 - **Run copy**: `runs/<run id>.json` in the job folder, a trimmed copy of a
   failing finished run's neutral record (FR-014), written once by the Ledger.
+- **Run summary**: `factory/logs/runs/<run id>.json`, one per orchestrator
+  run (FR-025): its start and end and the orchestrator's `usage`, `cost_usd`,
+  `turns`, `peak_context` and a `note` when they couldn't be measured. It is
+  outside every job folder, gitignored with `factory/logs/`, and in no job's
+  cost or total.
 - **Short model**: the active adapter's short name for a host model id (024
   FR-004), for example the id without its vendor prefix, cut at the first
   `-`.

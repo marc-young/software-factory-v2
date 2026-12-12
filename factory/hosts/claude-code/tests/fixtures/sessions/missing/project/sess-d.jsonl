@@ -1,0 +1,2 @@
+{"type":"user","uuid":"u-d-1","timestamp":"2026-12-01T12:00:00.000Z","message":{"role":"user","content":"/factory what needs me"}}
+{"type":"assistant","uuid":"u-d-2","timestamp":"2026-12-01T12:00:01.000Z","message":{"id":"msg_d_1","type":"message","role":"assistant","model":"claude-opus-4-1","content":[{"type":"text","text":"Nothing waits on you."}],"usage":{"input_tokens":1,"output_tokens":6,"cache_creation_input_tokens":0,"cache_read_input_tokens":80}}}
