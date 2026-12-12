@@ -69,8 +69,10 @@ project.
   agent-run log `agent-runs.json` and its job files (the round folders, the
   reviews, the checks, the build and spec files, the feedback).
 - The host run records of the matching runs: find each run's record in
-  `<dir>` by the `id` of its row in the agent-run log. When a record has
-  expired, or when `Run records:` is `none`, use the job files instead.
+  `<dir>` by the `id` of its row in the agent-run log. When a run's record
+  has expired, or when `Run records:` is `none`, read the run's trimmed copy
+  `<repo>/factory/jobs/<id>/runs/<run id>.json` when it exists, else use the
+  job files.
 - The portable definitions of the agents involved,
   `<repo>/factory/agents/<agent>.md`, and their rendered files, located
   through the render declarations in

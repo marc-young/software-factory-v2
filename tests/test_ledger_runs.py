@@ -112,7 +112,9 @@ def run(run_id, agent_type, messages, finished=True, start=0, end=5):
             "start": t(start), "end": t(end), "messages": messages}
 
 
-class RunsTest(unittest.TestCase):
+class RunsFixture(unittest.TestCase):
+    """A temporary jobs folder, configuration and hosts folder, and run-record builders."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -212,6 +214,8 @@ class RunsTest(unittest.TestCase):
             agent(4, text=reply),
         ])
 
+
+class RunsTest(RunsFixture):
     # ---- US2.1: saved before the first hand-back ---------------------------
 
     def test_us2_1_write_before_the_first_handback_is_first_try(self):
@@ -737,6 +741,226 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(adapter.calls, [])
         self.assertNotIn("metrics", self.record())
         self.assertFalse((self.jobs / JOB / "agent-runs.json").exists())
+
+
+class RunCopiesTest(RunsFixture):
+    """Spec 008 User Story 4: trimmed copies of failing finished runs in runs/."""
+
+    def copy_path(self, run_id):
+        return self.jobs / JOB / "runs" / f"{run_id}.json"
+
+    def saved(self, run_id):
+        return json.loads(self.copy_path(run_id).read_bytes())
+
+    def set_copies(self, value):
+        self.local.write_text(json.dumps({"run_copies": value}), encoding="utf-8")
+
+    def builder(self, run_id, start=0):
+        return run(run_id, "builder", [
+            self.spawn(),
+            agent(1, calls=[call("c1", "write", path=self.path("build.md"))]),
+            result("c1", 1),
+            agent(2, text="done"),
+        ], start=start, end=start + 2)
+
+    def tool_error(self, run_id, finished=True, line="Error: exit code 1"):
+        return run(run_id, "router", [
+            self.spawn(),
+            agent(1, calls=[call("c1", "shell", command="x")]),
+            result("c1", 1, ok=False, line=line),
+            agent(2, text="done"),
+        ], finished=finished)
+
+    def saving_reviewer(self, run_id, reviewer, reply):
+        command = f"python3 -B factory/bin/factory_ledger.py review {JOB} {reviewer}"
+        return run(run_id, f"reviewer-{reviewer}", [
+            self.spawn("Review round 1."),
+            agent(1, calls=[call("s1", "shell", command=command)]),
+            result("s1", 1),
+            agent(2, text=reply),
+        ])
+
+    def test_a_failing_finished_run_is_saved_and_a_clean_one_is_not(self):
+        self.make_job()
+        record = self.sync([self.builder("clean"), self.tool_error("broken")])
+        self.assertEqual(record["metrics_error"], "")
+        self.assertTrue(self.copy_path("broken").is_file())
+        self.assertFalse(self.copy_path("clean").exists())
+        self.assertEqual(sorted(p.name for p in (self.jobs / JOB / "runs").iterdir()),
+                         ["broken.json"])
+
+    def test_each_per_run_kind_is_saved(self):
+        self.make_job(files={
+            "round-1/checks.md": "GATE: FAIL\nCOMMIT: abc\n\nx\n",
+            "round-1/review-code.md": "VERDICT: CHANGES\n\nx\n",
+            "round-1/review-ux.md": "VERDICT: PASS\nLOOKED AT: nothing (no page)\n\nx\n",
+        })
+        records = [
+            run("no-result", "intake", [prompt(f"{self.header()} Intake."), agent(1)]),
+            run("abnormal", "router", [self.spawn(), agent(1, error="api-error")]),
+            self.saving_reviewer("mismatch", "code", "VERDICT: PASS"),
+            self.tool_error("denial", line=f"Error: {PHRASE}"),
+            self.saving_reviewer("nothing", "ux", "VERDICT: PASS"),
+            self.builder("b-early", start=0),
+            self.builder("b-late", start=3),
+            self.tool_error("unfinished", finished=False),
+        ]
+        self.sync(records)
+        rows = {row["id"]: row for row in self.rows()}
+        self.assertEqual(rows["denial"]["denials"], 1)
+        self.assertIs(rows["mismatch"]["file_first_try"], True)
+        self.assertIs(rows["nothing"]["file_first_try"], True)
+        for run_id in ("no-result", "abnormal", "mismatch", "denial", "nothing", "b-late"):
+            with self.subTest(run=run_id):
+                self.assertTrue(self.copy_path(run_id).is_file())
+        for run_id in ("b-early", "unfinished"):
+            with self.subTest(run=run_id):
+                self.assertFalse(self.copy_path(run_id).exists())
+
+    def test_a_copy_holds_only_the_listed_keys(self):
+        self.make_job()
+        spawn = dict(self.spawn(), extra="no")
+        speaking = dict(agent(1, calls=[dict(call("c1", "shell", command="x"), input="no")]),
+                        thinking="no", error="api-error")
+        failed = dict(result("c1", 1, ok=False), output="FULL OUTPUT", is_error=True)
+        self.sync([run("r1", "router", [spawn, speaking, failed, {"role": "other", "id": "o"}],
+                       start=0, end=5)])
+        data = self.copy_path("r1").read_bytes()
+        self.assertNotIn(b"\r\n", data)
+        self.assertNotIn(b"FULL OUTPUT", data)
+        copy = json.loads(data)
+        self.assertEqual(data.decode("utf-8"),
+                         json.dumps(copy, indent=2, ensure_ascii=False) + "\n")
+        self.assertEqual(list(copy), ["id", "agent", "start", "end", "finished",
+                                      "cut_messages", "messages"])
+        self.assertEqual((copy["id"], copy["agent"], copy["start"], copy["end"],
+                          copy["finished"], copy["cut_messages"]),
+                         ("r1", "router", t(0), t(5), True, 0))
+        prompt_copy, agent_copy, tool_copy = copy["messages"]
+        self.assertEqual(set(prompt_copy), {"id", "time", "role", "text"})
+        self.assertEqual(set(agent_copy), {"id", "time", "role", "model", "usage", "error",
+                                           "text", "tool_calls"})
+        self.assertEqual(agent_copy["tool_calls"],
+                         [{"id": "c1", "class": "shell", "name": "tool-shell", "command": "x"}])
+        self.assertEqual(set(tool_copy), {"id", "time", "role", "call_id", "ok", "first_line"})
+
+    def test_long_strings_are_cut_with_the_marker(self):
+        self.make_job()
+        self.set_copies({"prompt_chars": 10, "text_chars": 6})
+        self.sync([run("r1", "router", [
+            self.spawn(),
+            agent(1, text="abcdefghij", calls=[call("c1", "shell", command="pytest -q")]),
+            result("c1", 1, ok=False, line="Error: it broke"),
+            agent(2, text="short"),
+        ])])
+        messages = self.saved("r1")["messages"]
+        self.assertEqual(messages[0]["text"], self.spawn()["text"][:10] + " [cut]")
+        self.assertEqual(messages[1]["text"], "abcdef [cut]")
+        self.assertEqual(messages[1]["tool_calls"][0]["command"], "pytest [cut]")
+        self.assertEqual(messages[1]["tool_calls"][0]["id"], "c1")
+        self.assertEqual(messages[2]["first_line"], "Error: [cut]")
+        self.assertEqual(messages[3]["text"], "short")
+
+    def long_run(self):
+        messages = [self.spawn(), agent(1, calls=[call("c1", "shell", command="x")]),
+                    result("c1", 1, ok=False)]
+        messages += [agent(2, text="y" * 100) for _ in range(30)]
+        return run("long", "router", messages)
+
+    def test_a_copy_over_the_file_cap_drops_trailing_messages(self):
+        self.make_job()
+        self.set_copies({"file_bytes": 1500})
+        self.sync([self.long_run()])
+        self.assertLessEqual(self.copy_path("long").stat().st_size, 1500)
+        copy = self.saved("long")
+        self.assertGreater(copy["cut_messages"], 0)
+        self.assertGreater(len(copy["messages"]), 0)
+        self.assertEqual(len(copy["messages"]) + copy["cut_messages"], 33)
+
+    def test_a_copy_that_cannot_fit_is_not_saved(self):
+        self.make_job()
+        self.set_copies({"file_bytes": 50})
+        record = self.sync([self.long_run()])
+        self.assertFalse(self.copy_path("long").exists())
+        self.assertEqual(record["metrics_error"],
+                         "runs: long: not saved, over the file cap of 50 bytes")
+
+    def test_a_copy_over_the_job_cap_is_not_saved(self):
+        self.make_job(files={"runs/old.json": "x" * 1500, "runs/notes.txt": "y" * 2000})
+        self.set_copies({"job_bytes": 2500})
+        record = self.sync([self.tool_error("r1")])
+        self.assertFalse(self.copy_path("r1").exists())
+        self.assertEqual(record["metrics_error"],
+                         "runs: r1: not saved, over the job cap of 2500 bytes")
+        self.copy_path("old").unlink()
+        record = self.sync([self.tool_error("r1")])
+        self.assertTrue(self.copy_path("r1").is_file())
+        self.assertEqual(record["metrics_error"], "")
+
+    def test_a_saved_copy_is_never_rewritten(self):
+        self.make_job()
+        self.sync([self.tool_error("r1")])
+        before = self.copy_path("r1").read_bytes()
+        changed = self.tool_error("r1")
+        changed["messages"].append(agent(3, text="later"))
+        changed["end"] = t(9)
+        self.sync([changed])
+        self.assertEqual(self.copy_path("r1").read_bytes(), before)
+        record = self.sync([])
+        self.assertEqual(self.copy_path("r1").read_bytes(), before)
+        self.assertEqual(record["metrics_error"], "")
+
+    def test_a_write_failure_is_a_note_and_never_blocks_a_move(self):
+        self.make_job("spec", round=0, files={"spec.md": SPEC, "runs": "a file"})
+        code, out, err = self.run_main("sync", JOB,
+                                       adapter=FakeAdapter([self.tool_error("r1")]))
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(self.record()["metrics_error"].startswith("runs: r1: "),
+                        self.record()["metrics_error"])
+        code, out, err = self.run_main("move", JOB, "build", adapter=FakeAdapter(fail=True))
+        self.assertEqual((code, out, err), (0, f"{JOB}: build (round 1)\n", ""))
+
+    def test_a_failed_replace_leaves_no_partial_file(self):
+        self.make_job()
+        real = os.replace
+
+        def replace(src, dst):
+            if Path(dst).parent.name == "runs":
+                raise OSError(28, "No space left on device")
+            return real(src, dst)
+
+        with mock.patch.object(factory_ledger.os, "replace", side_effect=replace):
+            record = self.sync([self.tool_error("r1")])
+        self.assertEqual(record["metrics_error"], "runs: r1: No space left on device")
+        self.assertEqual(list((self.jobs / JOB / "runs").iterdir()), [])
+
+    def test_a_bad_setting_saves_nothing(self):
+        cases = {
+            '"x"': ("x", 'runs: run_copies must be an object, found "x"'),
+            "zero": ({"text_chars": 0}, "runs: run_copies.text_chars must be a positive "
+                                        "integer, found 0"),
+            "text": ({"file_bytes": "x"}, 'runs: run_copies.file_bytes must be a positive '
+                                          'integer, found "x"'),
+        }
+        for name, (value, note) in cases.items():
+            with self.subTest(case=name):
+                self.setUp()
+                self.make_job()
+                self.set_copies(value)
+                adapter = FakeAdapter([self.tool_error("r1")], warnings=["w: unreadable"])
+                record = self.sync(adapter=adapter)
+                self.assertFalse((self.jobs / JOB / "runs").exists())
+                self.assertEqual(record["metrics_error"],
+                                 f"agent runs: 1 run record(s) could not be read: "
+                                 f"w: unreadable; {note}")
+
+    def test_an_unsafe_run_id_is_not_saved(self):
+        self.make_job()
+        record = self.sync([self.tool_error("../x"), self.tool_error("..")])
+        self.assertFalse((self.jobs / JOB / "x.json").exists())
+        self.assertFalse((self.jobs / JOB / "runs").exists())
+        self.assertEqual(record["metrics_error"], "runs: ..: not a safe file name; "
+                                                  "runs: ../x: not a safe file name")
 
 
 class DecisionRecordTest(unittest.TestCase):

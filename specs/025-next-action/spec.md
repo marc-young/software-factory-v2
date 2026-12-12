@@ -210,7 +210,7 @@ refuses, once and twice.
   `RESUME` on a host without H6 (024).
 - **FR-007**: The operation MUST save the record, synced, before it prints, so
   a session that dies right after a call loses nothing. The save sets the
-  job's cost, agent runs and machine time (008 FR-011).
+  job's cost, agent runs, run copies (008 US4) and machine time (008 FR-011).
 - **FR-008**: Its decision code (everything in this spec) is part of how the
   factory judges itself: the Approver escalates any change to it (015).
 

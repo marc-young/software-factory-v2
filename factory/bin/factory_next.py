@@ -182,8 +182,7 @@ class NextAction:
             with ledger.job_lock(self.job_dir):
                 record = ledger.refresh(self.job_dir, ledger.read_record(self.job_dir))
                 log = factory_hosts.run_log(self.adapter, self.project_root)
-                prices = self.config.get("prices_usd_per_mtok") or {}
-                rows = ledger.agent_runs(self.job_dir, record, self.adapter, log, prices)
+                rows = ledger.agent_runs(self.job_dir, record, self.adapter, log, self.config)
                 record["cost_usd"] = ledger.runs_cost(log, rows)
                 record["machine_seconds"], record["machine_phases"] = ledger.machine_time(
                     self.job_dir, rows)
