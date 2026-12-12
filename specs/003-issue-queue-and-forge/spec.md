@@ -136,6 +136,8 @@ issues, then check the rows and their order.
   commented after the factory's most recent comment.
 - **FR-006**: Creation MUST refuse when the issue already has a job, when no
   slot is free, when the issue is not open, or when it lacks the queue label.
+  A created job's event log starts with one `created` event carrying the
+  issue number (002 FR-016); a refused creation logs nothing.
 - **FR-007**: The issue snapshot MUST include only comments from the issue's
   author and the operator. It MUST mark everything quoted as data.
 - **FR-008**: Every forge comment the factory posts MUST carry the hidden
