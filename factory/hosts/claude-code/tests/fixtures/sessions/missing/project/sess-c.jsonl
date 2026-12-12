@@ -1,0 +1,3 @@
+{"type":"user","uuid":"u-c-1","timestamp":"2026-12-01T11:00:00.000Z","message":{"role":"user","content":"/factory run"}}
+{"type":"assistant","uuid":"u-c-2","timestamp":"2026-12-01T11:00:01.000Z","message":{"id":"msg_c_1","type":"message","role":"assistant","model":"claude-opus-4-1","content":[{"type":"tool_use","id":"toolu_c1","name":"Bash","input":{"command":"python3 -B factory/bin/factory_ledger.py run-start"}}],"usage":{"input_tokens":3,"output_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":400}}}
+{"type":"user","uuid":"u-c-3","timestamp":"2026-12-01T11:00:02.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_c1","content":"RUN 20261201-110000"}]}}

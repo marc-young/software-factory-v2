@@ -52,6 +52,9 @@ class HostHome:
     def read(self):
         return ADAPTER.read_run_log(self.project, {"CLAUDE_CONFIG_DIR": str(self.home)})
 
+    def session(self, marker):
+        return ADAPTER.read_session(self.project, marker, {"CLAUDE_CONFIG_DIR": str(self.home)})
+
 
 class TestCase(unittest.TestCase):
     def enter(self, cm):
@@ -157,6 +160,53 @@ class RunLogTest(TestCase):
             self.assertEqual(module.project_key("/home/u/my.repo"), "-home-u-my-repo")
 
 
+class SessionTest(TestCase):
+    """The orchestrator's own record: the main session holding the marker line (spec 024 US2)."""
+
+    def assert_session(self, case):
+        want = expected(f"sessions/{case}")
+        record, warnings = HostHome(self).add(f"sessions/{case}").session(want["marker"])
+        self.assertEqual(record, want["record"])
+        self.assertEqual(len(warnings), len(want["warnings"]), warnings)
+        for warning, name in zip(warnings, want["warnings"]):
+            self.assertNotIn("\n", warning)
+            self.assertIn(name, warning)
+        return record
+
+    def test_found_is_the_main_session_holding_the_marker(self):
+        record = self.assert_session("found")
+        self.assertEqual(record["id"], "sess-a")
+        self.assertIsNone(record["agent"])
+        agents = [m for m in record["messages"] if m["role"] == "agent"]
+        self.assertEqual([m["id"] for m in agents], ["msg_o_1", "msg_o_2", "msg_o_3"])
+        self.assertEqual(agents[0]["usage"]["output"], 40)
+        self.assertNotIn("model", agents[-1])
+
+    def test_missing_marker_gives_no_record_and_no_warning(self):
+        self.assertIsNone(self.assert_session("missing"))
+
+    def test_unparseable_session_holding_the_marker_is_one_warning(self):
+        self.assertIsNone(self.assert_session("bad"))
+
+    def test_marker_only_in_a_subagent_transcript_is_not_found(self):
+        host = HostHome(self).add("sessions/found")
+        (ADAPTER.run_records_dir(host.project, {"CLAUDE_CONFIG_DIR": str(host.home)}) / "sess-a.jsonl").unlink()
+        self.assertEqual(host.session("RUN 20261201-100000"), (None, []))
+
+    def test_marker_must_be_a_whole_first_line(self):
+        host = HostHome(self).add("sessions/found")
+        self.assertEqual(host.session("RUN 20261201-10000"), (None, []))
+
+    def test_run_log_never_includes_a_main_session(self):
+        records, warnings = HostHome(self).add("sessions/found").read()
+        self.assertEqual(warnings, [])
+        self.assertEqual([r["id"] for r in records], ["m1"])
+        self.assertEqual(records[0]["agent"], "builder")
+
+    def test_project_without_sessions_gives_no_record(self):
+        self.assertEqual(HostHome(self).session("RUN 20261201-100000"), (None, []))
+
+
 class DeclarationsTest(unittest.TestCase):
     def test_declarations_have_exactly_the_listed_values(self):
         d = ADAPTER.declarations
@@ -177,6 +227,7 @@ class DeclarationsTest(unittest.TestCase):
         self.assertEqual(d["run_records"]["folder"], "projects/{project_key}")
         self.assertEqual(d["run_records"]["transcripts"], "*/subagents/agent-*.jsonl")
         self.assertEqual(d["run_records"]["meta"], "agent-{id}.meta.json")
+        self.assertEqual(d["run_records"]["sessions"], "*.jsonl")
 
     def test_headless_command_is_print_mode_without_permission_flags(self):
         # 024 FR-004 and 026 FR-002: print mode, and nothing that skips or loosens permissions.

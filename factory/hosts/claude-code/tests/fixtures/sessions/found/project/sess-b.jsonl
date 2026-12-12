@@ -1,0 +1,2 @@
+{"type":"user","uuid":"u-p-1","timestamp":"2026-12-01T09:00:00.000Z","message":{"role":"user","content":"/factory run 12"}}
+{"type":"assistant","uuid":"u-p-2","timestamp":"2026-12-01T09:00:01.000Z","message":{"id":"msg_p_1","type":"message","role":"assistant","model":"claude-opus-4-1","content":[{"type":"text","text":"Starting issue 12."}],"usage":{"input_tokens":1,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100}}}

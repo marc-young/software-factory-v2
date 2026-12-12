@@ -1,8 +1,10 @@
 """Claude Code run-log translator (spec 024 US2, FR-006).
 
 Reads the subagent transcripts Claude Code keeps for one project and returns
-neutral run records. Transcripts are not a documented interface, so anything
-the translator can't read leaves that run out with one warning line.
+neutral run records, and finds the main-session transcript that holds a marker
+line (the orchestrator's own record). Transcripts are not a documented
+interface, so anything the translator can't read leaves that run out with one
+warning line.
 """
 
 import json
@@ -61,17 +63,45 @@ def read_run_log(project_root, env=None):
         try:
             records.append(_record(transcript, rules))
         except Unparseable as e:
-            reason = " ".join(str(e).split())
-            warnings.append(f"{transcript}: cannot parse run record: {reason}")
+            warnings.append(_warning(transcript, e))
     records.sort(key=lambda r: (r["start"], r["id"]))
     return records, warnings
+
+
+def read_session(project_root, marker, env=None):
+    """Return (record, warnings): the first main session, by path, with a tool result whose first
+    line is marker, as a neutral record with agent None; record is None when there is none."""
+    rules = DECLARATIONS["run_records"]
+    folder = run_records_dir(project_root, env)
+    warnings = []
+    for transcript in sorted(folder.glob(rules["sessions"])):
+        try:
+            text = _read(transcript)
+            if marker not in text:
+                continue
+            record = _run_record(transcript.stem, None, _parse(text))
+        except Unparseable as e:
+            warnings.append(_warning(transcript, e))
+            continue
+        if any(m["role"] == "tool" and m["first_line"] == marker for m in record["messages"]):
+            return record, warnings
+    return None, warnings
+
+
+def _warning(transcript, error):
+    reason = " ".join(str(error).split())
+    return f"{transcript}: cannot parse run record: {reason}"
 
 
 def _record(transcript, rules):
     run_id = transcript.name[len("agent-"):-len(".jsonl")]
     agent = _agent_type(transcript.with_name(rules["meta"].format(id=run_id)))
+    return _run_record(run_id, agent, _entries(transcript))
+
+
+def _run_record(run_id, agent, entries):
     run = _Run()
-    for number, entry in _entries(transcript):
+    for number, entry in entries:
         try:
             run.add(entry)
         except (KeyError, TypeError, ValueError, AttributeError) as e:
@@ -118,12 +148,19 @@ def _agent_type(meta):
 
 
 def _entries(transcript):
+    return _parse(_read(transcript))
+
+
+def _read(transcript):
     try:
-        lines = transcript.read_text(encoding="utf-8").splitlines()
+        return transcript.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
         raise Unparseable(str(e)) from None
+
+
+def _parse(text):
     entries = []
-    for number, line in enumerate(lines, 1):
+    for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
             continue
         try:
