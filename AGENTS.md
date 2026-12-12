@@ -148,6 +148,8 @@ It removes the worktree and local branch of every terminal job with `python3 -B 
 It prints the queue with `python3 -B factory/bin/factory_ledger.py queue`.
 It merges an approved job with `python3 -B factory/bin/factory_ledger.py merge <job>`.
 It prints a job's next action with `python3 -B factory/bin/factory_ledger.py next <job> [<name> [--limit]]`.
+It starts a run summary, `factory/logs/runs/<run id>.json` (outside every job folder), and prints `RUN <run id>` with `python3 -B factory/bin/factory_ledger.py run-start`; the orchestrator runs it first in each `/factory run`.
+It ends a run summary with the orchestrator's usage per category, turns, peak context and cost, never added to any job's cost or total, and prints `RUN <id>: cost <c> USD, peak context <p> tokens` with `python3 -B factory/bin/factory_ledger.py run-end <id>`; it reads the orchestrator's own record through the adapter's session read (`read_session` in the adapter's `run_log.py`, which finds the main session holding the `RUN <id>` line), and a missing record gives null figures and a note, never a failure.
 The Router records a job's reviewers: `python3 -B factory/bin/factory_route.py <job>`.
 The Gate decides a round with `python3 -B factory/bin/factory_gate.py <job>`, and lets an update branch append upstream's `allow` applied steps to the permission settings (spec 005 US6).
 The Gate reruns failing tests the checks name through the main checkout's `factory/rerun.sh` (spec 005 US5).

@@ -5,6 +5,11 @@ Changes that installed projects must act on, newest first. Head each entry
 and ignore lines, which the updater makes) and `### Manual steps` (anything
 else). The updater reads the entries newer than a project's pin.
 
+## #PRNUM: Run summaries with the orchestrator's usage
+
+### Manual steps
+- Render the host-loaded files again after updating: `python3 -B factory/bin/factory_render.py`.
+
 ## #150: Builder host note: later rounds, existing files and waiting
 
 ### Manual steps
