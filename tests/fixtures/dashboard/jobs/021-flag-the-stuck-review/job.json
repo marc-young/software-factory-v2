@@ -1,0 +1,35 @@
+{
+  "id": "021-flag-the-stuck-review",
+  "issue": 21,
+  "title": "Flag the stuck review",
+  "issue_url": "https://forge.example/acme/widgets/issues/21",
+  "pr": 27,
+  "pr_url": "https://forge.example/acme/widgets/pull/27",
+  "stage": "review",
+  "round": 1,
+  "round_limit": 3,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "medium", "surfaces": ["ui"]},
+  "routed": {"code": {"tier": "medium"}, "ux": {"tier": "medium"}},
+  "gate": "PASS",
+  "reviews": {"code": "pending", "ux": "pending"},
+  "cost_usd": 2.3,
+  "started_at": "2026-12-01T09:00:00Z",
+  "ended_at": null,
+  "next": {"running": ["reviewer-code-021-flag-the-stuck-review-r1",
+                      "reviewer-ux-021-flag-the-stuck-review-r1"],
+           "live": ["reviewer-code-021-flag-the-stuck-review-r1",
+                    "reviewer-ux-021-flag-the-stuck-review-r1",
+                    "builder-021-flag-the-stuck-review"], "resumed": [], "cause": "spec"},
+  "running_agents": {
+    "taken_at": "2026-12-01T11:30:00Z",
+    "stuck_after": {"elapsed_seconds": 3000000000, "idle_seconds": 900},
+    "runs": [
+      {"name": "reviewer-code-021-flag-the-stuck-review-r1", "agent": "reviewer-code",
+       "round": 1, "run": "run-021-rc", "start": "2026-12-01T11:00:00Z", "tool_calls": 14,
+       "last_tool_call": "2026-12-01T11:05:30Z"},
+      {"name": "reviewer-ux-021-flag-the-stuck-review-r1", "agent": "reviewer-ux",
+       "round": 1, "run": "run-021-ru", "start": "2026-12-01T11:25:00Z", "tool_calls": 0,
+       "last_tool_call": null}
+    ]
+  }
+}

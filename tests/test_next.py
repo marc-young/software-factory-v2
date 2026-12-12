@@ -534,6 +534,25 @@ class NextTest(unittest.TestCase):
                                      f"SPAWN approver - approver-{JOB}"])
         self.assertEqual(self.record()["next"]["running"], [f"approver-{JOB}"])
 
+    def test_us2_5_a_wait_keeps_the_running_reviewer_in_the_snapshot(self):
+        names = self.review_job({"code": "VERDICT: PASS"},
+                                running=[f"reviewer-code-{JOB}-r1", f"reviewer-security-{JOB}-r1"])
+        tie = f"Job: {JOB}. Job folder: {self.job_dir.resolve().as_posix()}/"
+        other = {"id": "rs", "agent": "reviewer-security", "finished": False,
+                 "start": "2026-12-01T00:10:00.250Z",
+                 "messages": [{"role": "prompt", "text": f"{tie} Review round 1."},
+                              {"role": "agent", "time": "2026-12-01T00:11:00.750Z",
+                               "usage": {}, "tool_calls": [{"id": "c1", "class": "read"}]}]}
+        with mock.patch.object(factory_ledger, "utc_now", return_value="2026-12-01T00:12:00Z"):
+            lines = self.run_next(names[0], adapter=FakeAdapter(("H6", "H8"), [other]))
+        self.assertEqual(lines, ["WAIT"])
+        snapshot = self.record()["running_agents"]
+        self.assertEqual(snapshot["taken_at"], "2026-12-01T00:12:00Z")
+        self.assertEqual(snapshot["runs"], [
+            {"name": names[1], "agent": "reviewer-security", "round": 1, "run": "rs",
+             "start": "2026-12-01T00:10:00Z", "tool_calls": 1,
+             "last_tool_call": "2026-12-01T00:11:00Z"}])
+
     def test_us2_5_changes_resume_the_builder(self):
         names = self.review_job({"code": "VERDICT: CHANGES", "security": "VERDICT: PASS"},
                                 running=[f"reviewer-code-{JOB}-r1"])

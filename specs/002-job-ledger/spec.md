@@ -298,7 +298,8 @@ files, so the dashboard and the orchestrator see the truth.
   branch, workspace path, stage, round, round limit, intake summary (decision,
   risk, surfaces, rescoped), routed agents (reviewer → tier and host model), current gate
   verdict, review verdicts, cost in USD, metrics, metrics error, start time,
-  end time, and the next-action state (FR-015).
+  end time, the next-action state (FR-015), and, while agents run, the
+  running-agents snapshot `running_agents` (008 US6).
 - **Job folder files**: issue snapshot, intake file (and earlier
   `intake-<k>.md` files), spec, build report, `round-<N>/` (gate record, gate
   log, reviews, merge-gate record), decision, `feedback-<k>.md`, rejection,
