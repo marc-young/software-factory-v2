@@ -1,0 +1,27 @@
+{
+  "id": "020-show-the-running-agents",
+  "issue": 20,
+  "title": "Show the running agents",
+  "issue_url": "https://forge.example/acme/widgets/issues/20",
+  "stage": "build",
+  "round": 1,
+  "round_limit": 3,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "low", "surfaces": ["ui"]},
+  "routed": {"code": {"tier": "medium"}},
+  "gate": "",
+  "reviews": {},
+  "cost_usd": 0.9,
+  "started_at": "2026-12-01T09:40:00Z",
+  "ended_at": null,
+  "next": {"running": ["builder-020-show-the-running-agents"],
+           "live": ["builder-020-show-the-running-agents"], "resumed": [], "cause": "spec"},
+  "running_agents": {
+    "taken_at": "2026-12-01T10:42:00Z",
+    "stuck_after": {"elapsed_seconds": 3000000000, "idle_seconds": 900},
+    "runs": [
+      {"name": "builder-020-show-the-running-agents", "agent": "builder", "round": 1,
+       "run": "run-020-b1", "start": "2026-12-01T10:00:00Z", "tool_calls": 57,
+       "last_tool_call": "2026-12-01T10:40:12Z"}
+    ]
+  }
+}

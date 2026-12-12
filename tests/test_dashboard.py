@@ -605,6 +605,47 @@ class DashboardTest(unittest.TestCase):
         self.assertRegex(script, r"\.dataset\.theme\b|setAttribute\(\s*[\"']data-theme[\"']")
         self.assertRegex(script, r"removeAttribute\(\s*[\"']data-theme[\"']|delete [\w.]+\.dataset\.theme")
 
+    # Running agents (spec 008 User Story 5, issue #161).
+
+    def snapshot(self, job_id):
+        record = fixture_records()[job_id]
+        self.assertIsInstance(record.get("running_agents"), dict, job_id)
+        return record, record["running_agents"]
+
+    def idle_seconds(self, snapshot, entry):
+        taken = datetime.strptime(snapshot["taken_at"], "%Y-%m-%dT%H:%M:%SZ")
+        last = datetime.strptime(entry["last_tool_call"] or entry["start"], "%Y-%m-%dT%H:%M:%SZ")
+        return (taken - last).total_seconds()
+
+    def test_fixtures_have_a_running_job_that_is_not_stuck(self):
+        record, snapshot = self.snapshot("020-show-the-running-agents")
+        self.assertEqual(record["stage"], "build")
+        self.assertGreaterEqual(snapshot["stuck_after"]["elapsed_seconds"], 3000000000)
+        [entry] = snapshot["runs"]
+        self.assertEqual((entry["agent"], entry["round"]), ("builder", record["round"]))
+        self.assertIsNotNone(entry["last_tool_call"])
+        self.assertLess(self.idle_seconds(snapshot, entry), snapshot["stuck_after"]["idle_seconds"])
+
+    def test_fixtures_have_a_review_with_a_stuck_and_a_quiet_reviewer(self):
+        record, snapshot = self.snapshot("021-flag-the-stuck-review")
+        self.assertEqual(record["stage"], "review")
+        stuck, quiet = snapshot["runs"]
+        self.assertTrue(stuck["agent"].startswith("reviewer-") and quiet["agent"].startswith("reviewer-"))
+        self.assertIsNotNone(stuck["last_tool_call"])
+        self.assertGreater(self.idle_seconds(snapshot, stuck), snapshot["stuck_after"]["idle_seconds"])
+        self.assertIsNone(quiet["last_tool_call"])
+        self.assertEqual([e["name"] for e in snapshot["runs"]], record["next"]["running"])
+
+    def test_no_other_fixture_has_running_agents(self):
+        found = sorted(job_id for job_id, record in fixture_records().items() if "running_agents" in record)
+        self.assertEqual(found, ["020-show-the-running-agents", "021-flag-the-stuck-review"])
+
+    def test_main_script_holds_the_stuck_label_and_reasons(self):
+        script = MAIN_SCRIPT.search(self.page).group(1)
+        for text in ("stuck", "stuck: running over", "stuck: no tool call for over",
+                     "running_agents", "no tool call yet", "tool call"):
+            self.assertIn(text, script)
+
 
 if __name__ == "__main__":
     unittest.main()

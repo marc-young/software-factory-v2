@@ -183,6 +183,12 @@
   .rounds li, .metrics { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   .rounds li { margin-bottom: 3px; }
   .round-n { font-size: 11px; color: var(--muted); min-width: 20px; }
+  .agents { list-style: none; margin: 4px 0; padding: 0; font-size: 12px; }
+  .agents li { margin-bottom: 3px; padding-left: 6px; border-left: 2px solid var(--pass); }
+  .agents li.stuck { border-left-color: var(--fail); }
+  .agent-name { font-weight: 600; }
+  .agent-detail { color: var(--muted); }
+  .agent-stuck { white-space: normal; font-weight: 600; }
   .chip {
     padding: 0 6px;
     border-radius: 10px;
@@ -483,6 +489,8 @@ const shown = {};
 // The rendered limits snapshot, whose clock-bound text tick() updates.
 let limitsShown = null;
 let clocks = [];
+// The board's running-agent items, whose elapsed time, snapshot age and stuck label tick() updates.
+let agentClocks = [];
 // The open drawer: {id, selected, view, keys, seq}, or null when it is closed.
 let drawer = null;
 let drawerClock = null;
@@ -730,6 +738,83 @@ function machine(value) {
   return `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds % 3600 / 60))}:${pad(seconds % 60)}`;
 }
 
+function threshold(value) {
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
+// 008 US5: the Ledger's running-agents snapshot, one item per valid entry. An entry whose time or
+// number does not parse is skipped; a threshold or snapshot time that does not parse turns its
+// stuck check off. The idle check is fixed by the snapshot; the elapsed check moves with the clock.
+function runningAgents(snapshot) {
+  if (!isObject(snapshot) || !Array.isArray(snapshot.runs)) {
+    return [];
+  }
+  const limits = isObject(snapshot.stuck_after) ? snapshot.stuck_after : {};
+  const elapsedLimit = threshold(limits.elapsed_seconds);
+  const idleLimit = threshold(limits.idle_seconds);
+  const taken = parseTime(snapshot.taken_at);
+  const items = [];
+  for (const entry of snapshot.runs) {
+    if (!isObject(entry)) {
+      continue;
+    }
+    const start = parseTime(entry.start);
+    const last = entry.last_tool_call === null ? null : parseTime(entry.last_tool_call);
+    if (start === null || (entry.last_tool_call !== null && last === null)
+        || typeof entry.agent !== "string" || !entry.agent || !Number.isInteger(entry.round)
+        || !Number.isInteger(entry.tool_calls) || entry.tool_calls < 0) {
+      continue;
+    }
+    const idle = taken !== null && idleLimit !== null
+      && (taken - (last === null ? start : last)) / 1000 > idleLimit;
+    items.push({
+      agent: entry.agent,
+      round: entry.round,
+      start: entry.start,
+      toolCalls: entry.tool_calls,
+      last: last === null ? null : entry.last_tool_call,
+      taken: taken === null ? null : snapshot.taken_at,
+      elapsedLimit,
+      idleReason: idle ? `stuck: no tool call for over ${machine(idleLimit)}` : null,
+    });
+  }
+  return items;
+}
+
+function agentHtml(a) {
+  const last = a.last === null ? "no tool call yet" : `last tool call ${a.last.slice(11, 19)} UTC`;
+  const calls = `${a.toolCalls} tool call${a.toolCalls === 1 ? "" : "s"}`;
+  return `<li class="agent-run"><span class="agent-name">${esc(a.agent)}</span> `
+    + `<span class="agent-detail">round ${esc(a.round)} · <span class="agent-elapsed">${NONE}</span>`
+    + ` · ${esc(calls)} · ${esc(last)} · <span class="agent-age"></span></span> `
+    + '<span class="chip st-fail agent-stuck" hidden></span></li>';
+}
+
+// The stuck reasons of a running-agent item at now, in the order of 008 US5.
+function stuckReasons(a, now) {
+  const reasons = [];
+  if (a.elapsedLimit !== null && (now - parseTime(a.start)) / 1000 > a.elapsedLimit) {
+    reasons.push(`stuck: running over ${machine(a.elapsedLimit)}`);
+  }
+  if (a.idleReason !== null) {
+    reasons.push(a.idleReason);
+  }
+  return reasons;
+}
+
+function tickAgents(now) {
+  for (const {element, agent} of agentClocks) {
+    setText(element.querySelector(".agent-elapsed"), elapsed(agent.start, null, now));
+    setText(element.querySelector(".agent-age"), agent.taken === null ? "snapshot age unknown"
+      : `snapshot ${duration(now - parseTime(agent.taken))} old`);
+    const reasons = stuckReasons(agent, now);
+    const label = element.querySelector(".agent-stuck");
+    setText(label, reasons.join("; "));
+    label.hidden = !reasons.length;
+    element.classList.toggle("stuck", reasons.length > 0);
+  }
+}
+
 function sequence(id) {
   const match = /^(\d+)-/.exec(id);
   return match ? Number(match[1]) : -1;
@@ -745,6 +830,7 @@ async function card(id, record) {
     slug: match ? match[2] : "",
     stage,
     running: isRunning(stage),
+    agents: isRunning(stage) ? runningAgents(record.running_agents) : [],
     flag: FLAGS[stage] || null,
     title: typeof record.title === "string" ? record.title : "",
     issue: Number.isInteger(record.issue) ? record.issue : null,
@@ -1069,6 +1155,10 @@ function cardHtml(c) {
       + chip("gate", r.gate) + r.reviews.map((v) => chip(v.name, v.state)).join("") + "</li>").join("")
       + "</ol>");
   }
+  if (c.agents.length) {
+    parts.push('<ul class="agents" aria-label="running agents">' + c.agents.map(agentHtml).join("")
+      + "</ul>");
+  }
   if (c.metrics.length) {
     parts.push('<ul class="metrics">' + c.metrics.map((m) =>
       `<li class="chip metric">${esc(m.group)} ${esc(m.key)}: ${esc(m.value)}</li>`).join("") + "</ul>");
@@ -1116,6 +1206,8 @@ function render(view) {
   }).join("");
   const elements = document.querySelectorAll("#board .clock");
   clocks = placed.map((c, i) => ({element: elements[i], started: c.started, ended: c.ended}));
+  const items = document.querySelectorAll("#board .agent-run");
+  agentClocks = placed.flatMap((c) => c.agents).map((agent, i) => ({element: items[i], agent}));
   document.getElementById("footer").innerHTML =
     "<span><code>/factory run</code> drains the queue</span>"
     + "<span><code>/factory run &lt;n&gt;</code> runs issue n now</span>"
@@ -1693,6 +1785,7 @@ function tick() {
       clock.element.textContent = text;
     }
   }
+  tickAgents(now);
   tickLimits(now);
 }
 
