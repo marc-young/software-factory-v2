@@ -181,7 +181,8 @@ mapping and the price rows name host models.
    the adapter's raw fixture records into the expected neutral records
    (dedupe, synthetic messages, wrappers, error ends, unparseable records);
    translating fixture limits data; and that every declaration in FR-004 is
-   present and well formed.
+   present and well formed, the GenAI provider name (`genai_provider`, a
+   non-empty string) included.
 2. **Given** a core file that contains one of the active adapter's **host
    terms** (for example a vendor, host, model or host tool name), **When** the
    project checks run, **Then** they fail and name the file, the line and the
@@ -219,6 +220,8 @@ mapping and the price rows name host models.
   - its headless command for a prompt (H13), without any permission-skipping
     flag;
   - its token usage categories (the price row fields);
+  - its GenAI provider name (`genai_provider`), the OpenTelemetry
+    `gen_ai.provider.name` value that the export uses (027);
   - its permission-denial phrases (008 FR-008);
   - its short-name rule for host model ids;
   - its host terms (User Story 5);
