@@ -17,7 +17,16 @@ recovered, end kind, tool calls, resumes, tool errors, denials, reply verdict,
 LOOKED AT), and appends the reserved Factory group, counted from those rows
 and the job's files, after the project's groups in metrics. Run-record
 trouble (adapter warnings, an unreadable log) only adds an "agent runs:" note
-to metrics_error; it never fails the sync or blocks a move. A
+to metrics_error; it never fails the sync or blocks a move. The same sync,
+and the next-action save, also save a trimmed copy of each finished tied run
+whose row fails a per-run health kind (spec 019 US1.4) to runs/<run id>.json
+in the job folder, once and never rewritten: its prompts, its agent messages'
+metadata and tool calls and its tool results' ok and first_line, with text cut
+to the run_copies limits (code defaults), never full tool output. A copy over
+the file cap drops trailing messages; one past the file or job cap, an unsafe
+run id, a bad run_copies setting or a failed write only adds a "runs:" note
+to metrics_error. Only the Ledger writes the copies; no tool executes, sources
+or evaluates them. A
 summary prints a table of jobs with their total cost; it refreshes
 each record in memory for display and saves nothing. A review saves a routed
 reviewer's review, read from standard input, as the current round's
@@ -2824,16 +2833,227 @@ def project_metrics(project_root, job_dir):
         return None, f"metrics.sh: {type(e).__name__}: {e}"
 
 
-def agent_runs(job_dir, record, adapter, log, groups=None, problem=None):
-    """Write the agent-run log, set metrics and metrics_error (008 FR-003 to FR-009).
+# ---- run copies (spec 008 User Story 4) ----------------------------------------
+
+RUNS_DIR = "runs"
+RUN_COPIES = "run_copies"
+RUN_COPY_DEFAULTS = {"prompt_chars": 2000, "text_chars": 500, "file_bytes": 65536,
+                     "job_bytes": 1048576}
+CUT_MARK = " [cut]"
+SAFE_RUN_ID = re.compile(r"[A-Za-z0-9._-]+")
+COPY_KEYS = {
+    "prompt": ("id", "time", "role", "text"),
+    "agent": ("id", "time", "role", "model", "usage", "error", "text", "tool_calls"),
+    "tool": ("id", "time", "role", "call_id", "ok", "first_line"),
+}
+CALL_KEYS = ("id", "class", "name", "path", "command")
+HEALTH_TIME = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?"
+                         r"(?:(Z)|([+-]\d{2}):?(\d{2}))$")
+
+
+class CopyNote(Exception):
+    """A run copy that is not saved. Its message is the runs: note."""
+
+
+def run_copy_settings(config):
+    """The run_copies limits, else the code defaults; CopyNote when the setting is bad."""
+    values = dict(RUN_COPY_DEFAULTS)
+    if RUN_COPIES not in config:
+        return values
+    setting = config[RUN_COPIES]
+    if not isinstance(setting, dict):
+        raise CopyNote(f"runs: {RUN_COPIES} must be an object, found "
+                       f"{factory_config.quote(setting)}")
+    for key in RUN_COPY_DEFAULTS:
+        if key in setting:
+            value = setting[key]
+            if not is_int(value) or value < 1:
+                raise CopyNote(f"runs: {RUN_COPIES}.{key} must be a positive integer, found "
+                               f"{factory_config.quote(value)}")
+            values[key] = value
+    return values
+
+
+def health_time(value):
+    """A row's start as health reads it (factory_health.parse_time), or None."""
+    if not isinstance(value, str):
+        return None
+    match = HEALTH_TIME.match(value)
+    if not match:
+        return None
+    base, fraction, zulu, hours, minutes = match.groups()
+    try:
+        moment = datetime.fromisoformat(base + ("+00:00" if zulu else f"{hours}:{minutes}"))
+    except ValueError:
+        return None
+    if fraction:
+        moment = moment.replace(microsecond=int(fraction[:6].ljust(6, "0")))
+    return moment.astimezone(timezone.utc)
+
+
+def latest_row(rows):
+    """The row with the greatest start; a missing or unparseable start counts as earliest."""
+    def key(row):
+        moment = health_time(row.get("start"))
+        return (moment is not None, moment or datetime.min.replace(tzinfo=timezone.utc))
+    return max(rows, key=key)
+
+
+def fails_a_kind(job_dir, row):
+    """Whether the row fails a per-run kind of 019 US1.4 other than gate-fail."""
+    required = row.get("required_file")
+    if required is not None and row.get("file_first_try") is not True:
+        return True
+    if row.get("end_kind") != "handback":
+        return True
+    reply = row.get("reply_verdict")
+    if reply in VERDICTS.values() and isinstance(required, str):
+        saved = saved_verdict(job_dir / required)
+        if saved is not None and saved != reply:
+            return True
+    if count(row.get("denials")) >= 1 or count(row.get("tool_errors")) >= 1:
+        return True
+    seen = row.get("looked_at")
+    return row.get("agent") in LOOKS and isinstance(seen, str) and seen.startswith("nothing")
+
+
+def failing_rows(job_dir, rows):
+    """The rows that fail a per-run kind, in row order, decided as health decides them."""
+    charged = set()
+    for folder in job_dir.glob("round-*"):
+        if not (ROUND_FOLDER.match(folder.name) and folder.is_dir()):
+            continue
+        text = file_text(folder / "checks.md")
+        if text is None or header(text).get("GATE") != "FAIL":
+            continue
+        number = int(folder.name[len("round-"):])
+        builders = [r for r in rows if r.get("agent") == "builder" and r.get("round") == number]
+        if builders:
+            charged.add(id(latest_row(builders)))
+    return [row for row in rows if id(row) in charged or fails_a_kind(job_dir, row)]
+
+
+def cut(value, limit):
+    """A string past its limit keeps its first <limit> characters and the cut marker."""
+    if isinstance(value, str) and len(value) > limit:
+        return value[:limit] + CUT_MARK
+    return value
+
+
+def copy_message(message, limits):
+    """One message of a run copy: only the keys of its role, with text cut; None to leave out."""
+    keys = COPY_KEYS.get(message.get("role"))
+    if keys is None:
+        return None
+    text_limit = limits["prompt_chars" if message["role"] == "prompt" else "text_chars"]
+    copied = {}
+    for key in keys:
+        if key not in message:
+            continue
+        value = message[key]
+        if key in ("text", "first_line"):
+            value = cut(value, text_limit)
+        elif key == "tool_calls":
+            if not isinstance(value, list):
+                continue
+            value = [{k: cut(c[k], limits["text_chars"]) for k in CALL_KEYS if k in c}
+                     for c in value if isinstance(c, dict)]
+        copied[key] = value
+    return copied
+
+
+def copy_text(run, messages, dropped):
+    data = {"id": run.get("id"), "agent": run.get("agent"), "start": run.get("start"),
+            "end": run.get("end"), "finished": run.get("finished"), "cut_messages": dropped,
+            "messages": messages}
+    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def run_copy(run, limits):
+    """The run copy's UTF-8 bytes, cut to the file cap by dropping trailing messages."""
+    messages = [m for m in (copy_message(m, limits) for m in run.get("messages") or ()
+                            if isinstance(m, dict)) if m is not None]
+    data = copy_text(run, messages, 0)
+    if len(data) <= limits["file_bytes"]:
+        return data
+    low, high = 0, len(messages) - 1
+    if len(copy_text(run, [], len(messages))) > limits["file_bytes"]:
+        raise CopyNote(f"runs: {run.get('id')}: not saved, over the file cap of "
+                       f"{limits['file_bytes']} bytes")
+    while low < high:
+        middle = (low + high + 1) // 2
+        if len(copy_text(run, messages[:middle], len(messages) - middle)) <= limits["file_bytes"]:
+            low = middle
+        else:
+            high = middle - 1
+    return copy_text(run, messages[:low], len(messages) - low)
+
+
+def save_run_copy(job_dir, run, limits):
+    """Save runs/<id>.json once, atomically; CopyNote when it is not saved."""
+    run_id = run.get("id")
+    if not (isinstance(run_id, str) and SAFE_RUN_ID.fullmatch(run_id)
+            and run_id not in (".", "..")):
+        raise CopyNote(f"runs: {run_id}: not a safe file name")
+    folder = job_dir / RUNS_DIR
+    path = folder / f"{run_id}.json"
+    try:
+        if os.path.lexists(path):
+            return
+        data = run_copy(run, limits)
+        folder.mkdir(exist_ok=True)
+        used = sum(p.stat().st_size for p in folder.glob("*.json") if p.is_file())
+        if used + len(data) > limits["job_bytes"]:
+            raise CopyNote(f"runs: {run_id}: not saved, over the job cap of "
+                           f"{limits['job_bytes']} bytes")
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=f"{run_id}.", suffix=".tmp")
+        try:
+            with open(fd, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+            raise
+    except OSError as e:
+        raise CopyNote(f"runs: {run_id}: {e.strerror or e}") from None
+
+
+def save_run_copies(job_dir, rows, records, config):
+    """Save a copy of each finished run whose row fails a kind; return the runs: notes."""
+    try:
+        limits = run_copy_settings(config)
+    except CopyNote as e:
+        return [str(e)]
+    by_id = {run.get("id"): run for run in records}
+    notes = []
+    for row in failing_rows(job_dir, rows):
+        run = by_id.get(row.get("id"))
+        if run is None or run.get("finished") is not True:
+            continue
+        try:
+            save_run_copy(job_dir, run, limits)
+        except CopyNote as e:
+            notes.append(str(e))
+        except Exception as e:  # FR-020: a run copy never fails the sync
+            notes.append(f"runs: {run.get('id')}: {type(e).__name__}: {e}")
+    return notes
+
+
+def agent_runs(job_dir, record, adapter, log, config, groups=None, problem=None):
+    """Write the agent-run log and run copies, set metrics and metrics_error (008 FR-003 to
+    FR-009 and FR-012 to FR-021).
 
     Return the rows it used: the merged rows, or the existing log's rows when
     the host has no run records.
 
-    groups are the project's validated groups from this sync, None for none;
-    problem is the metrics script's failure message, which goes first in
-    metrics_error. Run-record trouble only adds an "agent runs:" note; it
-    never fails the sync.
+    config is the configuration, read for run_copies; groups are the project's
+    validated groups from this sync, None for none; problem is the metrics
+    script's failure message, which goes first in metrics_error. Run-record
+    trouble only adds an "agent runs:" note and run-copy trouble a "runs:"
+    note after it; neither ever fails the sync.
     """
     job_dir = Path(job_dir)
     old, unreadable = read_runs(job_dir)
@@ -2847,7 +3067,8 @@ def agent_runs(job_dir, record, adapter, log, groups=None, problem=None):
             notes.append(unreadable)
         tie = f"Job folder: {job_dir.resolve().as_posix()}/"
         phrases = adapter.declarations.get("denial_phrases") or []
-        new = [run_row(run, job_dir, phrases) for run in log.records if tied(run, tie)]
+        records = [run for run in log.records if tied(run, tie)]
+        new = [run_row(run, job_dir, phrases) for run in records]
         rows = merge_runs(old, new)
         if new and not unreadable:
             text = json.dumps({"runs": rows}, indent=2, ensure_ascii=False) + "\n"
@@ -2855,6 +3076,7 @@ def agent_runs(job_dir, record, adapter, log, groups=None, problem=None):
                 write_text(job_dir / AGENT_RUNS, text)
             except Refusal as e:
                 notes.append(f"agent runs: {e}")
+        notes += save_run_copies(job_dir, rows, records, config)
     project = {"groups": groups} if groups is not None else None
     record["metrics"] = with_factory_group(project, factory_group(job_dir, rows, adapter))
     parts = ([problem] if problem else []) + (notes if log.available else [NO_RUN_RECORDS])
@@ -2883,7 +3105,7 @@ def sync(jobs_dir, job, config, adapter, project_root):
         record = refresh(job_dir, read_record(job_dir))
         log = factory_hosts.run_log(adapter, project_root)
         record["cost_usd"] = job_cost(job_dir, config, adapter, log)
-        rows = agent_runs(job_dir, record, adapter, log, groups, problem)
+        rows = agent_runs(job_dir, record, adapter, log, config, groups, problem)
         record["machine_seconds"], record["machine_phases"] = machine_time(job_dir, rows)
         save_record(job_dir, record)
     return job_dir.name, record

@@ -183,7 +183,7 @@ class NextAction:
                 record = ledger.refresh(self.job_dir, ledger.read_record(self.job_dir))
                 log = factory_hosts.run_log(self.adapter, self.project_root)
                 record["cost_usd"] = ledger.job_cost(self.job_dir, self.config, self.adapter, log)
-                rows = ledger.agent_runs(self.job_dir, record, self.adapter, log)
+                rows = ledger.agent_runs(self.job_dir, record, self.adapter, log, self.config)
                 record["machine_seconds"], record["machine_phases"] = ledger.machine_time(
                     self.job_dir, rows)
                 state = next_of(record)

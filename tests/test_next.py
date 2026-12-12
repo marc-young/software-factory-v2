@@ -879,6 +879,19 @@ class NextTest(unittest.TestCase):
                           "review": 20.0, "approve": 0.0})
         self.assertEqual(record["machine_seconds"], 123.0)
 
+    def test_fr007_the_save_saves_run_copies(self):
+        tie = f"Job: {JOB}. Job folder: {self.job_dir.resolve().as_posix()}/"
+        failing = {"id": "b9", "agent": "builder", "finished": True,
+                   "start": "2026-12-01T00:00:00Z", "end": "2026-12-01T00:01:00Z",
+                   "messages": [{"role": "prompt", "text": f"{tie} Build round 1."},
+                                {"role": "agent", "model": "model-x", "usage": {},
+                                 "text": "done"}]}
+        self.write_record("build")
+        self.run_next(adapter=FakeAdapter(("H8",), [failing]))
+        copy = json.loads((self.job_dir / "runs" / "b9.json").read_bytes())
+        self.assertEqual((copy["id"], copy["agent"], copy["cut_messages"]), ("b9", "builder", 0))
+        self.assertEqual(self.record()["metrics_error"], "")
+
     def test_a_failed_sync_keeps_the_moves_and_stops(self):
         tie = f"Job: {JOB}. Job folder: {self.job_dir.resolve().as_posix()}/"
         run = {"id": "r1", "agent": "spec-writer", "start": "2026-12-01T00:00:00Z",
