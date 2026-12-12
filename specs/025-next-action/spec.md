@@ -211,7 +211,7 @@ refuses, once and twice.
 - **FR-007**: The operation MUST save the record, synced, before it prints, so
   a session that dies right after a call loses nothing. The save sets the
   job's cost, agent runs, run copies (008 US4), machine time (008 FR-011) and
-  the running-agents snapshot (008 US5).
+  the running-agents snapshot (008 US6).
 - **FR-008**: Its decision code (everything in this spec) is part of how the
   factory judges itself: the Approver escalates any change to it (015).
 

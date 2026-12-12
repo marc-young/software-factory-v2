@@ -6,8 +6,8 @@ Issue #161 asks the board to show which agents are running for a job, how
 long they have run and when they last called a tool, and to flag runs that
 look stuck. The host's run records already hold unfinished runs with timed
 messages (spec 024 FR-006), but the board reads only the job folders, and the
-orchestrator never writes to them while it waits. Spec 008 User Story 5 (FR-023
-to FR-026) and spec 017 User Story 1.6 describe the behavior; these choices
+orchestrator never writes to them while it waits. Spec 008 User Story 6 (FR-030
+to FR-033) and spec 017 User Story 1.6 describe the behavior; these choices
 were left to the build.
 
 ## Decision

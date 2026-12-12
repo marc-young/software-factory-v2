@@ -39,7 +39,7 @@ every stage, and check the columns and cards.
 5. **Given** the footer, **Then** it shows the commands, how many jobs are
    running, and the total API-equivalent cost.
 6. **Given** a job in a running stage whose record has a running-agents
-   snapshot (008 US5), **Then** its card shows one item per valid entry: the
+   snapshot (008 US6), **Then** its card shows one item per valid entry: the
    agent, `round <n>`, the elapsed time since the run's start as `H:MM:SS`
    (ticking), `<k> tool calls`, `last tool call <HH:MM:SS> UTC` or `no tool
    call yet`, and `snapshot <duration> old` (ticking). An item is stuck, and

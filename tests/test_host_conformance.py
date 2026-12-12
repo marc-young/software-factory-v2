@@ -4,7 +4,7 @@ It runs against every adapter folder in factory/hosts/ and against the
 test-only fixture adapters in tests/fixtures/hosts/. For each adapter it checks
 its declarations (FR-003, FR-004), its render of the shared fixture
 definitions (tests/fixtures/definitions/) with neutral model names, its run-log
-cases (H8) and its limits cases (H9). Host-format fixtures are read only from
+and session cases (H8) and its limits cases (H9). Host-format fixtures are read only from
 each adapter's own tests/fixtures/ folder, and every run uses a temporary hosts
 folder, host home, project and target. A new adapter must pass this suite.
 
@@ -46,6 +46,8 @@ REQUIRED_CAPABILITIES = CAPABILITIES[:5]
 LIMIT_KEY = "max_concurrent_subagents"
 REQUIRED_RUN_LOG_CASES = ("streamed", "synthetic", "wrapped-prompt", "limit-error", "api-error", "bad-json",
                           "two-runs")
+SESSION_FIXTURES = FIXTURES / "sessions"
+REQUIRED_SESSION_CASES = ("found", "missing", "bad")
 
 
 def one_line(text):
@@ -123,6 +125,9 @@ def declaration_problems(folder, definitions_dir=factory_render.DEFINITIONS_DIR)
     phrases = declarations.get("denial_phrases")
     if not isinstance(phrases, list) or not all(isinstance(p, str) and p for p in phrases):
         report("denial_phrases", f"must be a list of non-empty strings, found {json.dumps(phrases)}")
+    provider = declarations.get("genai_provider")
+    if not isinstance(provider, str) or not provider:
+        report("genai_provider", f"must be a non-empty string, found {json.dumps(provider)}")
     try:
         factory_hosts.check_short_name(declarations.get("short_name"), folder / "adapter.json")
     except factory_hosts.HostError as e:
@@ -149,7 +154,7 @@ def declaration_problems(folder, definitions_dir=factory_render.DEFINITIONS_DIR)
         if not isinstance(env, str) or not env:
             report("host_home.env", f"must be a non-empty string with {factory_hosts.RUN_RECORDS}")
         module = factory_hosts.load_module(folder, factory_hosts.RUN_LOG_MODULE)
-        for function in ("read_run_log", "run_records_dir"):
+        for function in ("read_run_log", "run_records_dir", "read_session"):
             if not callable(getattr(module, function, None)):
                 report(f"{factory_hosts.RUN_LOG_MODULE}.py", f"must define {function} with "
                                                              f"{factory_hosts.RUN_RECORDS}")
@@ -269,6 +274,53 @@ def no_run_log_problems(folder):
     return []
 
 
+def session_cases(folder):
+    """The adapter's session cases: the folders under tests/fixtures/sessions/ holding an expected.json."""
+    return sorted(path.parent.name for path in (Path(folder) / SESSION_FIXTURES).glob("*/expected.json"))
+
+
+def missing_session_problems(folder):
+    cases = session_cases(folder)
+    return [f"{Path(folder).name}: session: missing required case {case}"
+            for case in REQUIRED_SESSION_CASES if case not in cases]
+
+
+def session_case_problems(folder, case):
+    """Copy one session case into a temporary host home and compare the session record with expected.json."""
+    folder = Path(folder)
+    name = folder.name
+    adapter = load(folder)
+    case_dir = folder / SESSION_FIXTURES / case
+    want = json.loads((case_dir / "expected.json").read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp).resolve()
+        project = tmp / "project"
+        project.mkdir()
+        env = {adapter.declarations["host_home"]["env"]: str(tmp / "home")}
+        shutil.copytree(case_dir / "project", factory_hosts.run_records_location(adapter, project, env))
+        log = factory_hosts.session_record(adapter, project, want["marker"], env)
+    problems = []
+    if not log.available:
+        problems.append(f"{name}: session case {case}: the session record is unavailable")
+    if log.record != want["record"]:
+        problems.append(f"{name}: session case {case}: the record differs from expected.json")
+    if (len(log.warnings) != len(want["warnings"])
+            or not all(expected in warning and "\n" not in warning
+                       for warning, expected in zip(log.warnings, want["warnings"]))):
+        problems.append(one_line(f"{name}: session case {case}: the warnings {json.dumps(log.warnings)} "
+                                 f"don't match expected.json {json.dumps(want['warnings'])}"))
+    return problems
+
+
+def no_session_problems(folder):
+    """Without H8 the session record is unavailable and there is no record."""
+    with tempfile.TemporaryDirectory() as tmp:
+        log = factory_hosts.session_record(load(Path(folder)), Path(tmp), "RUN 20261201-100000", {})
+    if log.available or log.record is not None:
+        return [f"{Path(folder).name}: session: available without {factory_hosts.RUN_RECORDS}"]
+    return []
+
+
 def limits_cases(folder):
     """The adapter's limits cases: <case>.json raw data next to <case>.expected.json."""
     return sorted(path.name[:-len(".json")] for path in (Path(folder) / LIMITS_FIXTURES).glob("*.json")
@@ -328,6 +380,18 @@ class ConformanceTest(unittest.TestCase):
                 with self.subTest(adapter=folder.name, case=case):
                     self.assertEqual(run_log_case_problems(folder, case), [])
 
+    def test_session(self):
+        for folder in adapter_folders():
+            if factory_hosts.RUN_RECORDS not in load(folder).capabilities:
+                with self.subTest(adapter=folder.name, case="unavailable"):
+                    self.assertEqual(no_session_problems(folder), [])
+                continue
+            with self.subTest(adapter=folder.name, case="required cases"):
+                self.assertEqual(missing_session_problems(folder), [])
+            for case in session_cases(folder):
+                with self.subTest(adapter=folder.name, case=case):
+                    self.assertEqual(session_case_problems(folder, case), [])
+
     def test_limits(self):
         for folder in adapter_folders():
             if factory_hosts.LIMITS_DATA not in load(folder).capabilities:
@@ -364,6 +428,32 @@ class BrokenAdapterTest(unittest.TestCase):
     def test_copy_passes_before_it_is_broken(self):
         self.assertEqual(declaration_problems(self.folder), [])
         self.assertEqual(missing_run_log_problems(self.folder), [])
+        self.assertEqual(missing_session_problems(self.folder), [])
+
+    def test_read_session_removed(self):
+        path = self.folder / f"{factory_hosts.RUN_LOG_MODULE}.py"
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("def read_session(", "def _no_read_session("), encoding="utf-8", newline="\n")
+        self.assertEqual(declaration_problems(self.folder),
+                         [f"{self.name}: {factory_hosts.RUN_LOG_MODULE}.py: must define read_session with "
+                          f"{factory_hosts.RUN_RECORDS}"])
+
+    def test_missing_required_session_case(self):
+        for case in REQUIRED_SESSION_CASES:
+            with self.subTest(case=case):
+                shutil.rmtree(self.folder / SESSION_FIXTURES / case)
+                self.assertEqual(missing_session_problems(self.folder),
+                                 [f"{self.name}: session: missing required case {case}"])
+                shutil.copytree(HOSTS_DIR / self.name / SESSION_FIXTURES / case, self.folder / SESSION_FIXTURES / case)
+
+    def test_expected_session_record_with_one_field_changed(self):
+        path = self.folder / SESSION_FIXTURES / "found" / "expected.json"
+        self.assertEqual(session_case_problems(self.folder, "found"), [])
+        expected = json.loads(path.read_text(encoding="utf-8"))
+        expected["record"]["id"] += "-changed"
+        path.write_text(json.dumps(expected), encoding="utf-8", newline="\n")
+        self.assertEqual(session_case_problems(self.folder, "found"),
+                         [f"{self.name}: session case found: the record differs from expected.json"])
 
     def test_host_terms_removed(self):
         self.edit(lambda d: d.pop("host_terms"))
@@ -372,6 +462,10 @@ class BrokenAdapterTest(unittest.TestCase):
     def test_guide_files_empty(self):
         self.edit(lambda d: d.update(guide_files=[]))
         self.assert_reported(declaration_problems(self.folder), "guide_files")
+
+    def test_genai_provider_removed(self):
+        self.edit(lambda d: d.pop("genai_provider"))
+        self.assert_reported(declaration_problems(self.folder), "genai_provider")
 
     def test_concurrent_subagent_limit_zero(self):
         self.edit(lambda d: d.update({LIMIT_KEY: 0}))

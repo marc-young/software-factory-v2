@@ -605,7 +605,7 @@ class DashboardTest(unittest.TestCase):
         self.assertRegex(script, r"\.dataset\.theme\b|setAttribute\(\s*[\"']data-theme[\"']")
         self.assertRegex(script, r"removeAttribute\(\s*[\"']data-theme[\"']|delete [\w.]+\.dataset\.theme")
 
-    # Running agents (spec 008 User Story 5, issue #161).
+    # Running agents (spec 008 User Story 6, issue #161).
 
     def snapshot(self, job_id):
         record = fixture_records()[job_id]

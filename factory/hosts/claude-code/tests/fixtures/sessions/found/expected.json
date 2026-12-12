@@ -1,0 +1,30 @@
+{
+  "marker": "RUN 20261201-100000",
+  "warnings": [],
+  "record": {
+    "id": "sess-a",
+    "agent": null,
+    "finished": true,
+    "start": "2026-12-01T10:00:00.000Z",
+    "end": "2026-12-01T10:00:04.000Z",
+    "messages": [
+      {"id": "u-o-1", "time": "2026-12-01T10:00:00.000Z", "role": "prompt", "text": "/factory run"},
+      {
+        "id": "msg_o_1", "time": "2026-12-01T10:00:01.000Z", "role": "agent", "model": "claude-opus-4-1",
+        "usage": {"input": 3, "output": 40, "cache_write_5m": 100, "cache_write_1h": 200, "cache_read": 500},
+        "text": "Starting the run.",
+        "tool_calls": [
+          {"id": "toolu_o1", "class": "shell", "name": "Bash", "command": "python3 -B factory/bin/factory_ledger.py run-start"}
+        ]
+      },
+      {"id": "toolu_o1", "time": "2026-12-01T10:00:02.000Z", "role": "tool", "call_id": "toolu_o1", "ok": true, "first_line": "RUN 20261201-100000"},
+      {
+        "id": "msg_o_2", "time": "2026-12-01T10:00:03.000Z", "role": "agent", "model": "claude-opus-4-1",
+        "usage": {"input": 2, "output": 8, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 900},
+        "text": "Run 20261201-100000 started.",
+        "tool_calls": []
+      },
+      {"id": "msg_o_3", "time": "2026-12-01T10:00:04.000Z", "role": "agent", "text": "No response requested.", "tool_calls": []}
+    ]
+  }
+}

@@ -432,7 +432,7 @@
 </script>
 
 <script type="application/json" id="pattern-kinds">
-["no-result", "abnormal-end", "verdict-mismatch", "denials", "tool-errors", "looked-at-nothing", "gate-fail", "escapes"]
+["no-result", "abnormal-end", "verdict-mismatch", "denials", "tool-errors", "looked-at-nothing", "loop", "gate-fail", "escapes", "reverts"]
 </script>
 
 <script>
@@ -742,7 +742,7 @@ function threshold(value) {
   return Number.isInteger(value) && value > 0 ? value : null;
 }
 
-// 008 US5: the Ledger's running-agents snapshot, one item per valid entry. An entry whose time or
+// 008 US6: the Ledger's running-agents snapshot, one item per valid entry. An entry whose time or
 // number does not parse is skipped; a threshold or snapshot time that does not parse turns its
 // stuck check off. The idle check is fixed by the snapshot; the elapsed check moves with the clock.
 function runningAgents(snapshot) {
@@ -790,7 +790,7 @@ function agentHtml(a) {
     + '<span class="chip st-fail agent-stuck" hidden></span></li>';
 }
 
-// The stuck reasons of a running-agent item at now, in the order of 008 US5.
+// The stuck reasons of a running-agent item at now, in the order of 008 US6.
 function stuckReasons(a, now) {
   const reasons = [];
   if (a.elapsedLimit !== null && (now - parseTime(a.start)) / 1000 > a.elapsedLimit) {

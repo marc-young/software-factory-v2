@@ -2,8 +2,12 @@
 
 An adapter is a folder under factory/hosts/<name>/ holding its declarations in
 adapter.json and, when it supports run records (H8), a run_log.py whose
-read_run_log(project_root, env) returns (records, warnings) and whose
-run_records_dir(project_root, env) returns the folder those records come from.
+read_run_log(project_root, env) returns (records, warnings), whose
+run_records_dir(project_root, env) returns the folder those records come from,
+and whose read_session(project_root, marker, env) returns (record, warnings):
+the neutral record, with agent None, of the main session (the orchestrator's
+own session, never a subagent run) holding a tool result whose first line is
+marker, or None when there is none.
 When it supports usage-limit data (H9), a limits_status.py whose translate(text)
 turns the host's raw limits data into neutral windows, {"short": ..., "long": ...}.
 """
@@ -39,12 +43,20 @@ class Adapter:
     read_run_log: object = None
     run_records_dir: object = None
     translate_limits: object = None
+    read_session: object = None
 
 
 @dataclass
 class RunLog:
     available: bool
     records: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+
+
+@dataclass
+class SessionLog:
+    available: bool
+    record: object = None
     warnings: list = field(default_factory=list)
 
 
@@ -64,7 +76,8 @@ def load_adapter(name, hosts_dir=HOSTS_DIR):
     return Adapter(name, declarations, frozenset(declarations.get("capabilities", ())),
                    getattr(run_log_module, "read_run_log", None),
                    getattr(run_log_module, "run_records_dir", None),
-                   getattr(limits_module, "translate", None))
+                   getattr(limits_module, "translate", None),
+                   getattr(run_log_module, "read_session", None))
 
 
 def load_module(folder, stem):
@@ -112,6 +125,14 @@ def run_log(adapter, project_root, env=None):
         return RunLog(available=False)
     records, warnings = adapter.read_run_log(project_root, env)
     return RunLog(available=True, records=list(records), warnings=list(warnings))
+
+
+def session_record(adapter, project_root, marker, env=None):
+    """The orchestrator session's neutral record found by marker. Without H8, unavailable."""
+    if RUN_RECORDS not in adapter.capabilities:
+        return SessionLog(available=False)
+    record, warnings = adapter.read_session(project_root, marker, env)
+    return SessionLog(available=True, record=record, warnings=list(warnings))
 
 
 def run_records_location(adapter, project_root, env=None):

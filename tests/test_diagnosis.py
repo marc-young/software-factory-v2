@@ -249,6 +249,13 @@ class ProposeTest(DiagnosisTestCase):
         self.assertIn("Don't build it in this project", body.splitlines()[0])
         self.assertEqual(body.splitlines()[-1], factory_health.marker(WHO, KIND))
 
+    def test_a_loop_pattern_passes_the_kind_check(self):
+        path = self.write(compose({"PATTERN": f"{WHO} loop"}, {
+            "Prediction": f"`{WHO} loop`: 3/3 (1.0) now, target 0.1, over 10 runs."}))
+        self.assertEqual(self.ok("propose", path), f"filed {URL}\n")
+        self.assertEqual(self.runner.creates()[0][2].splitlines()[-1],
+                         factory_health.marker(WHO, "loop"))
+
     def test_us3_2_no_note_or_suffix_outside_an_install(self):
         path = self.write(compose())
         self.assertNotIn("upstream", self.ok("propose", path))

@@ -6,6 +6,7 @@
   "max_concurrent_subagents": 2,
   "short_name": "^nh-([a-z]+)",
   "usage_categories": ["input", "output", "cache_write_5m", "cache_write_1h", "cache_read"],
+  "genai_provider": "neutral-provider",
   "tool_classes": {
     "nh-view": "read",
     "nh-find": "search",

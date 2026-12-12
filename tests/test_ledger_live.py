@@ -1,4 +1,4 @@
-"""Tests for the Ledger's running-agents snapshot and live command (spec 008 User Story 5).
+"""Tests for the Ledger's running-agents snapshot and live command (spec 008 User Story 6).
 
 Every test builds its job folders, configuration and hosts folder in a
 temporary directory (test_ledger_runs.RunsFixture), passes a fake adapter that

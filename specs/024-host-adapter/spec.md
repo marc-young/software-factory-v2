@@ -122,6 +122,15 @@ temporary host home, and the neutral records they must produce.
    is unavailable, and returns no records. That is never an error.
 8. **Given** the host home override, **Then** the adapter reads only from it,
    so tests never read real records.
+9. **Given** a marker line (`RUN <id>`, 008 US5), **When** the orchestrator's
+   session record is requested, **Then** the adapter returns the neutral
+   record (FR-006, `agent` null) of the first main session, in path order,
+   holding a tool result whose first line equals the marker, parsed like a
+   subagent run (dedupe, synthetic messages, wrappers, error ends). With no
+   such session the record is none and there is no warning. A main session
+   that holds the marker but can't be parsed is skipped with one warning line.
+   A subagent transcript is never a session record, and the run log (scenario
+   1) never includes a main session.
 
 ---
 
@@ -180,8 +189,12 @@ mapping and the price rows name host models.
    **Then** it checks: rendering the shared fixture definitions; translating
    the adapter's raw fixture records into the expected neutral records
    (dedupe, synthetic messages, wrappers, error ends, unparseable records);
-   translating fixture limits data; and that every declaration in FR-004 is
-   present and well formed.
+   with H8, that the adapter has a session read and that its session cases
+   `found`, `missing` and `bad` give the expected record and warnings (US2.9),
+   and without H8 that no session record is available; translating fixture
+   limits data; and that every declaration in FR-004 is present and well
+   formed, the GenAI provider name (`genai_provider`, a non-empty string)
+   included.
 2. **Given** a core file that contains one of the active adapter's **host
    terms** (for example a vendor, host, model or host tool name), **When** the
    project checks run, **Then** they fail and name the file, the line and the
@@ -219,19 +232,23 @@ mapping and the price rows name host models.
   - its headless command for a prompt (H13), without any permission-skipping
     flag;
   - its token usage categories (the price row fields);
+  - its GenAI provider name (`genai_provider`), the OpenTelemetry
+    `gen_ai.provider.name` value that the export uses (027);
   - its permission-denial phrases (008 FR-008);
   - its short-name rule for host model ids;
   - its host terms (User Story 5);
   - its limit on concurrent subagents;
   - the environment variable that redirects the host home, and where in it
-    the host keeps a project's run records;
+    the host keeps a project's run records: its subagent transcripts and, as
+    `sessions`, its main-session transcripts (US2.9);
   - its host notes for each role.
 - **FR-005**: Rendering MUST be deterministic: the same definitions, the same
   configuration and the same adapter give byte-identical files. Rendered files
   MUST state that they are generated and from which source, in a form the host
   ignores.
 - **FR-006**: A **neutral run record** MUST hold:
-  - `id`, `agent` (the definition name), `finished` (bool), and `start` and
+  - `id`, `agent` (the definition name; null in a session record, the
+    orchestrator's own session, US2.9), `finished` (bool), and `start` and
     `end` (UTC, ISO 8601);
   - `messages`, in order. Each has an `id`, a `time` and a `role` (`prompt`,
     `agent` or `tool`):

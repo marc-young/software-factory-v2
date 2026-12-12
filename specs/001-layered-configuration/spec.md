@@ -111,10 +111,11 @@ single error line and the non-zero exit.
   | `prices_usd_per_mtok` | a price row per host model id | One USD-per-million-tokens field per usage category of the active adapter (on Claude Code: `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read`) |
   | `merge_gate` | `changed` (absent) | `always` re-runs the gate before every merge |
   | `gate_checks_mode` | `full` (absent) | How the Gate and the merge gate run the project checks: `full` asks for every check; `auto` leaves the mode to the checks script (005 US4) |
-  | `health` | `{window: 30, min_count: 3, min_jobs: 2, max_open_proposals: 2}` (absent) | Thresholds for 019 |
+  | `health` | `{window: 30, min_count: 3, min_jobs: 2, max_open_proposals: 2, loop_threshold: 5}` (absent) | Thresholds for 019 |
   | `run_copies` | `{prompt_chars: 2000, text_chars: 500, file_bytes: 65536, job_bytes: 1048576}` (absent) | Run-copy limits for 008 |
   | `stuck_runs` | `{elapsed_seconds: 5400, idle_seconds: 900}` (absent) | Stuck-run thresholds for 008 and 017 |
   | `upstream_url` | absent | Overrides the default upstream for 021, 019, the Gate's applied-step allowance (005 US6) and the spec writer's overlap check (012) |
+  | `otel_export` | absent | Turns on the OpenTelemetry export (027): a folder path or an http(s) endpoint URL |
 
 ### Key Entities
 
