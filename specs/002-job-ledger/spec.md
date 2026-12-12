@@ -51,6 +51,12 @@ and illegal moves, and check the record and the refusal lines.
    **When** it moves to `gate`, **Then** the heading reads `## #<PR number>:
    <title>` in a new commit on the branch, which is pushed. Other lines of the
    changelog, `#PRNUM` headings the branch didn't add included, are unchanged.
+9. **Given** a job in `intake` whose intake file says `DECISION: NEEDS-INFO`,
+   **When** it moves to `needs-info`, **Then** the job's event log
+   `events.jsonl` gets one line: a `move` event from `intake` to `needs-info`
+   with cause `move` (FR-016). **When** a move to `build` is then requested,
+   **Then** it is refused, the log gets one `refused` event whose reason is
+   the printed refusal line, and no other file changes.
 
 ---
 
@@ -146,6 +152,9 @@ files, so the dashboard and the orchestrator see the truth.
 - A job may be named by its id (`004-dark-mode`) or by its issue number (`12`).
 - An unknown job, a missing argument or an unknown command prints usage or one
   error line and exits non-zero. A help request prints usage and exits 0.
+- A job created before the event log existed has no `events.jsonl`. That is
+  valid: it moves, syncs and summarizes as before, and its first logged event
+  creates the file. Earlier events are never backfilled.
 
 ## Requirements *(mandatory)*
 
@@ -250,6 +259,38 @@ files, so the dashboard and the orchestrator see the truth.
   round began (`cause`: `spec`, `gate`, `review`, `feedback-<k>`, or empty).
   Starting a round MUST set `cause`; every move MUST clear `resumed`. A job
   without the object reads as empty.
+- **FR-016**: The Ledger MUST keep a per-job event log, `events.jsonl` in the
+  job folder, and be its only writer. Each event is one line: a JSON object
+  (UTF-8, ended by LF). The Ledger only ever appends to the file, under the
+  job's lock, and never rewrites, truncates or deletes it; when the file
+  doesn't end with a newline, the append writes one first. Every event has
+  `time` (ISO 8601 UTC, to the second), `kind`, `job` (the id) and `round`
+  (the record's round, or null when it is not an integer of 1 or more), then
+  the keys of its kind:
+  - `created` (`issue`): appended once by create, after the record is saved;
+    a refused or rolled-back create appends nothing.
+  - `move` (`from`, `to`, `cause`): appended once for every saved move, after
+    the save and before the forge writes. `cause` is `move` (the move command
+    and the next-action operation's moves), `queue` (the queue's move to
+    merged), `feedback` or `reject` (the operator commands) or `merge` (every
+    move the merge command makes). `round` is the round after the move. A move
+    out of `gate` adds `gate` (the first word of the round's gate record's
+    `GATE:` header, or null); a move to `needs-info` or `needs-human` adds
+    `reason` (the `## Why` text the Ledger wrote to the decision file in this
+    move, else null); a move to `merged` adds `pr` (the record's PR number, or
+    null).
+  - `refused` (`operation`, `from`, `to`, `reason`): appended once for a
+    refused move, queue move, feedback, reject or merge. `operation` uses the
+    `cause` vocabulary, `from` is the record's stage (null when unreadable),
+    `to` the requested stage (null for a merge refused before it picked one),
+    and `reason` the one-line refusal as printed. Refusals of the other
+    operations, and unknown jobs, append nothing.
+  A `created` or `move` event that can't be appended never fails the create
+  or move: the command still succeeds and prints one warning line naming
+  `events.jsonl`. A `refused` event that can't be appended adds no output.
+  The Ledger's reader of the log skips a line that isn't a UTF-8 JSON object,
+  with one warning naming the file and the line number, and skips empty lines
+  silently; a missing log reads as empty. Moves never read the log.
 
 ### Key Entities
 
@@ -261,7 +302,7 @@ files, so the dashboard and the orchestrator see the truth.
 - **Job folder files**: issue snapshot, intake file (and earlier
   `intake-<k>.md` files), spec, build report, `round-<N>/` (gate record, gate
   log, reviews, merge-gate record), decision, `feedback-<k>.md`, rejection,
-  agent-run log.
+  agent-run log, event log (`events.jsonl`, FR-016).
 - **Agent file header**: `KEY: value` lines at the top of a file, up to the
   first blank line. Keys are matched case-insensitively.
 

@@ -12,8 +12,9 @@
 
 On every sync, the Ledger asks the host adapter for the neutral run records
 (024) of this project, keeps the runs that belong to this job, adds up their
-token usage per message, prices it from the configuration, and stores the
-job's API-equivalent cost.
+token usage per message, prices it from the configuration, stores each run's
+usage and cost on its agent-run row (User Story 2), and stores the job's
+API-equivalent cost as the sum of its rows' costs.
 
 **Why this priority**: cost per job was the most-requested missing feature.
 
@@ -26,14 +27,30 @@ used here: those belong to the adapter's conformance suite (024 US5).
 1. **Given** a run record whose first prompt contains
    `Job folder: <absolute job folder>/`, **When** the job syncs, **Then** its
    messages count toward this job, whichever session produced them.
-2. **Given** usage in every category the active adapter declares (on Claude
-   Code: input, output, 5-minute and 1-hour cache writes, and cache reads),
+2. **Given** usage in every category the active adapter declares (for
+   example input, output, short and long cache writes, and cache reads),
    **Then** each is priced at its own rate per million tokens.
 3. **Given** a model with no price row and non-zero tokens, **Then** sync fails
-   with a line saying which model needs a price.
+   with a line saying which model needs a price, and saves neither the job
+   record nor the agent-run log.
 4. **Given** an adapter that reports measurement unavailable (024 US2.7),
    **Then** the cost is `n/a`, the sync succeeds, and `metrics_error` says
    `agent runs: the host provides no run records`.
+5. **Given** two tied fixture runs on different priced models, with tokens in
+   several declared categories and one synthetic message, **Then** each row's
+   `usage` has every declared category, summed over the run's messages with a
+   model, its `cost_usd` and `turns` match those messages, and the job's cost
+   is the sum of the rows' `cost_usd`, rounded to cents.
+6. **Given** a run synced once, **When** a later sync gets no record of it
+   from the host, **Then** its row stays and its `cost_usd` still counts in the
+   job's cost.
+7. **Given** a row saved before rows had the FR-012 fields, **When** the host
+   has no record of it, **Then** a sync keeps the row unchanged and it adds 0
+   to the job's cost; **When** the host still has its record, **Then** a sync
+   fills the fields.
+8. **Given** an adapter that declares no category named `cache_read`, or a run
+   whose input-side tokens are all 0, **Then** the row's `cache_read_ratio` is
+   null; otherwise it is the `cache_read` tokens over the input-side tokens.
 
 ---
 
@@ -156,14 +173,18 @@ and clean, and a temporary job folder; sync, then read `runs/`.
   header, which contains `Job folder: <absolute path>/` exactly. This string
   ties a run to its job. The next-action operation builds every job prompt
   (025 FR-003).
-- **FR-002**: Cost MUST be the API-equivalent sum over every run tied to the
-  job, rounded to cents. The orchestrator's own tokens are not counted.
+- **FR-002**: Cost MUST be the sum of the numeric `cost_usd` of the job's
+  agent-run rows, rounded to cents, so rows of runs whose host records have
+  expired keep counting. A row with no numeric `cost_usd` adds 0. With run
+  records and no rows the cost is 0. A row's cost is API-equivalent; the
+  orchestrator's own tokens are not counted.
 - **FR-003**: Each agent-run row MUST hold: run id, agent type, model, round
   (from `Build round N`, `Review round N` or `Final round: N` in the first
   prompt), start and end times, distinct tool calls, resumes, required file,
   `file_first_try`, `recovered`, end (`handback`, `limit`, `api-error` or
-  `interrupted`), reviewer reply verdict, tool errors, denials, `looked_at`, and
-  `machine_seconds` (FR-010).
+  `interrupted`), reviewer reply verdict, tool errors, denials, `looked_at`,
+  `machine_seconds` (FR-010), and `usage`, `cost_usd`, `cache_read_ratio`,
+  `turns`, `definition` and `upstream` (FR-012).
 - **FR-004**: The required file MUST be: intake file for intake, spec for the
   spec writer, build report for the builder, decision for the approver,
   `round-<N>/review-<r>.md` for reviewer `r`.
@@ -186,7 +207,7 @@ and clean, and a temporary job folder; sync, then read `runs/`.
 - **FR-008**: The denial phrases MUST be the active adapter's declared list
   (024 FR-004), matching its host's permission-denial messages.
 - **FR-009**: A failure to get run records MUST never block a move. Only the
-  Ledger writes run copies (FR-012 to FR-021); no tool executes, sources or
+  Ledger writes run copies (FR-013 to FR-022); no tool executes, sources or
   evaluates them: they are data.
 - **FR-010**: A row's `machine_seconds` MUST be the run's end minus its start,
   less its usage-limit waits, rounded to one decimal, or 0 when a time is
@@ -201,7 +222,32 @@ and clean, and a temporary job folder; sync, then read `runs/`.
   time is the seconds of the `Checks passed|failed` and `Rerun <k>` lines of
   every round's gate and merge-gate record. The Router's sync and moves don't
   set them, and wall clock time doesn't change.
-- **FR-012**: Every full sync and every next-action save (025 FR-007) with run
+- **FR-012**: Each row built from a run record MUST hold, counting only the
+  run's agent messages that have a model:
+  - `usage`: one integer per category the active adapter declares (every
+    declared category is a key, 0 when unused), the sum of that category's
+    tokens over those messages;
+  - `cost_usd`: the sum of those messages' prices (FR-002, US1.2), rounded to
+    6 decimals; a model with non-zero tokens and no price row, or no rate for a
+    used category, fails the sync with one line (US1.3);
+  - `cache_read_ratio`: the tokens of the declared category named
+    `cache_read` over the sum of the tokens of every declared category except
+    the one named `output`, rounded to 4 decimals; null when no category is
+    named `cache_read` or that sum is 0;
+  - `turns`: the number of those messages;
+  - `definition`: the git blob hash (40 lowercase hex characters) of
+    `<workspace>/factory/agents/<agent>.md`, where `<workspace>` is the job
+    record's `workspace`; null when the agent name doesn't match
+    `^[a-z0-9][a-z0-9-]*$`, the workspace is not a non-empty absolute path,
+    or the file is missing or can't be read;
+  - `upstream`: the stripped text of `<workspace>/factory/UPSTREAM` (021);
+    null when the workspace is unknown or the file is missing, unreadable, not
+    UTF-8 or empty.
+  The merge by run id keeps an earlier row's non-null `definition` and
+  `upstream` when the fresh row's value is null (sticky); the other fields
+  come from the fresh row. A row with no fresh record stays unchanged, and code
+  that reads rows treats a missing FR-012 field in an older row as null.
+- **FR-013**: Every full sync and every next-action save (025 FR-007) with run
   records MUST, after merging the rows, save a run copy for each run tied to
   the job in the current run log, in merged-row order, whose record has
   `finished: true`, whose merged row fails a per-run kind of 019 US1.4
@@ -210,7 +256,7 @@ and clean, and a temporary job folder; sync, then read `runs/`.
   round), decided exactly as health decides them, and that has no file yet at
   `runs/<run id>.json`. `escapes` saves nothing; a row whose record is gone
   from the log saves nothing and adds no note.
-- **FR-013**: A run copy MUST be UTF-8 JSON with a 2-space indent and LF line
+- **FR-014**: A run copy MUST be UTF-8 JSON with a 2-space indent and LF line
   endings, with exactly the top-level keys `id`, `agent`, `start`, `end`,
   `finished`, `cut_messages` and `messages`. Messages keep record order, and
   each copies only these keys, when present: a prompt `id`, `time`, `role`,
@@ -219,46 +265,50 @@ and clean, and a temporary job folder; sync, then read `runs/`.
   each call only `id`, `class`, `name`, and `path` or `command`, each cut to
   `text_chars`; a tool result `id`, `time`, `role`, `call_id`, `ok`,
   `first_line` (cut to `text_chars`). It MUST never hold full tool output.
-- **FR-014**: A string longer than its limit MUST keep its first `<limit>`
+- **FR-015**: A string longer than its limit MUST keep its first `<limit>`
   characters followed by exactly ` [cut]`; a string within it is unchanged.
-- **FR-015**: A copy larger than `file_bytes` (UTF-8 bytes) MUST keep the
+- **FR-016**: A copy larger than `file_bytes` (UTF-8 bytes) MUST keep the
   longest leading run of messages that fits and set `cut_messages` to the
   number dropped (0 when none). When no message fits, the run MUST NOT be
   saved: `runs: <id>: not saved, over the file cap of <file_bytes> bytes`.
-- **FR-016**: When the regular `*.json` files already in `runs/` plus the new
+- **FR-017**: When the regular `*.json` files already in `runs/` plus the new
   copy would be larger than `job_bytes`, the run MUST NOT be saved:
   `runs: <id>: not saved, over the job cap of <job_bytes> bytes`.
-- **FR-017**: The limits MUST come from the optional `run_copies` setting
+- **FR-018**: The limits MUST come from the optional `run_copies` setting
   (001), positive integers with code defaults `prompt_chars` 2000,
   `text_chars` 500, `file_bytes` 65536 and `job_bytes` 1048576. A setting that
   is not an object, or a key that is not a positive integer, MUST save nothing
   in that call: `runs: run_copies must be an object, found <value>` or
   `runs: run_copies.<key> must be a positive integer, found <value>`.
-- **FR-018**: A run id that doesn't match `^[A-Za-z0-9._-]+$`, or is `.` or
+- **FR-019**: A run id that doesn't match `^[A-Za-z0-9._-]+$`, or is `.` or
   `..`, MUST NOT be saved: `runs: <id>: not a safe file name`.
-- **FR-019**: The Ledger MUST create `runs/` when needed and write each copy
+- **FR-020**: The Ledger MUST create `runs/` when needed and write each copy
   through a temporary file in `runs/` and an atomic replace, so no partial
   copy is left. A failed write removes the temporary file and adds
   `runs: <id>: <reason>`. A saved copy MUST never be rewritten, refreshed or
   deleted.
-- **FR-020**: `runs:` notes MUST go into `metrics_error` after the
+- **FR-021**: `runs:` notes MUST go into `metrics_error` after the
   `agent runs:` notes, through the same join and 200-character cut. Saving
   copies MUST never fail the sync or the next-action save, and never block a
   move.
-- **FR-021**: The diagnostician reads a run's copy when its host record has
+- **FR-022**: The diagnostician reads a run's copy when its host record has
   expired or there are none (019 US2.1).
 
 ### Key Entities
 
 - **Agent-run log**: `{runs: [row…]}` per job, sorted by start time.
+- **Agent-run row**: one measured run (FR-003): what it did, how it ended,
+  what it cost (`usage`, `cost_usd`, `cache_read_ratio`, `turns`) and which
+  agent definition and upstream factory version produced it (`definition`,
+  `upstream`). The job's cost is the sum of its rows' costs.
 - **Machine time**: the time a job's agents and gate checks actually ran, in
   seconds. Waits between runs (usage limits, humans) are never inside a run, so
   they never count.
 - **Run copy**: `runs/<run id>.json` in the job folder, a trimmed copy of a
-  failing finished run's neutral record (FR-013), written once by the Ledger.
+  failing finished run's neutral record (FR-014), written once by the Ledger.
 - **Short model**: the active adapter's short name for a host model id (024
-  FR-004). On Claude Code, the id without the vendor prefix, cut at the first
-  `-` (`claude-sonnet-5-5` → `sonnet`).
+  FR-004), for example the id without its vendor prefix, cut at the first
+  `-`.
 
 ## Success Criteria *(mandatory)*
 
@@ -267,8 +317,8 @@ and clean, and a temporary job folder; sync, then read `runs/`.
 
 ## Assumptions
 
-- The host's records of runs expire (30 days by default on Claude Code). Rows
-  are kept by run id, so measurement outlives them.
+- The host's records of runs expire (after 30 days by default on some hosts).
+  Rows are kept by run id, so measurement and the job's cost outlive them.
 - Runs whose host records expired before run copies existed, and runs that
   are not finished, are not saved: an unfinished run may still change, and a
   copy is never rewritten.

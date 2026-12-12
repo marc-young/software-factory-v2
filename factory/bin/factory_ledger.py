@@ -6,16 +6,19 @@ refuses with one line. Every read-modify-write runs under the job's exclusive
 lock, and every save replaces the record atomically. The build -> gate move
 publishes the job branch: push, draft PR, changelog PR number. A sync
 refreshes the record's derived fields (intake, gate, reviews) from the job's
-files, and its cost_usd from the active host adapter's run log (spec 008), so
-it loads the configuration and the adapter. The runs whose first prompt holds
-"Job folder: <job folder>/" are priced per usage category from
-prices_usd_per_mtok, rounded to cents; a model with tokens and no price fails
-the sync. Without run records cost_usd is n/a and metrics_error says so. The
-same sync merges one measured row per tied run, by run id, into the job's
-agent-run log agent-runs.json (required file saved on the first try or
-recovered, end kind, tool calls, resumes, tool errors, denials, reply verdict,
-LOOKED AT), and appends the reserved Factory group, counted from those rows
-and the job's files, after the project's groups in metrics. Run-record
+files, and its agent runs and cost_usd from the active host adapter's run log
+(spec 008), so it loads the configuration and the adapter. The sync merges one
+measured row per run whose first prompt holds "Job folder: <job folder>/", by
+run id, into the job's agent-run log agent-runs.json (required file saved on
+the first try or recovered, end kind, tool calls, resumes, tool errors,
+denials, reply verdict, LOOKED AT, and the run's usage per category, cost,
+cache-read ratio, turns, agent definition hash and upstream pin). A row's cost
+prices each usage category from prices_usd_per_mtok; a model with tokens and
+no price fails the sync. The job's cost_usd is the sum of its rows' costs,
+rounded to cents, so rows of expired runs keep counting. Without run records
+cost_usd is n/a and metrics_error says so. The sync also appends the reserved
+Factory group, counted from those rows and the job's files, after the
+project's groups in metrics. Run-record
 trouble (adapter warnings, an unreadable log) only adds an "agent runs:" note
 to metrics_error; it never fails the sync or blocks a move. The same sync,
 and the next-action save, also save a trimmed copy of each finished tied run
@@ -33,6 +36,18 @@ reviewer's review, read from standard input, as the current round's
 review-<reviewer>.md. Record-routing (a function the Router calls, no
 subcommand) saves a job's routed reviewers, only while the job is in intake
 and intake.md says DECISION: ACCEPT.
+
+The event log (002 FR-016) is <job folder>/events.jsonl, one JSON object per
+line, only ever appended to, under the job's lock. Each event has time, kind,
+job and round (null below 1), then its kind's keys: created (issue), after a
+create's save; move (from, to, cause: move, queue, feedback, reject or merge;
+gate on a move out of gate, reason on a move to a waiting stage, pr on a move
+to merged), after a move's save and before its forge writes; refused
+(operation, from, to, reason: the printed line) for a refused move, queue,
+feedback, reject or merge. A failed created or move append only adds a
+warning line; a failed refused append adds nothing. read_events() skips a
+line that isn't a JSON object, with one warning naming the line. A job
+without a log is valid.
 
 A sync also runs the project's optional metrics script, factory/metrics.sh in
 the main checkout (spec 009), before it takes the job's lock: bash from PATH
@@ -207,6 +222,7 @@ sys.dont_write_bytecode = True
 import argparse
 import contextlib
 import functools
+import hashlib
 import json
 import os
 import re
@@ -226,6 +242,7 @@ TOOL = "factory_ledger"
 JOBS_DIR = factory_config.FACTORY_DIR / "jobs"
 RECORD = "job.json"
 LOCK = "job.lock"
+EVENTS = "events.jsonl"
 
 STAGES = (
     "intake", "needs-info", "spec", "build", "gate", "review", "approve",
@@ -276,9 +293,11 @@ class Refusal(Exception):
     """A refused move. Its message is the one line to print.
 
     A failed git command also carries git's own one-line error as detail.
+    logged is set once the refusal's event is in the job's event log.
     """
 
     detail = ""
+    logged = False
 
 
 class UsageError(Exception):
@@ -287,6 +306,14 @@ class UsageError(Exception):
 
 def one_line(text):
     return factory_config.one_line(text)
+
+
+def refusal_line(error):
+    """The one line a command prints for a refusal: the message, after the tool name."""
+    message = str(error)
+    if not message.startswith(f"{TOOL}: "):
+        message = f"{TOOL}: {message}"
+    return one_line(message)
 
 
 def is_legal(current, to):
@@ -506,6 +533,71 @@ def report_section(text, heading):
     return ""
 
 
+# ---- event log -------------------------------------------------------------
+
+def append_event(job_dir, kind, record, fields):
+    """Append one event, its kind's fields after the common keys, to the job's events.jsonl.
+
+    The caller holds the job's lock; round comes from the record.
+
+    The file is only ever opened for appending. When it doesn't end with a
+    newline, one is written first, so the event starts its own line. Raise
+    OSError when the append fails.
+    """
+    job_dir = Path(job_dir)
+    event = {"time": utc_now(), "kind": kind, "job": job_dir.name,
+             "round": round_number(record), **fields}
+    line = (json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8")
+    with open(job_dir / EVENTS, "a+b") as f:
+        if f.seek(0, os.SEEK_END) > 0:
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":
+                line = b"\n" + line
+        f.write(line)
+
+
+def log_refusal(job_dir, operation, record, to, error):
+    """Append a refused event under the held lock; a failed append adds nothing.
+
+    record is the job's record, or None when it can't be read.
+    """
+    record = record if isinstance(record, dict) else {}
+    with contextlib.suppress(OSError):
+        append_event(job_dir, "refused", record,
+                     {"operation": operation, "from": record.get("stage"), "to": to,
+                      "reason": refusal_line(error)})
+    error.logged = True
+
+
+def read_events(job_dir):
+    """The job's events and one warning per skipped line: (events, warnings).
+
+    A line that isn't UTF-8 JSON or not a JSON object is skipped with a
+    warning naming the file and the line number; an empty line is skipped
+    silently. A missing file has no events.
+    """
+    path = Path(job_dir) / EVENTS
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return [], []
+    except OSError as e:
+        return [], [one_line(f"{path}: cannot read: {e.strerror or e}")]
+    events, warnings = [], []
+    for number, raw in enumerate(data.split(b"\n"), 1):
+        if not raw.strip():
+            continue
+        try:
+            event = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            event = None
+        if not isinstance(event, dict):
+            warnings.append(f"{path}: line {number} is not a JSON object; skipped")
+            continue
+        events.append(event)
+    return events, warnings
+
+
 # ---- git -------------------------------------------------------------------
 
 def git(workspace, *args, check=True):
@@ -602,6 +694,9 @@ class Move:
         self.intake = ""
         self.rejection = ""
         self.effects = []
+        # For the move event: the round the move leaves, and the ## Why it wrote.
+        self.from_round = round_number(record)
+        self.escalation = None
         # Set by the merge command (spec 007): its moves, and an escalation's reason.
         self.by_merge = False
         self.why = None
@@ -688,6 +783,7 @@ class Move:
         # Every check has passed: from here on the move only writes.
         if self.to == "needs-human" and escalation is not None:
             write_text(self.job_dir / DECISION, f"ESCALATE\n\n## Why\n{escalation}\n")
+            self.escalation = escalation
         if fetched is not None:
             self.keep_intake()
             write_text(self.job_dir / SNAPSHOT, snapshot(*fetched))
@@ -793,6 +889,30 @@ class Move:
             return None
         what = "; couldn't ".join(failed)
         return one_line(f"{self.id}: moved to {self.to}, but couldn't {what}; do it by hand")
+
+    def log_move(self, cause):
+        """Append the saved move's event, after the save. Never raises.
+
+        Return None, or the one warning line when the append failed.
+        """
+        fields = {"from": self.stage, "to": self.to, "cause": cause}
+        if self.stage == "gate":
+            try:
+                found = gate_verdict(self.job_dir, self.from_round)
+            except Refusal:
+                found = ""
+            fields["gate"] = (found.split() or [None])[0]
+        if self.to in WAITING:
+            fields["reason"] = self.escalation
+        if self.to == "merged":
+            pr = self.record.get("pr")
+            fields["pr"] = pr if is_int(pr) else None
+        try:
+            append_event(self.job_dir, "move", self.record, fields)
+        except OSError as e:
+            return one_line(f"{self.id}: moved to {self.to}, but couldn't append to {EVENTS}: "
+                            f"{e.strerror or e}")
+        return None
 
     # ---- needs-info -> intake (002 FR-004) ------------------------------------
 
@@ -1198,34 +1318,50 @@ class Move:
         self.record["branch"] = self.branch
 
 
-def move(jobs_dir, job, to, config, forge, project_root=None):
+def move(jobs_dir, job, to, config, forge, project_root=None, cause="move"):
     """Move a job under its lock, or raise Refusal.
 
-    Checks and evidence, then the local writes, then the save, then the forge
-    writes (still under the lock), then the terminal cleanup. Return the job
+    Checks and evidence, then the local writes, then the save, then the move
+    event (cause), then the forge writes (still under the lock), then the
+    terminal cleanup. Return the job
     id, the saved record, the forge writes' warning and the cleanup's warning
     (each None when there is none). A failed forge write never undoes the move.
     """
     jobs_dir = Path(jobs_dir)
     project_root = jobs_dir.parent.parent if project_root is None else project_root
     job_dir = find_job(jobs_dir, job)
-    record, failed, warning = make_move(job_dir, to, config, forge, project_root)
+    record, failed, warning = make_move(job_dir, to, config, forge, project_root, cause=cause)
     return job_dir.name, record, failed, warning
 
 
-def make_move(job_dir, to, config, forge, project_root, by_merge=False, why=None):
+def make_move(job_dir, to, config, forge, project_root, by_merge=False, why=None,
+              cause="move"):
     """move() for a found job folder. by_merge and why are the merge command's evidence.
 
-    Return the saved record, the forge writes' warning and the cleanup's warning.
+    The event log gets a move event after the save, with cause, or a refused
+    event with cause as the operation. Return the saved record, the forge
+    writes' warning (with a failed event append's, joined by "; ") and the
+    cleanup's warning.
     """
     with job_lock(job_dir):
-        step = Move(job_dir, read_record(job_dir), to, config, forge, project_root)
-        step.by_merge, step.why = by_merge, why
-        record = step.run()
-        save_record(job_dir, record)
-        failed = step.make_effects()
+        before = None
+        try:
+            before = read_record(job_dir)
+            step = Move(job_dir, dict(before), to, config, forge, project_root)
+            step.by_merge, step.why = by_merge, why
+            record = step.run()
+            save_record(job_dir, record)
+        except Refusal as e:
+            log_refusal(job_dir, cause, before, to, e)
+            raise
+        failed = join_warnings(step.log_move(cause), step.make_effects())
     warning = cleanup(project_root, job_dir.name) if record["stage"] in TERMINAL else None
     return record, failed, warning
+
+
+def join_warnings(*warnings):
+    """The warning lines that are not None, joined by "; ", or None."""
+    return "; ".join(w for w in warnings if w) or None
 
 
 def operator_move(jobs_dir, job, to, data, config, forge, project_root=None):
@@ -1233,35 +1369,43 @@ def operator_move(jobs_dir, job, to, data, config, forge, project_root=None):
 
     Under the job's lock: check the stage, the operator's text and the
     operator, write the feedback or rejection file, then make the move as
-    move() does. A refused move puts the file back as it was. Return the job
+    move() does, logged with the cause feedback or reject. A refused move puts
+    the file back as it was, then logs the refusal. Return the job
     id, the file's name, the saved record, the forge writes' warning and the
     cleanup's warning.
     """
     jobs_dir = Path(jobs_dir)
     project_root = jobs_dir.parent.parent if project_root is None else project_root
     job_dir = find_job(jobs_dir, job)
+    cause = "feedback" if to == "build" else "reject"
     with job_lock(job_dir):
-        step = Move(job_dir, read_record(job_dir), to, config, forge, project_root)
-        name, text = step.operator_file(data)
-        path = job_dir / name
+        before = None
         try:
-            previous = path.read_bytes()
-        except FileNotFoundError:
-            previous = None
-        except OSError as e:
-            step.refuse(f"{path}: cannot read: {e.strerror or e}")
-        try:
-            write_text(path, text)
-            record = step.run()
-            save_record(job_dir, record)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                if previous is None:
-                    path.unlink()
-                else:
-                    path.write_bytes(previous)
+            before = read_record(job_dir)
+            step = Move(job_dir, dict(before), to, config, forge, project_root)
+            name, text = step.operator_file(data)
+            path = job_dir / name
+            try:
+                previous = path.read_bytes()
+            except FileNotFoundError:
+                previous = None
+            except OSError as e:
+                step.refuse(f"{path}: cannot read: {e.strerror or e}")
+            try:
+                write_text(path, text)
+                record = step.run()
+                save_record(job_dir, record)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    if previous is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(previous)
+                raise
+        except Refusal as e:
+            log_refusal(job_dir, cause, before, to, e)
             raise
-        failed = step.make_effects()
+        failed = join_warnings(step.log_move(cause), step.make_effects())
     warning = cleanup(project_root, job_dir.name) if record["stage"] in TERMINAL else None
     return job_dir.name, name, record, failed, warning
 
@@ -1587,13 +1731,29 @@ def merge(jobs_dir, job, config, forge, hosts_dir, project_root=None, env=None):
     """The merge command (spec 007): merge an approved job's PR through the forge.
 
     Return (job id, the line to print, [warning lines]); raise Refusal before
-    the job enters merging. Each stage change is a locked move; the lock is
-    not held while the checks run.
+    the job enters merging. Each stage change is a locked move, logged with
+    the cause merge; the lock is not held while the checks run. A refusal of
+    merge's own (not a refused move, which is logged already) is logged too.
     """
     jobs_dir = Path(jobs_dir)
     project_root = jobs_dir.parent.parent if project_root is None else project_root
     env = os.environ if env is None else env
     job_dir = find_job(jobs_dir, job)
+    try:
+        return merge_job(job_dir, config, forge, hosts_dir, project_root, env)
+    except Refusal as e:
+        if not e.logged:
+            with contextlib.suppress(OSError), job_lock(job_dir):
+                try:
+                    record = read_record(job_dir)
+                except Refusal:
+                    record = None
+                log_refusal(job_dir, "merge", record, None, e)
+        raise
+
+
+def merge_job(job_dir, config, forge, hosts_dir, project_root, env):
+    """merge() for a found job folder."""
     job_id = job_dir.name
     record = read_record(job_dir)
     pr, method, current, workspace = merge_settings(job_dir, record, config, project_root)
@@ -1601,7 +1761,8 @@ def merge(jobs_dir, job, config, forge, hosts_dir, project_root=None, env=None):
     warnings = []
 
     def step(to, why=None):
-        _, failed, warning = make_move(job_dir, to, config, forge, project_root, True, why)
+        _, failed, warning = make_move(job_dir, to, config, forge, project_root, True, why,
+                                       cause="merge")
         warnings.extend(w for w in (failed, warning) if w)
 
     try:
@@ -1641,10 +1802,7 @@ def run_merge(jobs_dir, job, shipped_path, local_path, hosts_dir, forge, out, er
         print(one_line(f"{TOOL}: {e}"), file=err)
         return 2
     except (Refusal, factory_config.ConfigError) as e:
-        message = str(e)
-        if not message.startswith(f"{TOOL}: "):
-            message = f"{TOOL}: {message}"
-        print(one_line(message), file=err)
+        print(refusal_line(e), file=err)
         return 1
     except Exception as e:  # constitution XII: one line, never a stack trace
         print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
@@ -1851,7 +2009,11 @@ class Creation:
 
 
 def create(jobs_dir, number, config, forge, project_root=None):
-    """Create the job for an issue. Return (id, saved record), or raise Refusal."""
+    """Create the job for an issue, or raise Refusal.
+
+    After the save, the event log gets a created event. Return (id, saved
+    record, warning), the warning None unless that append failed.
+    """
     jobs_dir = Path(jobs_dir)
     project_root = jobs_dir.parent.parent if project_root is None else project_root
     concurrency, max_rounds, base, queue = create_settings(config)
@@ -1904,7 +2066,14 @@ def create(jobs_dir, number, config, forge, project_root=None):
     except BaseException:
         creation.roll_back()
         raise
-    return job_id, record
+    warning = None
+    try:
+        with job_lock(creation.job_dir):
+            append_event(creation.job_dir, "created", record, {"issue": number})
+    except OSError as e:
+        warning = one_line(f"{job_id}: created, but couldn't append to {EVENTS}: "
+                           f"{e.strerror or e}")
+    return job_id, record, warning
 
 
 # ---- queue -----------------------------------------------------------------
@@ -1962,7 +2131,7 @@ def merged_pre_pass(jobs_dir, project_root, config, forge, err):
         try:
             # The sweep below retries the move's cleanup and prints its warning.
             _, _, failed, _ = move(jobs_dir, folder.name, "merged", config, forge,
-                                   project_root)
+                                   project_root, cause="queue")
         except (Refusal, UsageError) as e:
             print(one_line(f"{TOOL}: {e}"), file=err)
             continue
@@ -2166,21 +2335,19 @@ def message_cost(job_id, message, categories, prices):
     return cost
 
 
-def job_cost(job_dir, config, adapter, log):
-    """The job's cost_usd from the adapter's run log (008 FR-002); n/a without run records."""
+def runs_cost(log, rows):
+    """The job's cost_usd: its agent-run rows' costs, rounded to cents (008 FR-002).
+
+    n/a without run records; a row with no numeric cost_usd (saved before rows
+    had one) adds 0.
+    """
     if not log.available:
         return "n/a"
-    job_dir = Path(job_dir)
-    tie = f"Job folder: {job_dir.resolve().as_posix()}/"
-    categories = adapter.declarations["usage_categories"]
-    prices = config.get("prices_usd_per_mtok") or {}
     total = 0.0
-    for run in log.records:
-        if not tied(run, tie):
-            continue
-        for message in run.get("messages") or ():
-            if message.get("role") == "agent" and message.get("model") is not None:
-                total += message_cost(job_dir.name, message, categories, prices)
+    for row in rows:
+        cost = row.get("cost_usd")
+        if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+            total += cost
     return round(total, 2)
 
 
@@ -2208,6 +2375,10 @@ AGENT_PHASES = {"intake": "intake", "spec-writer": "spec", "builder": "build",
 GATE_SECONDS = re.compile(r"^- (?:Checks (?:passed|failed)|Rerun \d+): exit -?\d+ "
                           r"after (\d+(?:\.\d+)?) seconds[.:]")
 GATE_OUTPUT = "## checks.sh"
+AGENT_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+CACHE_READ = "cache_read"
+OUTPUT = "output"
+STICKY_VERSIONS = ("definition", "upstream")
 
 
 def file_text(path):
@@ -2320,6 +2491,49 @@ def run_model(agents):
     return max(counts, key=counts.get) if counts else None
 
 
+def run_usage(job_id, priced, categories, prices):
+    """The usage, cost_usd and cache_read_ratio fields of a run's messages with a model."""
+    usage = dict.fromkeys(categories, 0)
+    cost = 0.0
+    for message in priced:
+        tokens = message.get("usage") or {}
+        for category in categories:
+            usage[category] += tokens.get(category) or 0
+        cost += message_cost(job_id, message, categories, prices)
+    ratio = None
+    if CACHE_READ in usage:
+        inputs = sum(n for category, n in usage.items() if category != OUTPUT)
+        ratio = round(usage[CACHE_READ] / inputs, 4) if inputs else None
+    return usage, round(cost, 6), ratio
+
+
+def workspace_root(record):
+    """The job record's workspace as a Path, or None unless it is a non-empty absolute path."""
+    value = record.get("workspace")
+    if not isinstance(value, str) or not value or not Path(value).is_absolute():
+        return None
+    return Path(value)
+
+
+def definition_hash(workspace, agent_type):
+    """The git blob hash of the workspace's factory/agents/<agent>.md, or None."""
+    if workspace is None or not isinstance(agent_type, str) or not AGENT_NAME.match(agent_type):
+        return None
+    try:
+        data = (workspace / "factory" / "agents" / f"{agent_type}.md").read_bytes()
+    except OSError:
+        return None
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def upstream_pin(workspace):
+    """The stripped text of the workspace's factory/UPSTREAM, or None."""
+    text = file_text(workspace / "factory" / "UPSTREAM") if workspace is not None else None
+    if text is None:
+        return None
+    return text.strip() or None
+
+
 def is_denial(message, phrases):
     line = message.get("first_line") or ""
     if line.startswith(ERROR_PREFIX):
@@ -2351,8 +2565,12 @@ def run_machine_seconds(run, messages):
     return round(total, 1) if total > 0 else 0
 
 
-def run_row(run, job_dir, phrases):
-    """One agent-run row (008 FR-003) for a run tied to the job."""
+def run_row(run, job_dir, phrases, categories, prices, workspace):
+    """One agent-run row (008 FR-003, FR-012) for a run tied to the job.
+
+    A model with tokens and no price raises Refusal (008 FR-002); workspace is
+    the job's worktree, or None when the record names none.
+    """
     job_dir = Path(job_dir)
     job_id = job_dir.name
     folder = job_dir.resolve().as_posix()
@@ -2402,6 +2620,8 @@ def run_row(run, job_dir, phrases):
         text = file_text(job_dir / required)
         seen = looked_at(text) if text is not None else None
     failed = [m for m in tools if m.get("ok") is False]
+    priced = [m for m in agents if m.get("model") is not None]
+    usage, cost, ratio = run_usage(job_id, priced, categories, prices)
     return {
         "id": run.get("id"),
         "agent": agent_type,
@@ -2421,6 +2641,12 @@ def run_row(run, job_dir, phrases):
         "tool_errors": len(failed),
         "denials": sum(1 for m in failed if is_denial(m, phrases)),
         "looked_at": seen,
+        "usage": usage,
+        "cost_usd": cost,
+        "cache_read_ratio": ratio,
+        "turns": len(priced),
+        "definition": definition_hash(workspace, agent_type),
+        "upstream": upstream_pin(workspace),
     }
 
 
@@ -2442,14 +2668,22 @@ def read_runs(job_dir):
 
 
 def merge_runs(old, new):
-    """The old rows with the new ones merged in by run id; successes stay (sticky)."""
+    """The old rows with the new ones merged in by run id.
+
+    Successes stay (sticky), and so do an earlier non-null definition and
+    upstream when the fresh row's is null (008 FR-012).
+    """
     by_id = {row["id"]: row for row in new}
     merged = []
     for row in old:
         fresh = by_id.get(row.get("id"))
         if fresh is None:
             merged.append(row)
-        elif row.get("file_first_try") is True:
+            continue
+        for key in STICKY_VERSIONS:
+            if fresh.get(key) is None and row.get(key) is not None:
+                fresh[key] = row[key]
+        if row.get("file_first_try") is True:
             fresh["file_first_try"], fresh["recovered"] = True, False
         elif row.get("recovered") is True and fresh.get("file_first_try") is not True:
             fresh["recovered"] = True
@@ -3037,23 +3271,25 @@ def save_run_copies(job_dir, rows, records, config):
             save_run_copy(job_dir, run, limits)
         except CopyNote as e:
             notes.append(str(e))
-        except Exception as e:  # FR-020: a run copy never fails the sync
+        except Exception as e:  # FR-021: a run copy never fails the sync
             notes.append(f"runs: {run.get('id')}: {type(e).__name__}: {e}")
     return notes
 
 
 def agent_runs(job_dir, record, adapter, log, config, groups=None, problem=None):
     """Write the agent-run log and run copies, set metrics and metrics_error (008 FR-003 to
-    FR-009 and FR-012 to FR-021).
+    FR-009 and FR-012 to FR-022).
 
     Return the rows it used: the merged rows, or the existing log's rows when
     the host has no run records.
 
-    config is the configuration, read for run_copies; groups are the project's
-    validated groups from this sync, None for none; problem is the metrics
-    script's failure message, which goes first in metrics_error. Run-record
-    trouble only adds an "agent runs:" note and run-copy trouble a "runs:"
-    note after it; neither ever fails the sync.
+    config is the configuration, read for prices_usd_per_mtok and run_copies;
+    a model with tokens and no price raises Refusal before anything is
+    written. groups are the project's validated groups from this sync, None
+    for none; problem is the metrics script's failure message, which goes
+    first in metrics_error. Other run-record trouble only adds an "agent
+    runs:" note and run-copy trouble a "runs:" note after it; neither ever
+    fails the sync.
     """
     job_dir = Path(job_dir)
     old, unreadable = read_runs(job_dir)
@@ -3067,8 +3303,12 @@ def agent_runs(job_dir, record, adapter, log, config, groups=None, problem=None)
             notes.append(unreadable)
         tie = f"Job folder: {job_dir.resolve().as_posix()}/"
         phrases = adapter.declarations.get("denial_phrases") or []
+        categories = adapter.declarations["usage_categories"]
+        workspace = workspace_root(record)
+        prices = config.get("prices_usd_per_mtok") or {}
         records = [run for run in log.records if tied(run, tie)]
-        new = [run_row(run, job_dir, phrases) for run in records]
+        new = [run_row(run, job_dir, phrases, categories, prices, workspace)
+               for run in records]
         rows = merge_runs(old, new)
         if new and not unreadable:
             text = json.dumps({"runs": rows}, indent=2, ensure_ascii=False) + "\n"
@@ -3104,8 +3344,8 @@ def sync(jobs_dir, job, config, adapter, project_root):
     with job_lock(job_dir):
         record = refresh(job_dir, read_record(job_dir))
         log = factory_hosts.run_log(adapter, project_root)
-        record["cost_usd"] = job_cost(job_dir, config, adapter, log)
         rows = agent_runs(job_dir, record, adapter, log, config, groups, problem)
+        record["cost_usd"] = runs_cost(log, rows)
         record["machine_seconds"], record["machine_phases"] = machine_time(job_dir, rows)
         save_record(job_dir, record)
     return job_dir.name, record
@@ -3537,8 +3777,8 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         )
         forge = factory_forge.Forge() if forge is None else forge
         if args.command == "create":
-            job_id, record = create(JOBS_DIR if jobs_dir is None else jobs_dir,
-                                    int(args.issue), config, forge)
+            job_id, record, failed = create(JOBS_DIR if jobs_dir is None else jobs_dir,
+                                            int(args.issue), config, forge)
         elif args.command == "queue":
             rows = queue(JOBS_DIR if jobs_dir is None else jobs_dir, config, forge, err)
         elif args.command in ("feedback", "reject"):
@@ -3560,10 +3800,7 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         print(one_line(f"{TOOL}: {e}"), file=err)
         return 2
     except (Refusal, factory_config.ConfigError) as e:
-        message = str(e)
-        if not message.startswith(f"{TOOL}: "):
-            message = f"{TOOL}: {message}"
-        print(one_line(message), file=err)
+        print(refusal_line(e), file=err)
         return 1
     except Exception as e:  # constitution XII: one line, never a stack trace
         print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)

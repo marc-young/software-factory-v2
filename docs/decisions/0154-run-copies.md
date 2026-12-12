@@ -3,7 +3,7 @@
 ## Context
 
 Issue #154 asks the Ledger to keep the evidence of a failed agent run after
-the host deletes its run record. Spec 008 User Story 4 (FR-012 to FR-021) says
+the host deletes its run record. Spec 008 User Story 4 (FR-013 to FR-022) says
 which runs are saved, what a copy holds, the caps and the notes. A few details
 are not settled there.
 
@@ -16,7 +16,7 @@ are not settled there.
    ledger, and health's file stays unchanged.
 2. **Messages of other roles are left out.** A copy keeps only `prompt`,
    `agent` and `tool` messages; a message of any other role, or one that is
-   not an object, is not copied, since FR-013 lists keys only for those three
+   not an object, is not copied, since FR-014 lists keys only for those three
    roles. A `tool_calls` value that is not a list is left out, and so is a
    call that is not an object.
 3. **Only text fields are cut.** `id`, `time`, `role`, `model`, `usage`,

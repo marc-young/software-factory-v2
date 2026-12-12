@@ -892,6 +892,25 @@ class NextTest(unittest.TestCase):
         self.assertEqual((copy["id"], copy["agent"], copy["cut_messages"]), ("b9", "builder", 0))
         self.assertEqual(self.record()["metrics_error"], "")
 
+    def test_fr007_the_save_sets_the_cost_from_the_rows(self):
+        prices = {"model-b": {"input": 1.0}}
+        self.shipped.write_text(json.dumps(dict(CONFIG, prices_usd_per_mtok=prices)),
+                                encoding="utf-8")
+        tie = f"Job: {JOB}. Job folder: {self.job_dir.resolve().as_posix()}/"
+        run = {"id": "r1", "agent": "builder", "start": "2026-12-01T00:02:00Z",
+               "messages": [{"role": "prompt", "text": tie},
+                            {"role": "agent", "model": "model-b",
+                             "usage": {"input": 2_000_000}}]}
+        expired = {"id": "old", "agent": "intake", "start": "2026-12-01T00:00:00Z",
+                   "cost_usd": 0.5}
+        self.write_record("build", round=2, next={"running": [], "live": [], "resumed": [],
+                                                  "cause": "gate"},
+                          files={"agent-runs.json": json.dumps({"runs": [expired]})})
+        self.run_next(adapter=FakeAdapter(("H8",), [run]))
+        rows = json.loads((self.job_dir / "agent-runs.json").read_bytes())["runs"]
+        self.assertEqual([row.get("cost_usd") for row in rows], [0.5, 2.0])
+        self.assertEqual(self.record()["cost_usd"], 2.5)
+
     def test_a_failed_sync_keeps_the_moves_and_stops(self):
         tie = f"Job: {JOB}. Job folder: {self.job_dir.resolve().as_posix()}/"
         run = {"id": "r1", "agent": "spec-writer", "start": "2026-12-01T00:00:00Z",

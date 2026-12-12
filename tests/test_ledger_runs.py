@@ -47,7 +47,8 @@ SPEC = "# A job\n\n## Summary\n- spec text\n"
 NO_RUN_RECORDS = "agent runs: the host provides no run records"
 ROW_KEYS = {"id", "agent", "model", "round", "start", "end", "tool_calls", "resumes",
             "required_file", "file_first_try", "recovered", "end_kind", "reply_verdict",
-            "tool_errors", "denials", "looked_at", "machine_seconds"}
+            "tool_errors", "denials", "looked_at", "machine_seconds", "usage", "cost_usd",
+            "cache_read_ratio", "turns", "definition", "upstream"}
 PHASES = {"intake", "spec", "build", "gate", "review", "approve"}
 
 

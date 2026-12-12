@@ -56,6 +56,11 @@ merge in each scenario and check the gate records and the end stage.
 - **FR-003**: The skip rule of scenario 1 MUST require all three conditions.
 - **FR-004**: Every failure after `merging` MUST end in `needs-human` with an
   escalation decision that says why.
+- **FR-005**: Every move the operation makes MUST be logged in the job's event
+  log with cause `merge` (002 FR-016); the move to `merged` carries the PR
+  number (`pr`), and the move to `needs-human` the escalation's reason. A
+  merge refused before the job enters `merging` logs one `refused` event with
+  operation `merge`.
 
 ## Success Criteria *(mandatory)*
 
