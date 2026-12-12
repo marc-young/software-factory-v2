@@ -109,6 +109,38 @@ machine time and the job's total and phases.
    phase. A file or line that is missing or doesn't parse adds 0 and never
    fails the sync.
 
+---
+
+### User Story 4 - A failing run keeps its evidence (Priority: P2)
+
+The host deletes its run records after a while, so the evidence of a failed
+run would be gone before anyone diagnoses it (019 US2). On every full sync and
+every next-action save (025), the Ledger saves a trimmed copy of each finished
+run that fails a per-run health kind to the job folder's `runs/`, once.
+
+**Independent Test**: a fake adapter with fixture neutral run records, failing
+and clean, and a temporary job folder; sync, then read `runs/`.
+
+**Acceptance Scenarios**:
+
+1. **Given** a finished run whose row fails a per-run kind (no-result,
+   abnormal-end, verdict-mismatch, denials, tool-errors, looked-at-nothing, or
+   the latest builder run of a round whose gate record says `GATE: FAIL`),
+   **Then** the sync writes `runs/<run id>.json`. A clean run, an earlier
+   builder run of a failed round that is otherwise clean, and a run with
+   `finished: false` get none.
+2. **Given** a saved copy, **Then** it holds only the listed keys: no full tool
+   output, and text past its limit cut with ` [cut]`.
+3. **Given** a copy larger than the file cap, **Then** trailing messages are
+   dropped and counted in `cut_messages`; when even no message fits, or the
+   copy would take `runs/` past the job cap, it is not saved and
+   `metrics_error` gets a `runs:` note.
+4. **Given** a saved copy, **When** a later sync reads a changed record of the
+   run, or none, **Then** the file stays byte-identical.
+5. **Given** a write that fails, a bad `run_copies` setting or an unsafe run
+   id, **Then** nothing is saved for it, `metrics_error` gets a `runs:` note,
+   and the sync and every later move still succeed.
+
 ### Edge Cases
 
 - The path in prompts uses forward slashes on every platform, so matching
@@ -153,7 +185,9 @@ machine time and the job's total and phases.
   appended after the project's groups (009).
 - **FR-008**: The denial phrases MUST be the active adapter's declared list
   (024 FR-004), matching its host's permission-denial messages.
-- **FR-009**: A failure to get run records MUST never block a move.
+- **FR-009**: A failure to get run records MUST never block a move. Only the
+  Ledger writes run copies (FR-012 to FR-021); no tool executes, sources or
+  evaluates them: they are data.
 - **FR-010**: A row's `machine_seconds` MUST be the run's end minus its start,
   less its usage-limit waits, rounded to one decimal, or 0 when a time is
   missing or the result is negative. A usage-limit wait is the time from an
@@ -167,6 +201,52 @@ machine time and the job's total and phases.
   time is the seconds of the `Checks passed|failed` and `Rerun <k>` lines of
   every round's gate and merge-gate record. The Router's sync and moves don't
   set them, and wall clock time doesn't change.
+- **FR-012**: Every full sync and every next-action save (025 FR-007) with run
+  records MUST, after merging the rows, save a run copy for each run tied to
+  the job in the current run log, in merged-row order, whose record has
+  `finished: true`, whose merged row fails a per-run kind of 019 US1.4
+  (no-result, abnormal-end, verdict-mismatch, denials, tool-errors,
+  looked-at-nothing, or being the builder row charged with a `GATE: FAIL`
+  round), decided exactly as health decides them, and that has no file yet at
+  `runs/<run id>.json`. `escapes` saves nothing; a row whose record is gone
+  from the log saves nothing and adds no note.
+- **FR-013**: A run copy MUST be UTF-8 JSON with a 2-space indent and LF line
+  endings, with exactly the top-level keys `id`, `agent`, `start`, `end`,
+  `finished`, `cut_messages` and `messages`. Messages keep record order, and
+  each copies only these keys, when present: a prompt `id`, `time`, `role`,
+  `text` (cut to `prompt_chars`); an agent message `id`, `time`, `role`,
+  `model`, `usage`, `error`, `text` (cut to `text_chars`) and `tool_calls`,
+  each call only `id`, `class`, `name`, and `path` or `command`, each cut to
+  `text_chars`; a tool result `id`, `time`, `role`, `call_id`, `ok`,
+  `first_line` (cut to `text_chars`). It MUST never hold full tool output.
+- **FR-014**: A string longer than its limit MUST keep its first `<limit>`
+  characters followed by exactly ` [cut]`; a string within it is unchanged.
+- **FR-015**: A copy larger than `file_bytes` (UTF-8 bytes) MUST keep the
+  longest leading run of messages that fits and set `cut_messages` to the
+  number dropped (0 when none). When no message fits, the run MUST NOT be
+  saved: `runs: <id>: not saved, over the file cap of <file_bytes> bytes`.
+- **FR-016**: When the regular `*.json` files already in `runs/` plus the new
+  copy would be larger than `job_bytes`, the run MUST NOT be saved:
+  `runs: <id>: not saved, over the job cap of <job_bytes> bytes`.
+- **FR-017**: The limits MUST come from the optional `run_copies` setting
+  (001), positive integers with code defaults `prompt_chars` 2000,
+  `text_chars` 500, `file_bytes` 65536 and `job_bytes` 1048576. A setting that
+  is not an object, or a key that is not a positive integer, MUST save nothing
+  in that call: `runs: run_copies must be an object, found <value>` or
+  `runs: run_copies.<key> must be a positive integer, found <value>`.
+- **FR-018**: A run id that doesn't match `^[A-Za-z0-9._-]+$`, or is `.` or
+  `..`, MUST NOT be saved: `runs: <id>: not a safe file name`.
+- **FR-019**: The Ledger MUST create `runs/` when needed and write each copy
+  through a temporary file in `runs/` and an atomic replace, so no partial
+  copy is left. A failed write removes the temporary file and adds
+  `runs: <id>: <reason>`. A saved copy MUST never be rewritten, refreshed or
+  deleted.
+- **FR-020**: `runs:` notes MUST go into `metrics_error` after the
+  `agent runs:` notes, through the same join and 200-character cut. Saving
+  copies MUST never fail the sync or the next-action save, and never block a
+  move.
+- **FR-021**: The diagnostician reads a run's copy when its host record has
+  expired or there are none (019 US2.1).
 
 ### Key Entities
 
@@ -174,6 +254,8 @@ machine time and the job's total and phases.
 - **Machine time**: the time a job's agents and gate checks actually ran, in
   seconds. Waits between runs (usage limits, humans) are never inside a run, so
   they never count.
+- **Run copy**: `runs/<run id>.json` in the job folder, a trimmed copy of a
+  failing finished run's neutral record (FR-013), written once by the Ledger.
 - **Short model**: the active adapter's short name for a host model id (024
   FR-004). On Claude Code, the id without the vendor prefix, cut at the first
   `-` (`claude-sonnet-5-5` → `sonnet`).
@@ -187,3 +269,6 @@ machine time and the job's total and phases.
 
 - The host's records of runs expire (30 days by default on Claude Code). Rows
   are kept by run id, so measurement outlives them.
+- Runs whose host records expired before run copies existed, and runs that
+  are not finished, are not saved: an unfinished run may still change, and a
+  copy is never rewritten.

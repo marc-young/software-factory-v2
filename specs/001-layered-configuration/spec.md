@@ -112,6 +112,7 @@ single error line and the non-zero exit.
   | `merge_gate` | `changed` (absent) | `always` re-runs the gate before every merge |
   | `gate_checks_mode` | `full` (absent) | How the Gate and the merge gate run the project checks: `full` asks for every check; `auto` leaves the mode to the checks script (005 US4) |
   | `health` | `{window: 30, min_count: 3, min_jobs: 2, max_open_proposals: 2}` (absent) | Thresholds for 019 |
+  | `run_copies` | `{prompt_chars: 2000, text_chars: 500, file_bytes: 65536, job_bytes: 1048576}` (absent) | Run-copy limits for 008 |
   | `upstream_url` | absent | Overrides the default upstream for 021, 019, the Gate's applied-step allowance (005 US6) and the spec writer's overlap check (012) |
 
 ### Key Entities
