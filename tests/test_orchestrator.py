@@ -127,6 +127,46 @@ class OrchestratorTest(unittest.TestCase):
             "There is no update check.",
         )
 
+    RUN_START = (f"**Run start.** Run `{LEDGER} run-start`, and keep the run id from its "
+                 "`RUN <id>` line in this conversation. When it fails, report the failure in one "
+                 "line, and the run goes on without a summary.")
+    RUN_END = (f"The run summary: `{LEDGER} run-end <id>`, with the run id from `run-start`. "
+               "Relay its line. When it fails, or the run id was lost, report that in one line.")
+
+    def test_008_us5_run_starts_with_run_start(self):
+        run = self.section("## `/factory run`")
+        self.assertTrue(run.startswith(factory_contract.normalize(f"## `/factory run` 1. {self.RUN_START}")),
+                        run[:200])
+        self.assertLess(run.index("run-start"), run.index("**Resume booking.**"))
+        self.assertLess(run.index("**Resume booking.**"), run.index("**Update check.**"))
+
+    def test_008_us5_end_of_run_ends_with_run_end(self):
+        end = self.section("## End of run")
+        self.assertIn(factory_contract.normalize(f"5. {self.RUN_END}"), end)
+        self.assertLess(end.index("What waits on a human"), end.index("run-end <id>"))
+        self.assertNotIn("6. ", end)
+
+    def test_008_us5_run_n_brackets_with_run_start_and_run_end(self):
+        run_n = self.section("## `/factory run <n>`")
+        self.assert_in_order(
+            f"Start only issue `<n>`. First run `{LEDGER} run-start` and keep the run id, as "
+            "in step 1 of `/factory run`.",
+            f"When the issue has no job yet, create it with `{LEDGER} create <n>`.",
+            "When that job finishes for this run, print its summary and the end-of-run report, "
+            f"then run `{LEDGER} run-end <id>` with that run id and relay its line, as in step 5 "
+            "of the end of run.",
+        )
+        self.assertLess(run_n.index("run-start"), run_n.index(" create <n>"))
+        self.assertLess(run_n.index("end-of-run report"), run_n.index("run-end <id>"))
+
+    def test_008_us5_rendered_skill_has_the_run_summary_steps(self):
+        rendered = factory_contract.normalize(rendered_orchestrator())
+        for heading in ("## `/factory run`", "## End of run", "## `/factory run <n>`"):
+            with self.subTest(section=heading):
+                self.assertIn(self.section(heading), rendered)
+        self.assertIn(factory_contract.normalize(self.RUN_START), rendered)
+        self.assertIn(factory_contract.normalize(self.RUN_END), rendered)
+
     def test_eval_is_a_command(self):
         commands = self.section("## Commands")
         self.assertIn(factory_contract.normalize(

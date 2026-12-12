@@ -65,8 +65,12 @@ run.
 
 ## `/factory run`
 
-1. **Resume booking.** Refresh the resume booking (018).
-2. **Update check.** Run the update check (021) once, unless the update
+1. **Run start.** Run `python3 -B factory/bin/factory_ledger.py run-start`,
+   and keep the run id from its `RUN <id>` line in this conversation. When it
+   fails, report the failure in one line, and the run goes on without a
+   summary.
+2. **Resume booking.** Refresh the resume booking (018).
+3. **Update check.** Run the update check (021) once, unless the update
    off-switch file `factory/update.off` exists:
    `python3 -B factory/bin/factory_update.py --check`. Relay its result in one
    line. When the check fails, report the failure in one line, and the run
@@ -74,11 +78,11 @@ run.
    `--check`), print one line saying the update check is unavailable, and go
    on. Neither `/factory run <n>` nor a later queue refresh runs the update
    check.
-3. **Queue.** Read the queue:
+4. **Queue.** Read the queue:
    `python3 -B factory/bin/factory_ledger.py queue`. It prints one row per
    line, its fields separated by tabs: action, issue, job, stage, note.
    Relay any warning it prints in one line each.
-4. **Start jobs.** Start every `resume` and `new` row, and nothing else: never
+5. **Start jobs.** Start every `resume` and `new` row, and nothing else: never
    start a `hold`, `wait` or `skip` row. You never judge an issue yourself:
    every new issue goes to Intake. For a `new` row, first create the job:
    `python3 -B factory/bin/factory_ledger.py create <issue>`. It prints the job
@@ -95,7 +99,7 @@ and `new` rows.
 ## Refresh
 
 When a job finishes for this run (`DONE` or `STOP`), read the queue again.
-Start the `resume` and `new` rows you aren't already running, as in step 4.
+Start the `resume` and `new` rows you aren't already running, as in step 5.
 A refresh never runs the update check.
 
 ## End of run
@@ -112,6 +116,9 @@ When nothing is queued or running, print, in this order:
    it fails, report the failure in one line, and the run goes on.
 4. What waits on a human, taken from the queue's `wait` rows: PRs to review
    (merge to approve, or give feedback), and questions waiting on authors.
+5. The run summary: `python3 -B factory/bin/factory_ledger.py run-end <id>`,
+   with the run id from `run-start`. Relay its line. When it fails, or the run
+   id was lost, report that in one line.
 
 When health printed a `PATTERN` line, offer `/factory diagnose` in one line.
 Never run it unasked.
@@ -123,11 +130,15 @@ ends when nothing is queued or running.
 
 ## `/factory run <n>`
 
-Start only issue `<n>`. When the issue has no job yet, create it with
+Start only issue `<n>`. First run
+`python3 -B factory/bin/factory_ledger.py run-start` and keep the run id, as
+in step 1 of `/factory run`. When the issue has no job yet, create it with
 `python3 -B factory/bin/factory_ledger.py create <n>`. Then make the
 next-action start call, `python3 -B factory/bin/factory_ledger.py next <job>`,
 and carry out what it prints. There is no update check. When that job finishes
-for this run, print its summary and the end-of-run report.
+for this run, print its summary and the end-of-run report, then run
+`python3 -B factory/bin/factory_ledger.py run-end <id>` with that run id and
+relay its line, as in step 5 of the end of run.
 
 ## `/factory diagnose`
 
