@@ -369,13 +369,62 @@ class HealthTest(unittest.TestCase):
     def test_us1_4_every_reported_kind_is_in_kinds(self):
         self.assertEqual(factory_health.KINDS, (
             "no-result", "abnormal-end", "verdict-mismatch", "denials", "tool-errors",
-            "looked-at-nothing", "gate-fail", "escapes"))
+            "looked-at-nothing", "loop", "gate-fail", "escapes"))
         files = {"round-1/review-code.md": "VERDICT: PASS\n\nfine\n"}
         self.make_job("001-job", started_at=t(1), files=files, gates={1: "FAIL"}, feedback=True,
                       rows=[row("reviewer-code", start=t(1, 0), required_file="round-1/review-code.md",
                                 reply_verdict="CHANGES", denials=1, tool_errors=1),
-                            row("reviewer-ux", start=t(1, 1), looked_at="nothing")])
+                            row("reviewer-ux", start=t(1, 1), looked_at="nothing"),
+                            row(start=t(1, 2), loop_repeats=5)])
         self.assertEqual({kind for _, kind in self.rows()}, set(factory_health.KINDS))
+
+    def test_us1_4_loop_at_and_above_the_threshold_fails(self):
+        self.make_job("001-job", started_at=t(1), rows=[
+            row(start=t(1, 0), loop_repeats=5), row(start=t(1, 1), loop_repeats=7),
+            row(start=t(1, 2), loop_repeats=4)])
+        self.make_job("002-job", started_at=t(2), rows=[row(start=t(2), loop_repeats=6)])
+        self.assertEqual(self.counts(self.rows(), "builder/large", "loop"), (4, 3))
+        self.assertEqual(self.text(),
+                         ["PATTERN  builder/large  loop  3/4 runs  2 jobs  001,002"])
+
+    def test_us1_4_loop_below_the_threshold_and_zero_are_counted_and_pass(self):
+        self.make_job("001-job", started_at=t(1), rows=[
+            row(start=t(1, 0), loop_repeats=0), row(start=t(1, 1), loop_repeats=4)])
+        self.assertEqual(self.counts(self.rows(), "builder/large", "loop"), (2, 0))
+        self.assertEqual(self.text(), ["HEALTH: OK"])
+
+    def test_us1_4_rows_without_a_loop_count_add_no_loop_run(self):
+        self.make_job("001-job", started_at=t(1), rows=[
+            row(start=t(1, 0)), row(start=t(1, 1), loop_repeats=None),
+            row(start=t(1, 2), loop_repeats="9"), row(start=t(1, 3), loop_repeats=True),
+            row(start=t(1, 4), loop_repeats=3)])
+        self.assertEqual(self.counts(self.rows(), "builder/large", "loop"), (1, 0))
+        self.make_job("002-job", started_at=t(2), rows=[row("reviewer-code", start=t(2))])
+        self.assertNotIn(("reviewer-code/large", "loop"), self.rows())
+
+    def test_us1_4_configured_loop_threshold_changes_the_outcome(self):
+        self.make_job("001-job", started_at=t(1), rows=[
+            row(start=t(1, 0), loop_repeats=2), row(start=t(1, 1), loop_repeats=5)])
+        self.assertEqual(self.counts(self.rows(), "builder/large", "loop"), (2, 1))
+        self.set_local({"health": {"loop_threshold": 2}})
+        self.assertEqual(self.counts(self.rows(), "builder/large", "loop"), (2, 2))
+        self.set_local({"health": {"loop_threshold": 6}})
+        self.assertEqual(self.counts(self.rows(), "builder/large", "loop"), (2, 0))
+
+    def test_us1_4_loop_leaves_the_other_kinds_counts_unchanged(self):
+        rows = [row(start=t(1, 0), tool_errors=5, denials=1),
+                row(start=t(1, 1), required_file="build.md", file_first_try=False),
+                row(start=t(1, 2), end_kind="limit")]
+        self.make_job("001-job", started_at=t(1), rows=rows)
+        old = self.rows()
+        before = {k: self.counts(old, *k) for k in old}
+        for found in rows:
+            found["loop_repeats"] = 5
+        (self.jobs / "001-job" / "agent-runs.json").write_text(
+            json.dumps({"runs": rows}), encoding="utf-8")
+        after = self.rows()
+        self.assertEqual(self.counts(after, "builder/large", "loop"), (3, 3))
+        self.assertEqual({k: self.counts(after, *k) for k in after if k[1] != "loop"}, before)
 
     # ---- US1.5: clean failures -------------------------------------------
 
@@ -404,6 +453,14 @@ class HealthTest(unittest.TestCase):
         self.assert_fails([], 1, "min_jobs", "true")
         self.set_local({"health": [3]})
         self.assert_fails([], 1, "health")
+
+    def test_us1_5_bad_loop_threshold_fails(self):
+        self.make_job("001-job", started_at=t(1), rows=[row(start=t(1), loop_repeats=5)])
+        for value, shown in ((0, "0"), (-1, "-1"), ("5", '"5"'), (True, "true")):
+            with self.subTest(value=value):
+                self.set_local({"health": {"loop_threshold": value}})
+                self.assert_fails([], 1, "loop_threshold", shown)
+                self.assert_fails(["--json"], 1, "loop_threshold", shown)
 
     def test_us1_5_unreadable_agent_run_log_fails(self):
         self.failing_jobs([1])
