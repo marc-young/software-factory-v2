@@ -29,8 +29,24 @@ to the run_copies limits (code defaults), never full tool output. A copy over
 the file cap drops trailing messages; one past the file or job cap, an unsafe
 run id, a bad run_copies setting or a failed write only adds a "runs:" note
 to metrics_error. Only the Ledger writes the copies; no tool executes, sources
-or evaluates them. A
-summary prints a table of jobs with their total cost; it refreshes
+or evaluates them.
+
+The same sync and the next-action save also set the job record's
+running-agents snapshot, running_agents (spec 008 User Story 5), from the run
+log they read: for each name in next.running, in order, the latest unfinished
+run tied to the job of that agent (for a reviewer, also of the name's round)
+gives an entry {name, agent, round, run, start, tool_calls, last_tool_call},
+times cut to the second. With an entry the record gets {taken_at,
+stuck_after, runs}; with none, or without run records, running_agents is
+removed. stuck_after holds the optional stuck_runs setting's thresholds,
+elapsed_seconds (5400) and idle_seconds (900); a bad value falls back to both
+defaults and adds a "live:" note last in metrics_error, as does a snapshot
+error, which never fails the sync. The live command refreshes only that
+snapshot, for the named jobs or every job not in a terminal stage, reading
+the run log once, and prints "<id>: <n> running" per job; it runs no metrics
+script, forge or git and changes no other field.
+
+A summary prints a table of jobs with their total cost; it refreshes
 each record in memory for display and saves nothing. A review saves a routed
 reviewer's review, read from standard input, as the current round's
 review-<reviewer>.md. Record-routing (a function the Router calls, no
@@ -193,6 +209,7 @@ refuses -> merging and merging -> needs-human: they need merge's evidence.
 
     python3 -B factory_ledger.py move <job> <stage>
     python3 -B factory_ledger.py sync <job>
+    python3 -B factory_ledger.py live [job ...]
     python3 -B factory_ledger.py review <job> <reviewer>  < review text
     python3 -B factory_ledger.py feedback <job>  < feedback text
     python3 -B factory_ledger.py reject <job>  < reason
@@ -210,7 +227,9 @@ refuses -> merging and merging -> needs-human: they need merge's evidence.
 (feedback, reject, answer and request included; merge reaching merged or
 needs-human), 1 refused, 2 usage
 error (an unknown job or a non-numeric issue included). cleanup exits 0 even
-with warnings. next exits 0 whenever it printed an action, STOP included, 1
+with warnings. live exits 0 when it refreshed (a bad stuck_runs only adds a
+stderr line) and 1 for an unknown job or any error, saving nothing for an
+unknown job. next exits 0 whenever it printed an action, STOP included, 1
 when the configuration or the host adapter can't be loaded, and 2 for a usage
 error or an unknown job.
 """
@@ -2630,8 +2649,7 @@ def run_row(run, job_dir, phrases, categories, prices, workspace):
         "start": run.get("start"),
         "end": run.get("end"),
         "machine_seconds": run_machine_seconds(run, messages),
-        "tool_calls": len({call.get("id") for m in agents for call in m.get("tool_calls") or ()
-                           if isinstance(call, dict)}),
+        "tool_calls": tool_call_count(agents),
         "resumes": len(resumes),
         "required_file": required,
         "file_first_try": first_try,
@@ -3276,6 +3294,124 @@ def save_run_copies(job_dir, rows, records, config):
     return notes
 
 
+# ---- running agents (spec 008 User Story 5) ----------------------------------
+
+RUNNING_AGENTS = "running_agents"
+STUCK_RUNS = "stuck_runs"
+STUCK_DEFAULTS = {"elapsed_seconds": 5400, "idle_seconds": 900}
+
+
+def stuck_settings(config):
+    """The stuck_runs thresholds and None, or both defaults and the live: note when it is bad."""
+    values = dict(STUCK_DEFAULTS)
+    if STUCK_RUNS not in config:
+        return values, None
+    setting = config[STUCK_RUNS]
+    if not isinstance(setting, dict):
+        return dict(STUCK_DEFAULTS), (f"live: {STUCK_RUNS} must be an object, found "
+                                      f"{factory_config.quote(setting)}")
+    for key in STUCK_DEFAULTS:
+        if key in setting:
+            value = setting[key]
+            if not is_int(value) or value < 1:
+                return dict(STUCK_DEFAULTS), (f"live: {STUCK_RUNS}.{key} must be a positive "
+                                              f"integer, found {factory_config.quote(value)}")
+            values[key] = value
+    return values, None
+
+
+def second_time(value):
+    """A run record's time in UTC as YYYY-MM-DDTHH:MM:SSZ, cut to the second, or None."""
+    moment = record_time(value)
+    return None if moment is None else moment.astimezone(timezone.utc).strftime(TIME_FORMAT)
+
+
+def tool_call_count(agents):
+    """The number of distinct tool-call ids across the agent messages."""
+    return len({call.get("id") for m in agents for call in m.get("tool_calls") or ()
+                if isinstance(call, dict)})
+
+
+def prompt_round(run):
+    """The round number in the run's first prompt (ROUND_TEXT), or None."""
+    for message in run.get("messages") or ():
+        if isinstance(message, dict) and message.get("role") == "prompt":
+            match = ROUND_TEXT.search(message.get("text") or "")
+            return int(match.group(1)) if match else None
+    return None
+
+
+def running_entry(name, agent_type, record, run, start):
+    """One running_agents entry for the run the name matched."""
+    agents = [m for m in run.get("messages") or ()
+              if isinstance(m, dict) and m.get("role") == "agent"]
+    last = None
+    for message in agents:
+        if message.get("tool_calls"):
+            last = second_time(message.get("time")) or last
+    return {"name": name, "agent": agent_type, "round": record.get("round"),
+            "run": run.get("id"), "start": start.astimezone(timezone.utc).strftime(TIME_FORMAT),
+            "tool_calls": tool_call_count(agents), "last_tool_call": last}
+
+
+def running_entries(job_dir, record, log):
+    """One entry per name in next.running with an unfinished run tied to the job, in order."""
+    job_dir = Path(job_dir)
+    state = record.get("next")
+    names = state.get("running") if isinstance(state, dict) else None
+    if not log.available or not isinstance(names, list):
+        return []
+    tie = f"Job folder: {job_dir.resolve().as_posix()}/"
+    runs = [run for run in log.records
+            if isinstance(run, dict) and run.get("finished") is not True and tied(run, tie)]
+    pattern = re.compile(rf"^(.+)-{re.escape(job_dir.name)}(?:-r(\d+))?$")
+    entries = []
+    for name in names:
+        match = pattern.match(name) if isinstance(name, str) else None
+        if match is None:
+            continue
+        agent_type, number = match.group(1), match.group(2)
+        reviewer = agent_type.startswith(REVIEWER_PREFIX)
+        if reviewer and number is None:
+            continue
+        found = []
+        for run in runs:
+            start = record_time(run.get("start"))
+            if run.get("agent") != agent_type or start is None:
+                continue
+            if reviewer and prompt_round(run) != int(number):
+                continue
+            found.append((start, run))
+        if found:
+            start, run = max(found, key=lambda pair: pair[0])
+            entries.append(running_entry(name, agent_type, record, run, start))
+    return entries
+
+
+def set_running_agents(job_dir, record, log, stuck):
+    """Set the record's running_agents snapshot, or remove it with no entry; return the count."""
+    entries = running_entries(job_dir, record, log)
+    if entries:
+        record[RUNNING_AGENTS] = {"taken_at": utc_now(), "stuck_after": dict(stuck),
+                                  "runs": entries}
+    else:
+        record.pop(RUNNING_AGENTS, None)
+    return len(entries)
+
+
+def refresh_running_agents(job_dir, record, log, config):
+    """Set or clear running_agents; return the entry count and the live: note, or None.
+
+    It never fails: an unexpected error clears the snapshot and becomes the note.
+    """
+    stuck, note = stuck_settings(config)
+    try:
+        return set_running_agents(job_dir, record, log, stuck), note
+    except Exception as e:  # the snapshot never fails a sync or a next-action save
+        record.pop(RUNNING_AGENTS, None)
+        return 0, (f"{note}; " if note else "") + one_line(f"live: {type(e).__name__}: {e}")
+
+
 def agent_runs(job_dir, record, adapter, log, config, groups=None, problem=None):
     """Write the agent-run log and run copies, set metrics and metrics_error (008 FR-003 to
     FR-009 and FR-012 to FR-022).
@@ -3289,7 +3425,9 @@ def agent_runs(job_dir, record, adapter, log, config, groups=None, problem=None)
     for none; problem is the metrics script's failure message, which goes
     first in metrics_error. Other run-record trouble only adds an "agent
     runs:" note and run-copy trouble a "runs:" note after it; neither ever
-    fails the sync.
+    fails the sync. It also sets or clears the running_agents snapshot, from
+    the same log; a bad stuck_runs setting or a snapshot error adds a "live:"
+    note last.
     """
     job_dir = Path(job_dir)
     old, unreadable = read_runs(job_dir)
@@ -3320,6 +3458,8 @@ def agent_runs(job_dir, record, adapter, log, config, groups=None, problem=None)
     project = {"groups": groups} if groups is not None else None
     record["metrics"] = with_factory_group(project, factory_group(job_dir, rows, adapter))
     parts = ([problem] if problem else []) + (notes if log.available else [NO_RUN_RECORDS])
+    live = refresh_running_agents(job_dir, record, log, config)[1]
+    parts += [live] if live else []
     record["metrics_error"] = one_line("; ".join(parts))[:METRICS_ERROR_LIMIT]
     return rows
 
@@ -3384,6 +3524,56 @@ def run_sync(jobs_dir, job, shipped_path, local_path, hosts_dir, adapter, out, e
         print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
         return 1
     print(sync_line(job_id, record), file=out)
+    return 0
+
+
+def live(jobs_dir, names, config, adapter, project_root):
+    """Refresh the running_agents snapshot of the named jobs, or of every unfinished job.
+
+    Every name is resolved before anything is saved. The run log is read once;
+    no other record field changes. Return (job id, entry count) pairs in id
+    order and the live: note of a bad stuck_runs setting, or None.
+    """
+    if names:
+        folders = {folder.name: folder for folder in (find_job(jobs_dir, n) for n in names)}
+        folders = [folders[name] for name in sorted(folders)]
+    else:
+        folders = [folder for folder in all_jobs(jobs_dir)
+                   if read_record(folder).get("stage") not in TERMINAL]
+    stuck, note = stuck_settings(config)
+    log = factory_hosts.run_log(adapter, project_root)
+    counts = []
+    for job_dir in folders:
+        with job_lock(job_dir):
+            record = read_record(job_dir)
+            counts.append((job_dir.name, set_running_agents(job_dir, record, log, stuck)))
+            save_record(job_dir, record)
+    return counts, note
+
+
+def run_live(jobs_dir, names, shipped_path, local_path, hosts_dir, adapter, out, err):
+    """The live command: the configuration and the adapter's run log, no forge, no git."""
+    jobs_dir = Path(jobs_dir)
+    hosts_dir = factory_config.HOSTS_DIR if hosts_dir is None else hosts_dir
+    try:
+        config = factory_config.load(TOOL, shipped_path, local_path,
+                                     factory_config.HostRegistry(hosts_dir))
+        if adapter is None:
+            adapter = factory_hosts.load_adapter(config["host"], hosts_dir)
+        counts, note = live(jobs_dir, names, config, adapter, jobs_dir.parent.parent)
+    except (UsageError, Refusal, factory_config.ConfigError, factory_hosts.HostError) as e:
+        message = str(e)
+        if not message.startswith(f"{TOOL}: "):
+            message = f"{TOOL}: {message}"
+        print(one_line(message), file=err)
+        return 1
+    except Exception as e:  # constitution XII: one line, never a stack trace
+        print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
+        return 1
+    if note:
+        print(one_line(f"{TOOL}: {note}"), file=err)
+    for job_id, count in counts:
+        print(f"{job_id}: {count} running", file=out)
     return 0
 
 
@@ -3656,6 +3846,16 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         out=out, err=err,
     )
     sync_parser.add_argument("job", help="a job id or an issue number")
+    live_parser = commands.add_parser(
+        "live", help="refresh the running-agents snapshot of jobs",
+        description="Refresh the running-agents snapshot (running_agents) of the named jobs, "
+                    "or of every job not in a terminal stage, from the host's run records, "
+                    "and print '<id>: <n> running' per job. Runs no metrics script, forge "
+                    "or git.",
+        out=out, err=err,
+    )
+    live_parser.add_argument("job", nargs="*",
+                             help="a job id or an issue number (default: every unfinished job)")
     review_parser = commands.add_parser(
         "review", help="save a reviewer's review, read from standard input",
         description="Save a routed reviewer's review for the job's current round. "
@@ -3748,6 +3948,9 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         return 2
     if args.command == "sync":
         return run_sync(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, shipped_path,
+                        local_path, hosts_dir, adapter, out, err)
+    if args.command == "live":
+        return run_live(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, shipped_path,
                         local_path, hosts_dir, adapter, out, err)
     if args.command == "summary":
         return run_summary(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, out, err)
