@@ -12,6 +12,7 @@ sys.dont_write_bytecode = True
 
 import io
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +39,9 @@ CONFIG = {
     "protected_paths": [],
     "prices_usd_per_mtok": {"model-b": RATES, "model-c": {"in": 10.0, "out": 20.0}},
 }
+CACHE_CATEGORIES = ["input", "output", "cache_read"]
+CACHE_RATES = {"input": 1.0, "output": 2.0, "cache_read": 0.1}
+HELLO_BLOB = "ce013625030ba8dba906f756967f9e9ca394464a"  # git hash-object of b"hello\n"
 SPEC = "# A job\n\n## Summary\n- spec text\n"
 NO_RUN_RECORDS = "agent runs: the host provides no run records"
 
@@ -71,8 +75,8 @@ def agent(usage, model="model-b", n=1):
     return message
 
 
-def run(run_id, messages):
-    return {"id": run_id, "agent": "builder", "finished": True,
+def run(run_id, messages, agent_type="builder"):
+    return {"id": run_id, "agent": agent_type, "finished": True,
             "start": "2026-11-30T10:00:00.000Z", "end": "2026-11-30T10:05:00.000Z",
             "messages": messages}
 
@@ -125,11 +129,21 @@ class CostTest(unittest.TestCase):
         )
         return code, out.getvalue(), err.getvalue()
 
-    def sync(self, records, jobs=None):
-        code, out, err = self.run_main("sync", JOB, adapter=FakeAdapter(records), jobs=jobs)
+    def sync(self, records, jobs=None, adapter=None):
+        adapter = FakeAdapter(records) if adapter is None else adapter
+        code, out, err = self.run_main("sync", JOB, adapter=adapter, jobs=jobs)
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(out, f"{JOB}: build (round 1) gate:-\n")
         return self.record()
+
+    def runs_path(self):
+        return self.jobs / JOB / "agent-runs.json"
+
+    def rows(self):
+        return json.loads(self.runs_path().read_bytes())["runs"]
+
+    def rows_by_id(self):
+        return {row["id"]: row for row in self.rows()}
 
     def assert_fails(self, records, *phrases):
         before = self.record_bytes()
@@ -172,7 +186,9 @@ class CostTest(unittest.TestCase):
         self.assertEqual(self.sync(records, jobs=os_jobs)["cost_usd"], 2.0)
         backslash = self.header().replace("/", "\\")
         records = [run("os-form", [prompt(backslash), agent({"in": 2_000_000})])]
-        self.assertEqual(self.sync(records, jobs=os_jobs)["cost_usd"], 0)
+        # The untied run adds no row; the earlier row of the expired run keeps counting.
+        self.assertEqual(self.sync(records, jobs=os_jobs)["cost_usd"], 2.0)
+        self.assertEqual([row["id"] for row in self.rows()], ["mine"])
 
     # ---- US1.2: each declared category at its own rate ----------------------
 
@@ -280,8 +296,176 @@ class CostTest(unittest.TestCase):
         self.assertEqual(lines[1].split(), [JOB, str(ISSUE), "build", "1", "-", "-", "-"])
         self.assertTrue(lines[2].startswith("total: $0.00 "), lines[2])
 
+    # ---- FR-012: each row's usage, cost and version (issue #153) -------------
+
+    def test_fr_012_rows_record_usage_and_cost_that_sum_to_the_job_cost(self):
+        self.make_job()
+        records = [
+            run("b1", [prompt(self.header()),
+                       agent({"in": 1_000_000, "out": 500_000, "read": 200_000}, n=1),
+                       agent({"write-short": 100_000, "in": 0}, n=2),
+                       agent({"in": 9_000_000}, model=None, n=3)]),
+            run("i1", [prompt(self.header()),
+                       agent({"in": 123_456, "out": 7_890}, model="model-c")], "intake"),
+        ]
+        record = self.sync(records)
+        rows = self.rows_by_id()
+        builder, intake = rows["b1"], rows["i1"]
+        self.assertEqual(builder["usage"], {"in": 1_000_000, "out": 500_000,
+                                            "write-short": 100_000, "write-long": 0,
+                                            "read": 200_000})
+        # 1.0 + 1.0 + 0.3 + 0.1; the synthetic message adds nothing
+        self.assertEqual(builder["cost_usd"], 2.4)
+        self.assertEqual((builder["turns"], builder["model"]), (2, "model-b"))
+        self.assertEqual(intake["usage"], {"in": 123_456, "out": 7_890, "write-short": 0,
+                                           "write-long": 0, "read": 0})
+        # 1.23456 + 0.1578, kept to 6 decimals
+        self.assertEqual(intake["cost_usd"], 1.39236)
+        self.assertEqual((intake["turns"], intake["model"]), (1, "model-c"))
+        self.assertEqual(record["cost_usd"], round(builder["cost_usd"] + intake["cost_usd"], 2))
+        self.assertEqual(record["cost_usd"], 3.79)
+
+    def test_fr_012_the_row_of_an_expired_run_keeps_counting(self):
+        self.make_job()
+        records = [run("gone", [prompt(self.header()), agent({"in": 1_500_000})])]
+        self.assertEqual(self.sync(records)["cost_usd"], 1.5)
+        before = self.runs_path().read_bytes()
+        record = self.sync([])
+        self.assertEqual(self.runs_path().read_bytes(), before)
+        self.assertEqual([row["id"] for row in self.rows()], ["gone"])
+        self.assertEqual(record["cost_usd"], 1.5)
+
+    def test_fr_012_an_old_row_without_the_new_fields(self):
+        old = {"id": "old", "agent": "builder", "model": "model-b",
+               "start": "2026-11-29T10:00:00.000Z", "end_kind": "handback"}
+        self.make_job(files={"agent-runs.json": json.dumps({"runs": [old]})})
+        fresh = [run("fresh", [prompt(self.header()), agent({"in": 1_000_000})])]
+        record = self.sync(fresh)
+        rows = self.rows_by_id()
+        self.assertEqual(rows["old"], old)
+        self.assertEqual(record["cost_usd"], 1.0)
+        refilled = [run("old", [prompt(self.header()), agent({"out": 1_000_000})])]
+        record = self.sync(refilled)
+        row = self.rows_by_id()["old"]
+        self.assertEqual((row["cost_usd"], row["turns"]), (2.0, 1))
+        self.assertEqual(row["usage"]["out"], 1_000_000)
+        for key in ("cache_read_ratio", "definition", "upstream"):
+            self.assertIn(key, row)
+        self.assertEqual(record["cost_usd"], 3.0)
+
+    def test_fr_012_a_missing_price_fails_with_one_line_and_saves_nothing(self):
+        kept = {"id": "kept", "agent": "builder", "cost_usd": 1.0}
+        self.make_job(files={"agent-runs.json": json.dumps({"runs": [kept]})})
+        runs_before, record_before = self.runs_path().read_bytes(), self.record_bytes()
+        records = [run("mine", [prompt(self.header()),
+                                agent({"in": 10}, model="model-unpriced")])]
+        code, out, err = self.run_main("sync", JOB, adapter=FakeAdapter(records))
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, f"factory_ledger: {JOB}: no price for model model-unpriced "
+                              f"in prices_usd_per_mtok\n")
+        self.assertEqual(self.runs_path().read_bytes(), runs_before)
+        self.assertEqual(self.record_bytes(), record_before)
+
+    def declare_cache_categories(self):
+        """The hosts folder's adapter also declares input, output and cache_read (model-d)."""
+        (self.hosts / HOST / "adapter.json").write_text(json.dumps(
+            {"name": HOST, "usage_categories": CATEGORIES + CACHE_CATEGORIES}), encoding="utf-8")
+        prices = dict(CONFIG["prices_usd_per_mtok"], **{"model-d": CACHE_RATES})
+        self.shipped.write_text(json.dumps(dict(CONFIG, prices_usd_per_mtok=prices)),
+                                encoding="utf-8")
+
+    def test_fr_012_the_cache_read_ratio(self):
+        self.declare_cache_categories()
+        self.make_job()
+        usage = {"input": 300_000, "output": 50_000, "cache_read": 700_000}
+        records = [run("r1", [prompt(self.header()), agent(usage, model="model-d")])]
+        self.sync(records, adapter=FakeAdapter(records, categories=CACHE_CATEGORIES))
+        row = self.rows_by_id()["r1"]
+        self.assertEqual(row["cache_read_ratio"], 0.7)
+        # 0.3 + 0.1 + 0.07
+        self.assertEqual(row["cost_usd"], 0.47)
+
+    def test_fr_012_the_cache_read_ratio_null_cases(self):
+        self.declare_cache_categories()
+        self.make_job()
+        records = [run("neutral", [prompt(self.header()), agent({"in": 1_000, "read": 1_000})]),
+                   run("no-input", [prompt(self.header()),
+                                    agent({"input": 0, "output": 100}, model="model-d")])]
+        self.sync(records[:1])
+        self.assertIsNone(self.rows_by_id()["neutral"]["cache_read_ratio"])
+        self.sync(records[1:], adapter=FakeAdapter(records[1:], categories=CACHE_CATEGORIES))
+        self.assertIsNone(self.rows_by_id()["no-input"]["cache_read_ratio"])
+
+    def make_workspace(self, pin="  abc123 upstream\n"):
+        workspace = self.dir / "workspace"
+        (workspace / "factory" / "agents").mkdir(parents=True)
+        (workspace / "factory" / "agents" / "builder.md").write_bytes(b"hello\n")
+        if pin is not None:
+            (workspace / "factory" / "UPSTREAM").write_bytes(pin.encode("utf-8"))
+        return workspace
+
+    def version_runs(self):
+        return [run("b1", [prompt(self.header()), agent({})]),
+                run("i1", [prompt(self.header()), agent({})], "intake")]
+
+    def test_fr_012_definition_and_upstream_come_from_the_workspace(self):
+        workspace = self.make_workspace()
+        self.make_job(workspace=workspace.as_posix())
+        self.sync(self.version_runs())
+        rows = self.rows_by_id()
+        self.assertEqual(rows["b1"]["definition"], HELLO_BLOB)
+        self.assertEqual(rows["b1"]["upstream"], "abc123 upstream")
+        self.assertIsNone(rows["i1"]["definition"])
+        self.assertEqual(rows["i1"]["upstream"], "abc123 upstream")
+
+    def test_fr_012_no_pin_is_a_null_upstream(self):
+        for pin in (None, " \n"):
+            with self.subTest(pin=pin):
+                self.setUp()
+                workspace = self.make_workspace(pin=pin)
+                self.make_job(workspace=workspace.as_posix())
+                self.sync(self.version_runs())
+                row = self.rows_by_id()["b1"]
+                self.assertEqual(row["definition"], HELLO_BLOB)
+                self.assertIsNone(row["upstream"])
+
+    def test_fr_012_no_workspace_is_a_null_definition_and_upstream(self):
+        for fields in ({}, {"workspace": ""}, {"workspace": "relative/path"},
+                       {"workspace": (self.dir / "missing").as_posix()}):
+            with self.subTest(fields=fields):
+                self.setUp()
+                self.make_job(**fields)
+                self.sync(self.version_runs())
+                row = self.rows_by_id()["b1"]
+                self.assertEqual((row["definition"], row["upstream"]), (None, None))
+
+    def test_fr_012_definition_and_upstream_are_sticky(self):
+        workspace = self.make_workspace()
+        self.make_job(workspace=workspace.as_posix())
+        self.sync(self.version_runs())
+        shutil.rmtree(workspace)
+        self.sync(self.version_runs())
+        row = self.rows_by_id()["b1"]
+        self.assertEqual((row["definition"], row["upstream"]), (HELLO_BLOB, "abc123 upstream"))
+
+    def test_fr_012_without_run_records_the_cost_is_n_a(self):
+        kept = {"id": "kept", "agent": "builder", "cost_usd": 1.0}
+        self.make_job(files={"agent-runs.json": json.dumps({"runs": [kept]})})
+        adapter = FakeAdapter(capabilities=("H1", "H2"), fail=True)
+        record = self.sync([], adapter=adapter)
+        self.assertEqual(record["cost_usd"], "n/a")
+        self.assertEqual(record["metrics_error"], NO_RUN_RECORDS)
+
 
 class DecisionRecordTest(unittest.TestCase):
+    def test_adr_0153_covers_the_row_cost_choices(self):
+        path = ROOT / "docs" / "decisions" / "0153-run-row-cost.md"
+        text = path.read_text(encoding="utf-8")
+        for heading in ("## Context", "## Decision", "## Consequences"):
+            self.assertIn(heading, text)
+        for phrase in ("cache_read", "output", "6 decimals", "workspace", "sticky"):
+            self.assertIn(phrase, text)
+
     def test_adr_covers_the_cost_choices(self):
         path = ROOT / "docs" / "decisions" / "0027-job-cost.md"
         text = path.read_text(encoding="utf-8")
