@@ -97,6 +97,11 @@ rows and the Factory group.
     is a non-empty JSON array of strings (005 US5), **Then** it counts as one
     `flaky passes`, and the breakdown counts `flaky <test>` once per distinct
     test in it. A `FLAKY:` header that isn't such an array is ignored.
+12. **Given** a run in which one call (same class, name, path and command)
+    failed three times under three call ids and another call failed once,
+    **Then** its row says `loop_repeats: 3` (FR-023). Identical calls that all
+    succeed give 0, different calls that each fail once give 1, and a clean
+    run gives 0.
 
 ---
 
@@ -141,8 +146,9 @@ and clean, and a temporary job folder; sync, then read `runs/`.
 **Acceptance Scenarios**:
 
 1. **Given** a finished run whose row fails a per-run kind (no-result,
-   abnormal-end, verdict-mismatch, denials, tool-errors, looked-at-nothing, or
-   the latest builder run of a round whose gate record says `GATE: FAIL`),
+   abnormal-end, verdict-mismatch, denials, tool-errors, looked-at-nothing,
+   loop, or the latest builder run of a round whose gate record says
+   `GATE: FAIL`),
    **Then** the sync writes `runs/<run id>.json`. A clean run, an earlier
    builder run of a failed round that is otherwise clean, and a run with
    `finished: false` get none.
@@ -157,6 +163,10 @@ and clean, and a temporary job folder; sync, then read `runs/`.
 5. **Given** a write that fails, a bad `run_copies` setting or an unsafe run
    id, **Then** nothing is saved for it, `metrics_error` gets a `runs:` note,
    and the sync and every later move still succeed.
+6. **Given** a bad `health` setting or a bad `health.loop_threshold`, **Then**
+   `metrics_error` gets a `runs:` note (FR-024), no row counts as failing
+   `loop` in that call, and the copies for the other failing kinds are still
+   saved.
 
 ---
 
@@ -213,15 +223,16 @@ and a fake adapter whose session read returns a fixture neutral record; run
   agent-run rows, rounded to cents, so rows of runs whose host records have
   expired keep counting. A row with no numeric `cost_usd` adds 0. With run
   records and no rows the cost is 0. A row's cost is API-equivalent. The
-  orchestrator's own tokens are counted only in run summaries (FR-023 to
-  FR-027), never in a job's cost.
+  orchestrator's own tokens are counted only in run summaries (FR-025 to
+  FR-029), never in a job's cost.
 - **FR-003**: Each agent-run row MUST hold: run id, agent type, model, round
   (from `Build round N`, `Review round N` or `Final round: N` in the first
   prompt), start and end times, distinct tool calls, resumes, required file,
   `file_first_try`, `recovered`, end (`handback`, `limit`, `api-error` or
-  `interrupted`), reviewer reply verdict, tool errors, denials, `looked_at`,
-  `machine_seconds` (FR-010), and `usage`, `cost_usd`, `cache_read_ratio`,
-  `turns`, `definition` and `upstream` (FR-012).
+  `interrupted`), reviewer reply verdict, tool errors, denials,
+  `loop_repeats` (FR-023), `looked_at`, `machine_seconds` (FR-010), and
+  `usage`, `cost_usd`, `cache_read_ratio`, `turns`, `definition` and
+  `upstream` (FR-012).
 - **FR-004**: The required file MUST be: intake file for intake, spec for the
   spec writer, build report for the builder, decision for the approver,
   `round-<N>/review-<r>.md` for reviewer `r`.
@@ -289,8 +300,9 @@ and a fake adapter whose session read returns a fixture neutral record; run
   the job in the current run log, in merged-row order, whose record has
   `finished: true`, whose merged row fails a per-run kind of 019 US1.4
   (no-result, abnormal-end, verdict-mismatch, denials, tool-errors,
-  looked-at-nothing, or being the builder row charged with a `GATE: FAIL`
-  round), decided exactly as health decides them, and that has no file yet at
+  looked-at-nothing, loop, or being the builder row charged with a
+  `GATE: FAIL` round), decided exactly as health decides them (loop with the
+  threshold of FR-024), and that has no file yet at
   `runs/<run id>.json`. `escapes` saves nothing; a row whose record is gone
   from the log saves nothing and adds no note.
 - **FR-014**: A run copy MUST be UTF-8 JSON with a 2-space indent and LF line
@@ -330,7 +342,24 @@ and a fake adapter whose session read returns a fixture neutral record; run
   move.
 - **FR-022**: The diagnostician reads a run's copy when its host record has
   expired or there are none (019 US2.1).
-- **FR-023**: `run-start` MUST take the run id from the current UTC time as
+- **FR-023**: A row's `loop_repeats` MUST be the largest number of failing
+  calls in the run that share one key, or 0 when the run has no failing call,
+  counted from the neutral run record only. A call is a dict in an agent
+  message's `tool_calls`; it fails when a tool message in the same run has
+  `call_id` equal to the call's `id` and `ok` exactly `false`. Its key is its
+  `class`, `name`, `path` and `command` together, a missing or non-string
+  value counting as absent. Each distinct call id counts once; a call with no
+  `id`, or with no failing result, counts nothing. Rows saved before this
+  field existed have none, and health counts no `loop` run for them.
+- **FR-024**: Run copies MUST decide `loop` with the optional
+  `health.loop_threshold` (001, 019 US1.4), a positive integer with the code
+  default 5, the same constant health uses. A `health` setting that is not an
+  object, or a `loop_threshold` that is not a positive integer, MUST add the
+  note `runs: health must be an object, found <value>` or
+  `runs: health.loop_threshold must be a positive integer, found <value>`;
+  then no row counts as failing `loop` in that call, the other kinds' copies
+  are still saved, and the sync never fails (FR-021).
+- **FR-025**: `run-start` MUST take the run id from the current UTC time as
   `YYYYMMDD-HHMMSS`, appending `-<k>` with the smallest free `k` from 2 when
   `factory/logs/runs/<id>.json` exists; create `factory/logs/runs/` when
   needed; write `<id>.json` with exactly the keys `id`, `start`
@@ -339,14 +368,14 @@ and a fake adapter whose session read returns a fixture neutral record; run
   folder and an atomic replace, as UTF-8 JSON with a 2-space indent, LF line
   endings and a final newline; and print exactly `RUN <id>`. It needs no
   forge, git or configuration.
-- **FR-024**: `run-end <id>` MUST exit 2 with one line for an `<id>` that
+- **FR-026**: `run-end <id>` MUST exit 2 with one line for an `<id>` that
   doesn't match `^[A-Za-z0-9._-]+$` or is `.` or `..`, and exit 1 with one
   line naming the id, writing nothing, when `factory/logs/runs/<id>.json` is
   missing or isn't a JSON object with a string `start`. It loads the
   configuration and the active adapter (a failure exits 1 with one line), sets
   `end`, and reads the orchestrator's record with the marker `RUN <id>`
   (024 US2.9). Calling it again recomputes the summary with a new `end`.
-- **FR-025**: With a record, `run-end` MUST count the record's agent messages
+- **FR-027**: With a record, `run-end` MUST count the record's agent messages
   that have a model and whose `time` is within `[start, end]`, compared as
   instants: `usage` one integer per declared category (every category a key,
   0 when unused); `turns` their number; `peak_context` the largest, over them,
@@ -354,17 +383,17 @@ and a fake adapter whose session read returns a fixture neutral record; run
   none); `cost_usd` the sum of their prices (FR-012), rounded to 6 decimals;
   `note` null. A model with no price row or no rate for a used category keeps
   the counts, with `cost_usd` null and `note` the price error line.
-- **FR-026**: Without run records, `usage`, `turns`, `cost_usd` and
+- **FR-028**: Without run records, `usage`, `turns`, `cost_usd` and
   `peak_context` MUST be null and `note` `the host provides no run records`.
   With run records and no record they are null and `note` is
   `orchestrator record: <first warning>`, or `orchestrator record: not found`
   with no warning; a read that raises gives
   `orchestrator record: <exception type>: <message>`. Every `note` is one line
   cut to 200 characters. None of these is a failure: `run-end` rewrites the
-  summary (format of FR-023, keeping `id` and `start`), prints
+  summary (format of FR-025, keeping `id` and `start`), prints
   `RUN <id>: cost <c> USD, peak context <p> tokens` (`<c>` with two decimals,
   each `n/a` when null) and exits 0.
-- **FR-027**: `run-start` and `run-end` MUST never read or write a file under
+- **FR-029**: `run-start` and `run-end` MUST never read or write a file under
   `factory/jobs/`, and no other Ledger operation reads `factory/logs/runs/`.
   The orchestrator's cost is never added to a job's `cost_usd`, agent-run log,
   machine time or the summary table's total.
@@ -382,7 +411,7 @@ and a fake adapter whose session read returns a fixture neutral record; run
 - **Run copy**: `runs/<run id>.json` in the job folder, a trimmed copy of a
   failing finished run's neutral record (FR-014), written once by the Ledger.
 - **Run summary**: `factory/logs/runs/<run id>.json`, one per orchestrator
-  run (FR-023): its start and end and the orchestrator's `usage`, `cost_usd`,
+  run (FR-025): its start and end and the orchestrator's `usage`, `cost_usd`,
   `turns`, `peak_context` and a `note` when they couldn't be measured. It is
   outside every job folder, gitignored with `factory/logs/`, and in no job's
   cost or total.

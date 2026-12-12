@@ -225,6 +225,23 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(self.lines(), [
             "RULE  r1  job/- escapes  0.400 -> 0.500 (1/2)  target 0.250  missed"])
 
+    def test_us1_3_loop_counts_rows_with_a_loop_count(self):
+        self.rule("r1", prediction(kind="loop", n=1), f"{WHO} loop")
+        self.job([row(start=AFTER, loop_repeats=5), row(start=AFTER, loop_repeats=1),
+                  row(start=AFTER), row(start=BEFORE, loop_repeats=9)])
+        self.assertEqual(self.lines(), [
+            f"RULE  r1  {WHO} loop  0.400 -> 0.500 (1/2)  target 0.250  missed"])
+        self.local.write_text(json.dumps({"health": {"loop_threshold": 1}}), encoding="utf-8")
+        self.assertEqual(self.lines(), [
+            f"RULE  r1  {WHO} loop  0.400 -> 1.000 (2/2)  target 0.250  missed"])
+
+    def test_us1_3_a_bad_loop_threshold_fails_cleanly(self):
+        self.rule("r1", prediction(kind="loop", n=1), f"{WHO} loop")
+        self.job([row(start=AFTER, loop_repeats=5)])
+        self.local.write_text(json.dumps({"health": {"loop_threshold": 0}}), encoding="utf-8")
+        self.assertIn("health.loop_threshold must be a positive integer, found 0",
+                      self.refused("rules"))
+
     # ---- US1.4 -----------------------------------------------------------
 
     def test_us1_4_no_diagnosis(self):

@@ -11,6 +11,7 @@ sys.dont_write_bytecode = True
 
 import io
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -25,6 +26,7 @@ sys.path.insert(0, str(BIN_DIR))
 import factory_forge
 import factory_health
 import factory_ledger
+from tests.repo_template import no_maintenance
 
 HOST = "fake-host"
 CONFIG = {
@@ -118,13 +120,17 @@ class HealthTest(unittest.TestCase):
 
     def make_job(self, job, rows=None, stage="build", started_at=None, ended_at=None,
                  gates=None, feedback=False, body=None, comments=(), files=None,
-                 record_text=None):
+                 record_text=None, pr=None, branch=None):
         folder = self.jobs / job
         folder.mkdir(parents=True)
         record = {"id": job, "issue": int(job.split("-")[0]), "stage": stage,
                   "started_at": started_at}
         if ended_at is not None:
             record["ended_at"] = ended_at
+        if pr is not None:
+            record["pr"] = pr
+        if branch is not None:
+            record["branch"] = branch
         (folder / "job.json").write_text(record_text if record_text is not None
                                          else json.dumps(record), encoding="utf-8")
         if rows is not None:
@@ -158,6 +164,49 @@ class HealthTest(unittest.TestCase):
         for day in days:
             self.make_job(f"{day + start_offset:03d}-job", started_at=t(day),
                           rows=[row(start=t(day), tool_errors=1, **(kind_fields or {}))])
+
+    def make_repo(self):
+        """A git repository at the project root with one commit, and base_branch main."""
+        self.shipped.write_text(json.dumps(dict(CONFIG, base_branch="main")), encoding="utf-8")
+        self.git("init", "-q", "-b", "main")
+        for key, value in (("core.autocrlf", "false"), ("commit.gpgsign", "false")):
+            self.git("config", key, value)
+        no_maintenance(self.root)
+        self.commit_file("README.md", "start")
+
+    def git(self, *args):
+        when = "2026-11-01T00:00:00+00:00"
+        env = dict(os.environ, GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.com",
+                   GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.com",
+                   GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when)
+        done = subprocess.run(["git", "-C", str(self.root)] + list(args),
+                              capture_output=True, env=env)
+        if done.returncode != 0:
+            raise AssertionError(f"git {' '.join(args)}: {done.stderr.decode()}")
+        return done.stdout.decode("utf-8", "replace").strip()
+
+    def commit_file(self, name, message):
+        """Commit a new file on the current branch; return the commit's SHA."""
+        (self.root / name).write_bytes(f"{name}\n".encode("utf-8"))
+        self.git("add", "--", name)
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def merge_pr(self, pr, branch):
+        """A factory merge commit on main of a one-commit side branch; return its SHA."""
+        self.git("checkout", "-q", "-b", branch)
+        self.commit_file(f"pr-{pr}.txt", f"Change for #{pr}")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", f"Merge pull request #{pr} from owner/{branch}",
+                 branch)
+        return self.git("rev-parse", "HEAD")
+
+    def publish(self):
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def merged_job(self, job, pr, day):
+        return self.make_job(job, stage="merged", pr=pr, branch=f"factory/{job}",
+                             started_at=t(day), rows=[row(start=t(day))])
 
     def set_local(self, local):
         self.local.write_text(json.dumps(local), encoding="utf-8")
@@ -369,13 +418,125 @@ class HealthTest(unittest.TestCase):
     def test_us1_4_every_reported_kind_is_in_kinds(self):
         self.assertEqual(factory_health.KINDS, (
             "no-result", "abnormal-end", "verdict-mismatch", "denials", "tool-errors",
-            "looked-at-nothing", "gate-fail", "escapes"))
+            "looked-at-nothing", "loop", "gate-fail", "escapes", "reverts"))
+        self.make_repo()
+        self.git("revert", "--no-edit", "-m", "1", self.merge_pr(1, "factory/001-job"))
+        self.publish()
         files = {"round-1/review-code.md": "VERDICT: PASS\n\nfine\n"}
         self.make_job("001-job", started_at=t(1), files=files, gates={1: "FAIL"}, feedback=True,
+                      stage="merged", pr=1, branch="factory/001-job",
                       rows=[row("reviewer-code", start=t(1, 0), required_file="round-1/review-code.md",
                                 reply_verdict="CHANGES", denials=1, tool_errors=1),
-                            row("reviewer-ux", start=t(1, 1), looked_at="nothing")])
+                            row("reviewer-ux", start=t(1, 1), looked_at="nothing"),
+                            row(start=t(1, 2), loop_repeats=5)])
         self.assertEqual({kind for _, kind in self.rows()}, set(factory_health.KINDS))
+
+    def test_us1_4_loop_at_and_above_the_threshold_fails(self):
+        self.make_job("001-job", started_at=t(1), rows=[
+            row(start=t(1, 0), loop_repeats=5), row(start=t(1, 1), loop_repeats=7),
+            row(start=t(1, 2), loop_repeats=4)])
+        self.make_job("002-job", started_at=t(2), rows=[row(start=t(2), loop_repeats=6)])
+        self.assertEqual(self.counts(self.rows(), "builder/large", "loop"), (4, 3))
+        self.assertEqual(self.text(),
+                         ["PATTERN  builder/large  loop  3/4 runs  2 jobs  001,002"])
+
+    def test_us1_4_loop_below_the_threshold_and_zero_are_counted_and_pass(self):
+        self.make_job("001-job", started_at=t(1), rows=[
+            row(start=t(1, 0), loop_repeats=0), row(start=t(1, 1), loop_repeats=4)])
+        self.assertEqual(self.counts(self.rows(), "builder/large", "loop"), (2, 0))
+        self.assertEqual(self.text(), ["HEALTH: OK"])
+
+    def test_us1_4_rows_without_a_loop_count_add_no_loop_run(self):
+        self.make_job("001-job", started_at=t(1), rows=[
+            row(start=t(1, 0)), row(start=t(1, 1), loop_repeats=None),
+            row(start=t(1, 2), loop_repeats="9"), row(start=t(1, 3), loop_repeats=True),
+            row(start=t(1, 4), loop_repeats=3)])
+        self.assertEqual(self.counts(self.rows(), "builder/large", "loop"), (1, 0))
+        self.make_job("002-job", started_at=t(2), rows=[row("reviewer-code", start=t(2))])
+        self.assertNotIn(("reviewer-code/large", "loop"), self.rows())
+
+    def test_us1_4_configured_loop_threshold_changes_the_outcome(self):
+        self.make_job("001-job", started_at=t(1), rows=[
+            row(start=t(1, 0), loop_repeats=2), row(start=t(1, 1), loop_repeats=5)])
+        self.assertEqual(self.counts(self.rows(), "builder/large", "loop"), (2, 1))
+        self.set_local({"health": {"loop_threshold": 2}})
+        self.assertEqual(self.counts(self.rows(), "builder/large", "loop"), (2, 2))
+        self.set_local({"health": {"loop_threshold": 6}})
+        self.assertEqual(self.counts(self.rows(), "builder/large", "loop"), (2, 0))
+
+    def test_us1_4_loop_leaves_the_other_kinds_counts_unchanged(self):
+        rows = [row(start=t(1, 0), tool_errors=5, denials=1),
+                row(start=t(1, 1), required_file="build.md", file_first_try=False),
+                row(start=t(1, 2), end_kind="limit")]
+        self.make_job("001-job", started_at=t(1), rows=rows)
+        old = self.rows()
+        before = {k: self.counts(old, *k) for k in old}
+        for found in rows:
+            found["loop_repeats"] = 5
+        (self.jobs / "001-job" / "agent-runs.json").write_text(
+            json.dumps({"runs": rows}), encoding="utf-8")
+        after = self.rows()
+        self.assertEqual(self.counts(after, "builder/large", "loop"), (3, 3))
+        self.assertEqual({k: self.counts(after, *k) for k in after if k[1] != "loop"}, before)
+
+    def test_us1_4_reverts_charges_the_job_whose_merge_was_reverted(self):
+        self.make_repo()
+        merge_a = self.merge_pr(11, "factory/001-a")
+        self.merge_pr(12, "factory/002-b")
+        self.git("revert", "--no-edit", "-m", "1", merge_a)
+        self.git("revert", "--no-edit", "HEAD")
+        self.git("revert", "--no-edit", "HEAD")
+        self.publish()
+        self.merged_job("001-a", 11, 1)
+        self.merged_job("002-b", 12, 2)
+        self.make_job("003-c", started_at=t(3), rows=[row(start=t(3))], pr=13)
+        found = self.rows()[("job/-", "reverts")]
+        self.assertEqual((found["runs"], found["failures"], found["jobs"]), (2, 1, ["001-a"]))
+
+    def test_us1_4_reverts_matches_a_merge_only_with_the_jobs_branch(self):
+        self.make_repo()
+        self.git("revert", "--no-edit", "-m", "1", self.merge_pr(11, "factory/other"))
+        self.publish()
+        self.merged_job("001-a", 11, 1)
+        self.assertEqual(self.counts(self.rows(), "job/-", "reverts"), (1, 0))
+
+    def test_us1_4_reverts_of_a_squash_commit_charge_its_pr(self):
+        self.make_repo()
+        self.git("revert", "--no-edit", self.commit_file("squash.txt", "Add a thing (#7)"))
+        self.publish()
+        self.merged_job("001-a", 7, 1)
+        self.merged_job("002-b", 70, 2)
+        found = self.rows()[("job/-", "reverts")]
+        self.assertEqual((found["runs"], found["failures"], found["jobs"]), (2, 1, ["001-a"]))
+
+    def test_us1_4_reverts_of_a_non_factory_commit_count_for_no_job(self):
+        self.make_repo()
+        self.merge_pr(11, "factory/001-a")
+        self.git("revert", "--no-edit", self.commit_file("typo.txt", "Fix a typo"))
+        self.publish()
+        self.merged_job("001-a", 11, 1)
+        found = self.rows()[("job/-", "reverts")]
+        self.assertEqual((found["runs"], found["failures"], found["jobs"]), (1, 0, []))
+
+    def test_us1_4_reverts_only_on_the_base_branch_count(self):
+        self.make_repo()
+        merge_a = self.merge_pr(11, "factory/001-a")
+        self.publish()
+        self.git("revert", "--no-edit", "-m", "1", merge_a)
+        self.merged_job("001-a", 11, 1)
+        self.assertEqual(self.counts(self.rows(), "job/-", "reverts"), (1, 0))
+
+    def test_us1_4_reverts_with_a_merged_fix_count_only_later_jobs(self):
+        self.make_repo()
+        self.git("revert", "--no-edit", "-m", "1", self.merge_pr(11, "factory/001-a"))
+        self.git("revert", "--no-edit", "-m", "1", self.merge_pr(12, "factory/002-b"))
+        self.publish()
+        self.merged_job("001-a", 11, 1)
+        self.merged_job("002-b", 12, 9)
+        self.fix_job("000-fix", ended_at=t(5), who="job/-", kind="reverts")
+        found = self.rows()[("job/-", "reverts")]
+        self.assertEqual((found["runs"], found["failures"], found["jobs"]), (1, 1, ["002-b"]))
+        self.assertEqual(self.rows("--all")[("job/-", "reverts")]["failures"], 2)
 
     # ---- US1.5: clean failures -------------------------------------------
 
@@ -404,6 +565,14 @@ class HealthTest(unittest.TestCase):
         self.assert_fails([], 1, "min_jobs", "true")
         self.set_local({"health": [3]})
         self.assert_fails([], 1, "health")
+
+    def test_us1_5_bad_loop_threshold_fails(self):
+        self.make_job("001-job", started_at=t(1), rows=[row(start=t(1), loop_repeats=5)])
+        for value, shown in ((0, "0"), (-1, "-1"), ("5", '"5"'), (True, "true")):
+            with self.subTest(value=value):
+                self.set_local({"health": {"loop_threshold": value}})
+                self.assert_fails([], 1, "loop_threshold", shown)
+                self.assert_fails(["--json"], 1, "loop_threshold", shown)
 
     def test_us1_5_unreadable_agent_run_log_fails(self):
         self.failing_jobs([1])
@@ -448,6 +617,49 @@ class HealthTest(unittest.TestCase):
             code, out, err = self.run_main()
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(out, "HEALTH: OK\n")
+
+    def test_us1_6_window_without_a_merged_job_runs_no_git_and_has_no_reverts_row(self):
+        self.failing_jobs([1, 2])
+        self.make_job("003-job", stage="merged", started_at=t(3), rows=[row(start=t(3))])
+        self.make_job("004-job", stage="approve", pr=4, started_at=t(4), rows=[row(start=t(4))])
+        self.make_job("005-job", stage="merged", pr="5", started_at=t(5), rows=[row(start=t(5))])
+        with mock.patch.object(subprocess, "run", side_effect=AssertionError("subprocess")), \
+                mock.patch.object(subprocess, "Popen", side_effect=AssertionError("subprocess")):
+            code, out, err = self.run_main("--json")
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("reverts", {r["kind"] for r in json.loads(out)["rows"]})
+
+    def test_us1_6_with_a_merged_job_health_runs_only_git_and_never_the_forge(self):
+        self.make_repo()
+        self.merge_pr(11, "factory/001-a")
+        self.publish()
+        self.merged_job("001-a", 11, 1)
+        commands = []
+        real = subprocess.run
+
+        def run(args, *rest, **kwargs):
+            commands.append(list(args))
+            return real(args, *rest, **kwargs)
+
+        for argv in ([], ["--json"]):
+            with self.subTest(argv=argv), mock.patch.object(subprocess, "run", side_effect=run):
+                code, _, err = self.run_main(*argv, forge=FakeForge(fail=True))
+                self.assertEqual((code, err), (0, ""))
+        self.assertTrue(commands)
+        for command in commands:
+            self.assertEqual(command[0], "git")
+            self.assertNotIn("fetch", command)
+
+    def test_us1_6_unresolved_base_branch_with_a_merged_job_fails(self):
+        self.make_repo()
+        self.merged_job("001-a", 11, 1)
+        for argv in ([], ["--json"]):
+            with self.subTest(argv=argv):
+                self.assert_fails(argv, 1, "origin/main")
+
+    def test_us1_6_missing_base_branch_with_a_merged_job_fails(self):
+        self.merged_job("001-a", 11, 1)
+        self.assert_fails([], 1, "base_branch")
 
     def assert_no_fix(self):
         found = self.rows()[("builder/large", "tool-errors")]

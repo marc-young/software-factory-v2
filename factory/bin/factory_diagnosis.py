@@ -625,7 +625,7 @@ def rule_line(rule, found, start, events):
             f"target {target:.3f}  {status}")
 
 
-def rules(root, adapter, out):
+def rules(root, config, adapter, out):
     """020 US1: per applied local rule, its prediction against the activity after its commit."""
     ids = rule_ids(root)
     if not ids:
@@ -634,10 +634,11 @@ def rules(root, adapter, out):
     if git(root, "rev-parse", "--is-inside-work-tree")[1].decode().strip() != "true":
         raise Refusal(f"{Path(root).as_posix()} is not a git work tree")
     committed = git(root, "rev-parse", "-q", "--verify", "HEAD")[0] == 0
+    threshold = factory_health.settings(config)["loop_threshold"]
     events = []
     for folder, runs in factory_health.read_window(
             factory_health.log_jobs(Path(root) / "factory" / "jobs")):
-        events += factory_health.job_events(folder, runs, adapter)
+        events += factory_health.job_events(folder, runs, adapter, threshold)
     for rule in ids:
         found = prediction(root, rule)
         start = rule_start(root, rule) if committed and not isinstance(found, str) else None
@@ -697,7 +698,7 @@ def main(argv=None, root=None, shipped_path=None, local_path=None, hosts_dir=Non
         if command == "rules":
             if adapter is None:
                 adapter = factory_hosts.load_adapter(config["host"], hosts_dir)
-            return rules(root, adapter, out)
+            return rules(root, config, adapter, out)
         forge = factory_forge.Forge() if forge is None else forge
         if command == "proposals":
             return proposals(root, config, forge, out)

@@ -125,6 +125,9 @@ def declaration_problems(folder, definitions_dir=factory_render.DEFINITIONS_DIR)
     phrases = declarations.get("denial_phrases")
     if not isinstance(phrases, list) or not all(isinstance(p, str) and p for p in phrases):
         report("denial_phrases", f"must be a list of non-empty strings, found {json.dumps(phrases)}")
+    provider = declarations.get("genai_provider")
+    if not isinstance(provider, str) or not provider:
+        report("genai_provider", f"must be a non-empty string, found {json.dumps(provider)}")
     try:
         factory_hosts.check_short_name(declarations.get("short_name"), folder / "adapter.json")
     except factory_hosts.HostError as e:
@@ -459,6 +462,10 @@ class BrokenAdapterTest(unittest.TestCase):
     def test_guide_files_empty(self):
         self.edit(lambda d: d.update(guide_files=[]))
         self.assert_reported(declaration_problems(self.folder), "guide_files")
+
+    def test_genai_provider_removed(self):
+        self.edit(lambda d: d.pop("genai_provider"))
+        self.assert_reported(declaration_problems(self.folder), "genai_provider")
 
     def test_concurrent_subagent_limit_zero(self):
         self.edit(lambda d: d.update({LIMIT_KEY: 0}))

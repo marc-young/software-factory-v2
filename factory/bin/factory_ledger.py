@@ -2570,6 +2570,32 @@ def span_seconds(start, end):
     return (finish - begin).total_seconds()
 
 
+def loop_repeats(messages):
+    """How often the run's most-repeated failing call failed (008 FR-023); 0 with none.
+
+    A call's key is its class, name, path and command; a value that is not a
+    string counts as absent. Each call id counts once.
+    """
+    failed = {message.get("call_id") for message in messages
+              if message.get("role") == "tool" and message.get("ok") is False}
+    seen = set()
+    counts = {}
+    for message in messages:
+        if message.get("role") != "agent":
+            continue
+        for call in message.get("tool_calls") or ():
+            if not isinstance(call, dict):
+                continue
+            call_id = call.get("id")
+            if call_id is None or call_id not in failed or call_id in seen:
+                continue
+            seen.add(call_id)
+            key = tuple(call.get(k) if isinstance(call.get(k), str) else None
+                        for k in ("class", "name", "path", "command"))
+            counts[key] = counts.get(key, 0) + 1
+    return max(counts.values(), default=0)
+
+
 def run_machine_seconds(run, messages):
     """The run's end minus its start, less its usage-limit waits, to one decimal; at least 0.
 
@@ -2661,6 +2687,7 @@ def run_row(run, job_dir, phrases, categories, prices, workspace):
         "reply_verdict": reply,
         "tool_errors": len(failed),
         "denials": sum(1 for m in failed if is_denial(m, phrases)),
+        "loop_repeats": loop_repeats(messages),
         "looked_at": seen,
         "usage": usage,
         "cost_usd": cost,
@@ -3094,6 +3121,8 @@ RUNS_DIR = "runs"
 RUN_COPIES = "run_copies"
 RUN_COPY_DEFAULTS = {"prompt_chars": 2000, "text_chars": 500, "file_bytes": 65536,
                      "job_bytes": 1048576}
+# The code default of health.loop_threshold (019 US1.4); factory_health uses the same constant.
+LOOP_THRESHOLD = 5
 CUT_MARK = " [cut]"
 SAFE_RUN_ID = re.compile(r"[A-Za-z0-9._-]+")
 COPY_KEYS = {
@@ -3129,6 +3158,20 @@ def run_copy_settings(config):
     return values
 
 
+def loop_setting(config):
+    """health.loop_threshold, else the code default; CopyNote when the setting is bad."""
+    if "health" not in config:
+        return LOOP_THRESHOLD
+    health = config["health"]
+    if not isinstance(health, dict):
+        raise CopyNote(f"runs: health must be an object, found {factory_config.quote(health)}")
+    value = health.get("loop_threshold", LOOP_THRESHOLD)
+    if not is_int(value) or value < 1:
+        raise CopyNote(f"runs: health.loop_threshold must be a positive integer, found "
+                       f"{factory_config.quote(value)}")
+    return value
+
+
 def health_time(value):
     """A row's start as health reads it (factory_health.parse_time), or None."""
     if not isinstance(value, str):
@@ -3154,8 +3197,11 @@ def latest_row(rows):
     return max(rows, key=key)
 
 
-def fails_a_kind(job_dir, row):
-    """Whether the row fails a per-run kind of 019 US1.4 other than gate-fail."""
+def fails_a_kind(job_dir, row, loop_threshold):
+    """Whether the row fails a per-run kind of 019 US1.4 other than gate-fail.
+
+    loop_threshold is None when no row counts as failing loop.
+    """
     required = row.get("required_file")
     if required is not None and row.get("file_first_try") is not True:
         return True
@@ -3168,12 +3214,18 @@ def fails_a_kind(job_dir, row):
             return True
     if count(row.get("denials")) >= 1 or count(row.get("tool_errors")) >= 1:
         return True
+    repeats = row.get("loop_repeats")
+    if loop_threshold is not None and is_int(repeats) and repeats >= loop_threshold:
+        return True
     seen = row.get("looked_at")
     return row.get("agent") in LOOKS and isinstance(seen, str) and seen.startswith("nothing")
 
 
-def failing_rows(job_dir, rows):
-    """The rows that fail a per-run kind, in row order, decided as health decides them."""
+def failing_rows(job_dir, rows, loop_threshold):
+    """The rows that fail a per-run kind, in row order, decided as health decides them.
+
+    loop_threshold is None when the health setting is bad: no row fails loop.
+    """
     charged = set()
     for folder in job_dir.glob("round-*"):
         if not (ROUND_FOLDER.match(folder.name) and folder.is_dir()):
@@ -3185,7 +3237,8 @@ def failing_rows(job_dir, rows):
         builders = [r for r in rows if r.get("agent") == "builder" and r.get("round") == number]
         if builders:
             charged.add(id(latest_row(builders)))
-    return [row for row in rows if id(row) in charged or fails_a_kind(job_dir, row)]
+    return [row for row in rows
+            if id(row) in charged or fails_a_kind(job_dir, row, loop_threshold)]
 
 
 def cut(value, limit):
@@ -3282,9 +3335,14 @@ def save_run_copies(job_dir, rows, records, config):
         limits = run_copy_settings(config)
     except CopyNote as e:
         return [str(e)]
-    by_id = {run.get("id"): run for run in records}
     notes = []
-    for row in failing_rows(job_dir, rows):
+    try:
+        threshold = loop_setting(config)
+    except CopyNote as e:
+        notes.append(str(e))
+        threshold = None
+    by_id = {run.get("id"): run for run in records}
+    for row in failing_rows(job_dir, rows, threshold):
         run = by_id.get(row.get("id"))
         if run is None or run.get("finished") is not True:
             continue
@@ -3304,7 +3362,8 @@ def agent_runs(job_dir, record, adapter, log, config, groups=None, problem=None)
     Return the rows it used: the merged rows, or the existing log's rows when
     the host has no run records.
 
-    config is the configuration, read for prices_usd_per_mtok and run_copies;
+    config is the configuration, read for prices_usd_per_mtok, run_copies and
+    health.loop_threshold;
     a model with tokens and no price raises Refusal before anything is
     written. groups are the project's validated groups from this sync, None
     for none; problem is the metrics script's failure message, which goes

@@ -47,7 +47,8 @@ SPEC = "# A job\n\n## Summary\n- spec text\n"
 NO_RUN_RECORDS = "agent runs: the host provides no run records"
 ROW_KEYS = {"id", "agent", "model", "round", "start", "end", "tool_calls", "resumes",
             "required_file", "file_first_try", "recovered", "end_kind", "reply_verdict",
-            "tool_errors", "denials", "looked_at", "machine_seconds", "usage", "cost_usd",
+            "tool_errors", "denials", "loop_repeats", "looked_at", "machine_seconds", "usage",
+            "cost_usd",
             "cache_read_ratio", "turns", "definition", "upstream"}
 PHASES = {"intake", "spec", "build", "gate", "review", "approve"}
 
@@ -368,6 +369,60 @@ class RunsTest(RunsFixture):
     def test_us2_7_other_rows_have_no_looked_at(self):
         self.make_job(files={"round-1/review-code.md": "VERDICT: PASS\nLOOKED AT: x\n\nx\n"})
         self.assertIsNone(self.row([self.reviewer()])["looked_at"])
+
+    # ---- US2.12: loop count (FR-023) ----------------------------------------
+
+    def looping(self, run_id, calls_and_results):
+        """A builder run: one agent message per (call, ok) pair, each with its result."""
+        messages = [self.spawn()]
+        for i, (item, ok) in enumerate(calls_and_results, start=1):
+            messages += [agent(i, calls=[item]), result(item["id"], i, ok=ok)]
+        messages.append(agent(len(calls_and_results) + 1, text="done"))
+        return run(run_id, "builder", messages)
+
+    def test_us2_12_one_call_failing_three_times_counts_three(self):
+        self.make_job()
+        pairs = [(call(f"c{i}", "shell", command="pytest -q"), False) for i in range(3)]
+        pairs.append((call("other", "shell", command="make"), False))
+        pairs.append((call("ok", "shell", command="pytest -q"), True))
+        self.assertEqual(self.row([self.looping("r1", pairs)])["loop_repeats"], 3)
+
+    def test_us2_12_identical_calls_that_succeed_count_zero(self):
+        self.make_job()
+        pairs = [(call(f"c{i}", "read", path="x"), True) for i in range(4)]
+        self.assertEqual(self.row([self.looping("r1", pairs)])["loop_repeats"], 0)
+
+    def test_us2_12_different_failing_calls_count_one(self):
+        self.make_job()
+        pairs = [(call("c1", "shell", command="a"), False),
+                 (call("c2", "shell", command="b"), False),
+                 (call("c3", "read", path="a"), False), (call("c4", "edit", path="a"), False),
+                 (dict(call("c5", "shell", command="a"), name="other-name"), False)]
+        self.assertEqual(self.row([self.looping("r1", pairs)])["loop_repeats"], 1)
+
+    def test_us2_12_a_clean_run_counts_zero(self):
+        self.make_job()
+        self.assertEqual(self.row([self.saving_builder()])["loop_repeats"], 0)
+
+    def test_us2_12_each_call_id_counts_once_and_needs_an_id(self):
+        self.make_job()
+        repeated = call("c1", "shell", command="x")
+        no_id = {"class": "shell", "name": "tool-shell", "command": "x"}
+        records = [run("r1", "builder", [
+            self.spawn(),
+            agent(1, calls=[repeated, repeated, no_id]),
+            agent(2, calls=[repeated]),
+            result("c1", 2, ok=False), result("c1", 2, ok=False),
+            {"id": "r-none", "time": t(2), "role": "tool", "ok": False, "first_line": "x"},
+            agent(3, text="done")])]
+        self.assertEqual(self.row(records)["loop_repeats"], 1)
+
+    def test_us2_12_non_string_values_count_as_absent(self):
+        self.make_job()
+        pairs = [(dict(call("c1", "shell"), command=None), False),
+                 (dict(call("c2", "shell"), command=7), False),
+                 (call("c3", "shell"), False)]
+        self.assertEqual(self.row([self.looping("r1", pairs)])["loop_repeats"], 3)
 
     # ---- US2.8: sticky successes --------------------------------------------
 
@@ -953,6 +1008,56 @@ class RunCopiesTest(RunsFixture):
                 self.assertEqual(record["metrics_error"],
                                  f"agent runs: 1 run record(s) could not be read: "
                                  f"w: unreadable; {note}")
+
+    def looping(self, run_id, times):
+        messages = [self.spawn()]
+        for i in range(1, times + 1):
+            messages += [agent(i, calls=[call(f"c{i}", "shell", command="pytest")]),
+                         result(f"c{i}", i, ok=False)]
+        messages.append(agent(times + 1, text="done"))
+        return run(run_id, "builder", messages)
+
+    def test_a_finished_run_at_the_loop_threshold_is_saved(self):
+        self.make_job()
+        record = self.sync([self.looping("loop", factory_ledger.LOOP_THRESHOLD),
+                            self.builder("clean")])
+        rows = {row["id"]: row for row in self.rows()}
+        self.assertEqual(rows["loop"]["loop_repeats"], factory_ledger.LOOP_THRESHOLD)
+        self.assertEqual(record["metrics_error"], "")
+        self.assertTrue(self.copy_path("loop").is_file())
+        self.assertFalse(self.copy_path("clean").exists())
+
+    def test_fails_a_kind_decides_loop_by_the_threshold(self):
+        folder = self.make_job()
+        clean = {"required_file": None, "end_kind": "handback", "reply_verdict": None,
+                 "denials": 0, "tool_errors": 0, "looked_at": None, "agent": "builder"}
+        for repeats, threshold, fails in ((5, 5, True), (6, 5, True), (4, 5, False),
+                                          (0, 5, False), (2, 2, True), (5, None, False),
+                                          (True, 1, False), ("9", 1, False), (None, 1, False)):
+            with self.subTest(repeats=repeats, threshold=threshold):
+                row = dict(clean, loop_repeats=repeats)
+                self.assertIs(factory_ledger.fails_a_kind(folder, row, threshold), fails)
+        self.assertIs(factory_ledger.fails_a_kind(folder, clean, 1), False)
+
+    def test_a_bad_health_setting_is_a_note_and_other_copies_are_saved(self):
+        cases = {
+            "zero": ({"loop_threshold": 0},
+                     "runs: health.loop_threshold must be a positive integer, found 0"),
+            "text": ({"loop_threshold": "5"},
+                     'runs: health.loop_threshold must be a positive integer, found "5"'),
+            "bool": ({"loop_threshold": True},
+                     "runs: health.loop_threshold must be a positive integer, found true"),
+            "list": ([5], "runs: health must be an object, found [5]"),
+        }
+        for name, (value, note) in cases.items():
+            with self.subTest(case=name):
+                self.setUp()
+                self.make_job()
+                self.local.write_text(json.dumps({"health": value}), encoding="utf-8")
+                record = self.sync([self.looping("loop", 5), self.tool_error("broken")])
+                self.assertEqual(record["metrics_error"], note)
+                self.assertTrue(self.copy_path("loop").is_file())
+                self.assertTrue(self.copy_path("broken").is_file())
 
     def test_an_unsafe_run_id_is_not_saved(self):
         self.make_job()
