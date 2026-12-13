@@ -143,9 +143,14 @@ config files and a temporary temp root; no test starts a browser.
    on success:
    - `open <path> <width> <height>`: `set viewport <width> <height>`, then
      `open http://localhost:<port><path>`; prints
-     `OPENED http://localhost:<port><path> <width>x<height>`. The path starts
-     with `/` and has no whitespace or control character; width and height are
-     integers from 100 to 4000.
+     `OPENED http://localhost:<port><path> <width>x<height>`. The path may be
+     given with or without its leading `/`; without one, it is taken as
+     `/<path>`. A path matching `^[A-Za-z]:` (a drive path, the form Git Bash
+     makes of `/dashboard.html`) is refused with one line that says to write
+     the page path without the leading `/`, for example
+     `open dashboard.html <width> <height>`. An empty path, whitespace and
+     control characters are refused. Width and height are integers from 100 to
+     4000.
    - `wait <ms>`: `wait <ms>`, an integer from 1 to 60000; prints
      `WAITED <ms>`.
    - `screenshot <name>`: the name matches `^[A-Za-z0-9][A-Za-z0-9_-]*$`; the
@@ -169,10 +174,18 @@ config files and a temporary temp root; no test starts a browser.
 5. **Given** the tool's tests, **Then** the backend runs through one command
    runner that they replace with a fake, as the forge client's tests do.
    **Given** the default runner and a backend that resolves on `PATH` to a
-   batch file (a Windows npm shim, run through the command interpreter),
-   **Then** an argument holding any of `" & | < > ^ % !` or a line break is a
-   usage error (exit 2), refused before any backend call, so the interpreter
-   never acts on an argument.
+   batch file (`.bat` or `.cmd`) that the tool parses as an npm shim (the last
+   `"%dp0%\<relative path>"` or `"%~dp0\<relative path>"` on the line holding
+   `%*`, naming an existing `.js` or `.exe` file, with no `%` or `"` in the
+   path), **Then** the tool runs that target as an argument list with no
+   command interpreter, every argument unchanged: a `.js` target through
+   `node` (the shim's own `node.exe` when it exists, else `node` on `PATH`; exit
+   1 with `cannot run` when neither exists), an `.exe` target directly.
+   **Given** a batch file would still run (a batch file the tool can't parse
+   that way, or a `node` that is itself a batch file), **Then** an argument
+   holding any of `" & | < > ^ % !` or a line break is a usage error (exit 2),
+   refused before any backend call, so the interpreter never acts on an
+   argument.
 6. **Given** a failure line from the tool, **Then** the lens could not look:
    `LOOKED AT: nothing (<reason>)` and CHANGES (US4.3).
 
