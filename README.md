@@ -150,6 +150,7 @@ rules hold it together (from the [constitution](.specify/memory/constitution.md)
 | Dashboard | [`factory/dashboard.html`](factory/dashboard.html) |
 | 27 specs, in build order | [`specs/`](specs/README.md) |
 | 70 decision records | [`docs/decisions/`](docs/decisions) |
+| Reviewer eval harness | [`evals/`](evals/README.md) |
 
 ### What every job leaves behind
 
@@ -170,37 +171,34 @@ A job folder is an audit trail, not just a status:
 - **Traces.** `factory_otel.py <job>` exports a job as OpenTelemetry spans (a
   job span, a span per round and an `invoke_agent` span per run, on the GenAI
   semantic conventions), to a folder or an OTLP/HTTP endpoint.
-| Reviewer eval harness | [`evals/`](evals/README.md) |
 
 ## Results (evals)
 
 The factory's own records give the evaluation: every job's `job.json`,
-`decision.md` and agent-run log, across **97 jobs in three public repos**.
-These are this factory's predecessor
-([software-factory](https://github.com/marc-young/software-factory), 62 jobs),
-a separate web app ([LeetCoach](https://github.com/marc-young/LeetCoach), 23
-jobs) and this repo since its rebuild (12 jobs, through
-[#151](https://github.com/marc-young/software-factory-v2/pull/151); the
-figures were last computed on 2026-12-11). The 58 rebuild PRs were built
-by the previous factory. Their job folders didn't survive the promotion, so
-only the forge metrics below cover them.
+`decision.md`, round files and agent-run log, for the **25 jobs this repo has
+run since the rebuild** (issues #125 to #175, 2026-12-06 to 2026-12-13).
+Every one of them changes the factory itself. Results from a project built
+with this factory from its first commit will be added once there is one.
+
+The 58 rebuild PRs (26 specs → 58 PRs in 3 days) were built by the previous
+factory. Their job folders didn't survive the promotion, so they are not in
+this table.
 
 | Metric | Result | Target |
 |---|---|---|
-| Accepted issues that ended as a merged PR | **90 / 91 (99%)** | 100% |
-| Merged in the first round (gate and every reviewer passed at once) | **74 / 90 (82%)** | ≥ 80% |
-| Product work merged with no human (LeetCoach) | **12 / 17 (71%)** | ≥ 2/3 |
-| Issues Intake rejected before any build spend (LeetCoach) | 6 / 23 (26%) | (none) |
-| Reviewer verdicts that asked for changes | 10 / 178 (5.6%) | (none) |
-| Rebuild: specs → merged PRs | **26 specs → 58 PRs in 3 days** | (none) |
+| Accepted issues that ended as a merged PR | **24 / 25 (96%)** | 100% |
+| Merged in the first round (gate and every reviewer passed at once) | **17 / 24 (71%)** | ≥ 80% |
+| Reviewer verdicts that asked for changes | 5 / 48 (10%) | (none) |
 
 The one accepted issue that didn't merge is #142, the demo above: a human
-rejected the factory's PR and made the change directly.
+rejected the factory's PR and made the change directly. The first-round
+target isn't met yet: 7 jobs needed a second round or more, and job 023 (a
+Gate allowance for permission settings) took four.
 
-On the factory's own repos, the Approver escalates far more (42 of 74), **by
-design**: any change to how the factory judges or measures itself, or to the
-prompts its agents run on, goes to a human. The rebuild escalated 48 of its 58
-PRs for that reason, and this repo 10 of its 12 jobs since.
+The Approver escalated 22 of the 24 merged PRs to a human, **by design**: any
+change to how the factory judges or measures itself, or to the prompts its
+agents run on, goes to a human. The rebuild escalated 48 of its 58 PRs for the
+same reason.
 
 **Before/after: a design the eval talked us out of.** Intake and the spec
 writer together are about a third of agent cost, so merging them into one
@@ -249,33 +247,37 @@ keys, which both page-looking reviewers passed.
 All costs are API-equivalent: token usage from each agent's run records,
 priced by `prices_usd_per_mtok` in [`factory/config.json`](factory/config.json).
 
+Machine time is the sum of a job's agent runs plus the gate, less any wait
+for a usage limit: the time the factory spent working, not the time a PR
+waited for a human. The Ledger records it per job and per phase, and each
+card on the board shows it.
+
+Over the 24 merged PRs, all of them changes to the factory itself:
+
 | Per merged PR | p50 | p95 | n |
 |---|---|---|---|
-| Agent cost | **$1.63** | $5.33 | 85 |
-| Wall time, issue to merge | **30 min** | 7.6 h | 90 |
+| Agent cost | **$3.41** | $7.37 | 24 |
+| Machine time | **25 min** | 80 min | 24 |
 
-The p95 wall time is mostly a job waiting for a human. Machine time is the sum
-of the agents' runs below plus the gate, less any wait for a usage limit. The
-Ledger records it per job and per phase, and each card on the board shows it
-next to the wall time.
+Cost per agent (all 25 jobs, priced from the host's run records):
 
-| Agent (predecessor, 38 jobs) | Share of cost | Median cost | Median time |
+| Agent | Share of cost | Median cost | Median time |
 |---|---|---|---|
-| Builder | 47% | $0.68 | 353 s |
-| Spec writer | 25% | $0.38 | 74 s |
-| Approver | 11% | $0.20 | 28 s |
-| Intake | 10% | $0.17 | 28 s |
-| Code reviewer | 4% | $0.07 | 12 s |
-| Security reviewer | 3% | $0.21 | 21 s |
-| UX and UI reviewers | < 1% | $0.05 / $0.01 | 9 s / 39 s |
+| Builder | 62% | $1.29 | 533 s |
+| Spec writer | 16% | $0.58 | 109 s |
+| Intake | 8% | $0.26 | 35 s |
+| Approver | 8% | $0.27 | 39 s |
+| Code reviewer | 3% | $0.10 | 16 s |
+| Security reviewer | 2% | $0.26 | 24 s |
+| UX and UI reviewers | < 1% | $0.13 / $0.02 | 28 s / 66 s |
 
 What keeps cost down:
 
 - **Routing by risk.** A low-risk change gets one code reviewer on the small
   tier. Security review on the large tier runs only when Intake flags the
   security surface.
-- **Bounded rounds.** Three rounds at most (`max_rounds`), then a human. 82%
-  of jobs need one.
+- **Bounded rounds.** Three rounds at most (`max_rounds`), then a human. Most
+  jobs need one (71%).
 - **A fast gate.** The checks run each test module in its own process,
   several at once, the slowest first. The gate now runs 1,743 tests in about
   80 s, where job 006's gate took 641 s.
