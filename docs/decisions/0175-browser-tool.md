@@ -50,9 +50,18 @@ bounds and exit codes work.
     library's lookup before it runs it, so a Windows npm shim
     (`agent-browser.cmd`) is found; without that lookup the process call finds
     only `.exe` files. Such a shim runs through the command interpreter,
-    which may alter an argument holding both a double quote and a shell
-    metacharacter; the reviewer's own shell already gives it more than that,
-    so this is a correctness caveat, not a new permission.
+    which reads its metacharacters in the arguments whatever Python's quoting,
+    so an argument like `a" & <command> & "b` would run a command under an
+    allowlisted tool (the round 1 security review confirmed it). So when the
+    program resolves to a `.bat` or `.cmd` file, any argument holding
+    `" & | < > ^ % !` or a line break is a usage error (exit 2), checked for
+    every planned call before the first one, and `run_command` checks again
+    itself. With no double quote in any argument, the quoting Python adds
+    stays balanced, and parentheses, spaces and the rest pass through the
+    shim unchanged, so ordinary expressions with single quotes still work.
+    Running the native binary the shim points to was rejected: it means
+    parsing the shim, whose layout belongs to the package manager. A project
+    that puts the backend's own executable on `PATH` has no such limit.
 11. **`factory/local/.gitkeep` is created by the install tool, not shipped**,
     because `factory_update.unsafe_reason` refuses project-owned manifest
     entries. An existing one is no clash; only a non-directory (a file or a

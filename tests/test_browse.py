@@ -232,6 +232,56 @@ class BrowseTest(unittest.TestCase):
         self.assert_one_line_error(code, out, err, 1)
         self.assertEqual(err, "factory_browse: cannot run agent-browser: gone\n")
 
+    # ---- the default runner and a batch-file backend -------------------------
+
+    def run_default_runner(self, resolved, *argv):
+        """Run main with the default runner, the backend resolving to resolved."""
+        done = mock.Mock(returncode=0, stdout=b"ok\n", stderr=b"")
+        with mock.patch.object(factory_browse.shutil, "which", return_value=resolved), \
+                mock.patch.object(factory_browse.subprocess, "run", return_value=done) as run:
+            code, out, err = self.run_main(*argv, runner=factory_browse.run_command)
+        return code, out, err, run
+
+    def test_batch_backend_refuses_interpreter_metacharacters_before_any_call(self):
+        shim = "C:\\npm\\agent-browser.CMD"
+        for argv in ([JOB, "ui", "eval", 'a" & echo INJECTED & "b'],
+                     [JOB, "ui", "eval", "a && b"],
+                     [JOB, "ui", "click", "a|b"],
+                     [JOB, "ui", "eval", "%PATH%"],
+                     [JOB, "ui", "eval", "a^b"],
+                     [JOB, "ui", "eval", "a!b"],
+                     [JOB, "ui", "eval", "a\nb"],
+                     [JOB, "ui", "open", "/x&calc", "1280", "900"],
+                     [JOB, "ui", "open", "/x?a=1<2", "1280", "900"]):
+            with self.subTest(argv=argv):
+                code, out, err, run = self.run_default_runner(shim, *argv)
+                self.assert_one_line_error(code, out, err, 2)
+                self.assertIn("batch file", err)
+                run.assert_not_called()
+
+    def test_batch_backend_runs_arguments_without_metacharacters(self):
+        shim = "C:\\npm\\agent-browser.bat"
+        code, out, err, run = self.run_default_runner(
+            shim, JOB, "ui", "eval", "document.querySelector('#x b').textContent")
+        self.assertEqual((code, out, err), (0, "ok\n", ""))
+        self.assertEqual(run.call_args.args[0], [
+            shim, "--session", "004-x-reviewer-ui", "eval",
+            "document.querySelector('#x b').textContent"])
+
+    def test_non_batch_backend_passes_metacharacters_as_data(self):
+        program = "/usr/local/bin/agent-browser"
+        code, out, err, run = self.run_default_runner(program, JOB, "ux", "eval", "a && b")
+        self.assertEqual((code, out, err), (0, "ok\n", ""))
+        self.assertEqual(run.call_args.args[0],
+                         [program, "--session", "004-x-reviewer-ux", "eval", "a && b"])
+
+    def test_run_command_itself_refuses_a_batch_metacharacter(self):
+        with mock.patch.object(factory_browse.shutil, "which", return_value="C:\\x\\b.cmd"), \
+                mock.patch.object(factory_browse.subprocess, "run") as run:
+            with self.assertRaises(factory_browse.UsageError):
+                factory_browse.run_command(["b", "eval", "a&b"])
+        run.assert_not_called()
+
     def test_real_runner_with_a_missing_program_exits_1(self):
         missing = "factory-browse-no-such-program-0175"
         with mock.patch.object(factory_browse, "BROWSER_CLI", missing):

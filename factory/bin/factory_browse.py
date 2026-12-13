@@ -24,7 +24,10 @@ The path starts with `/` and has no whitespace or control character; width
 and height are integers from 100 to 4000; a name is letters, digits, `_` and
 `-`, starting with a letter or digit; an expression or a selector is one
 non-empty argument that does not start with `-`. The backend runs through one
-command runner, which tests replace.
+command runner, which tests replace. The default runner never lets the command
+interpreter act on an argument: when the backend resolves to a batch file (a
+Windows npm shim), an argument holding any of `" & | < > ^ % !` or a line
+break is a usage error, refused before any backend call.
 
 Exit codes: 0 done; 1 the backend can't be run or exits non-zero (a failing
 `set viewport` makes no `open` call); 2 a usage or configuration error, with no
@@ -56,6 +59,9 @@ ARGUMENTS = {"open": 3, "wait": 1, "screenshot": 1, "eval": 1, "click": 1, "clos
 SIZE = (100, 4000)
 WAIT_MS = (1, 60000)
 SCREENSHOT_DIR = "factory-browse"
+BATCH_SUFFIXES = (".bat", ".cmd")
+BATCH_UNSAFE = frozenset("\"&|<>^%!\r\n")
+BATCH_UNSAFE_TEXT = "\" & | < > ^ % ! or a line break"
 
 
 class UsageError(Exception):
@@ -70,9 +76,27 @@ def one_line(text):
     return " ".join(str(text).split())
 
 
+def check_command(args):
+    """The program args[0] resolves to; refuse what a batch file would let run.
+
+    A batch file (a Windows npm shim, for one) runs through the command
+    interpreter, which reads its own metacharacters in the arguments whatever
+    the quoting, so an argument holding one is refused there.
+    """
+    program = shutil.which(args[0]) or args[0]
+    if program.lower().endswith(BATCH_SUFFIXES):
+        for arg in args[1:]:
+            if any(c in BATCH_UNSAFE for c in arg):
+                raise UsageError(one_line(
+                    f"{args[0]} is the batch file {program}, which runs through the "
+                    f"command interpreter, so no argument may hold any of "
+                    f"{BATCH_UNSAFE_TEXT}; found {arg!r}"))
+    return program
+
+
 def run_command(args):
     """Run a command; return (exit code, stdout, stderr) as text."""
-    program = shutil.which(args[0]) or args[0]
+    program = check_command(args)
     try:
         done = subprocess.run([program, *args[1:]], stdin=subprocess.DEVNULL,
                               capture_output=True)
@@ -155,8 +179,17 @@ class Browser:
         self.session = session
         self.runner = runner
 
+    def args(self, words):
+        return [BROWSER_CLI, "--session", self.session, *words]
+
+    def check(self, *calls):
+        """Before any call, refuse what the default runner would refuse (no backend call)."""
+        if self.runner is run_command:
+            for words in calls:
+                check_command(self.args(words))
+
     def call(self, *words):
-        code, stdout, stderr = self.runner([BROWSER_CLI, "--session", self.session, *words])
+        code, stdout, stderr = self.runner(self.args(words))
         if code != 0:
             detail = stderr.strip() or stdout.strip() or f"exit {code}"
             name = " ".join(words[:2]) if words[0] == "set" else words[0]
@@ -164,34 +197,41 @@ class Browser:
         return stdout
 
 
-def browse(argv, config, runner, temp_root, out):
-    job_id, lens, command, args = parse(argv)
+def browse(parsed, config, runner, temp_root, out):
+    job_id, lens, command, args = parsed
     session = f"{job_id}-reviewer-{lens}"
     url_base = f"http://localhost:{port(config, job_id, lens)}"
     browser = Browser(session, runner)
     if command == "open":
         path, width, height = args
-        browser.call("set", "viewport", str(width), str(height))
+        viewport = ("set", "viewport", str(width), str(height))
+        browser.check(viewport, ("open", url_base + path))
+        browser.call(*viewport)
         browser.call("open", url_base + path)
         print(f"OPENED {url_base}{path} {width}x{height}", file=out)
     elif command == "wait":
+        browser.check(("wait", str(args[0])))
         browser.call("wait", str(args[0]))
         print(f"WAITED {args[0]}", file=out)
     elif command == "screenshot":
         folder = Path(temp_root).resolve() / SCREENSHOT_DIR / session
+        target = folder / f"{args[0]}.png"
+        browser.check(("screenshot", str(target)))
         try:
             folder.mkdir(parents=True, exist_ok=True)
         except OSError as e:
             raise BrowseError(one_line(f"cannot create {folder}: {e.strerror or e}")) from None
-        target = folder / f"{args[0]}.png"
         browser.call("screenshot", str(target))
         print(target, file=out)
     elif command == "eval":
+        browser.check(("eval", args[0]))
         out.write(browser.call("eval", args[0]))
     elif command == "click":
+        browser.check(("click", args[0]))
         browser.call("click", args[0])
         print(f"CLICKED {args[0]}", file=out)
     else:
+        browser.check(("close",))
         browser.call("close")
         print(f"CLOSED {session}", file=out)
 
@@ -205,10 +245,10 @@ def main(argv=None, shipped_path=None, local_path=None, hosts_dir=None, runner=N
     runner = run_command if runner is None else runner
     temp_root = tempfile.gettempdir() if temp_root is None else temp_root
     try:
-        parse(argv)
+        parsed = parse(argv)
         config = factory_config.load(TOOL, shipped_path, local_path,
                                      factory_config.HostRegistry(hosts_dir))
-        browse(argv, config, runner, temp_root, out)
+        browse(parsed, config, runner, temp_root, out)
     except (UsageError, factory_config.ConfigError) as e:
         print(prefixed(e), file=err)
         return 2

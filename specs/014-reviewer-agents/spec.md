@@ -168,6 +168,11 @@ config files and a temporary temp root; no test starts a browser.
    `factory_browse: `.
 5. **Given** the tool's tests, **Then** the backend runs through one command
    runner that they replace with a fake, as the forge client's tests do.
+   **Given** the default runner and a backend that resolves on `PATH` to a
+   batch file (a Windows npm shim, run through the command interpreter),
+   **Then** an argument holding any of `" & | < > ^ % !` or a line break is a
+   usage error (exit 2), refused before any backend call, so the interpreter
+   never acts on an argument.
 6. **Given** a failure line from the tool, **Then** the lens could not look:
    `LOOKED AT: nothing (<reason>)` and CHANGES (US4.3).
 
