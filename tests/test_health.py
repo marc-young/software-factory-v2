@@ -356,11 +356,28 @@ class HealthTest(unittest.TestCase):
             row(start=t(1, 3))])
         self.assertEqual(self.counts(self.rows(), "builder/large", "no-result"), (3, 2))
 
-    def test_us1_4_abnormal_end(self):
+    def end_kinds_job(self):
         self.make_job("001-job", started_at=t(1), rows=[
-            row(start=t(1, 0), end_kind="interrupted"), row(start=t(1, 1), end_kind="limit"),
-            row(start=t(1, 2))])
+            row(start=t(1, 0), end_kind="limit"), row(start=t(1, 1), end_kind="interrupted"),
+            row(start=t(1, 2), end_kind="api-error"), row(start=t(1, 3))])
+
+    def test_us1_4_abnormal_end_leaves_out_limit_ends(self):
+        self.end_kinds_job()
         self.assertEqual(self.counts(self.rows(), "builder/large", "abnormal-end"), (3, 2))
+
+    def test_us1_4_usage_limit_counts_every_run_and_fails_limit_ends(self):
+        self.end_kinds_job()
+        self.assertEqual(self.counts(self.rows(), "builder/large", "usage-limit"), (4, 1))
+
+    def test_us1_1_usage_limit_is_never_flagged(self):
+        for day in (1, 2, 3):
+            self.make_job(f"{day:03d}-job", started_at=t(day), rows=[
+                row(start=t(day, m), end_kind="limit") for m in range(3)])
+        found = self.rows()[("builder/large", "usage-limit")]
+        self.assertEqual((found["failures"], len(found["jobs"]), found["flagged"]),
+                         (9, 3, False))
+        self.assertEqual(self.text(), ["HEALTH: OK"])
+        self.assertEqual(self.diagnose(), ["HEALTH: OK"])
 
     def test_us1_4_verdict_mismatch(self):
         files = {f"round-{n}/review-code.md": "VERDICT: PASS\n\nfine\n" for n in (1, 2)}
@@ -417,8 +434,8 @@ class HealthTest(unittest.TestCase):
 
     def test_us1_4_every_reported_kind_is_in_kinds(self):
         self.assertEqual(factory_health.KINDS, (
-            "no-result", "abnormal-end", "verdict-mismatch", "denials", "tool-errors",
-            "looked-at-nothing", "loop", "gate-fail", "escapes", "reverts"))
+            "no-result", "abnormal-end", "usage-limit", "verdict-mismatch", "denials",
+            "tool-errors", "looked-at-nothing", "loop", "gate-fail", "escapes", "reverts"))
         self.make_repo()
         self.git("revert", "--no-edit", "-m", "1", self.merge_pr(1, "factory/001-job"))
         self.publish()
@@ -428,7 +445,8 @@ class HealthTest(unittest.TestCase):
                       rows=[row("reviewer-code", start=t(1, 0), required_file="round-1/review-code.md",
                                 reply_verdict="CHANGES", denials=1, tool_errors=1),
                             row("reviewer-ux", start=t(1, 1), looked_at="nothing"),
-                            row(start=t(1, 2), loop_repeats=5)])
+                            row(start=t(1, 2), loop_repeats=5),
+                            row(start=t(1, 3), end_kind="limit")])
         self.assertEqual({kind for _, kind in self.rows()}, set(factory_health.KINDS))
 
     def test_us1_4_loop_at_and_above_the_threshold_fails(self):
