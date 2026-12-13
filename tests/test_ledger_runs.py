@@ -872,6 +872,15 @@ class RunCopiesTest(RunsFixture):
             with self.subTest(run=run_id):
                 self.assertFalse(self.copy_path(run_id).exists())
 
+    def test_a_run_that_ends_on_a_usage_limit_only_is_not_saved(self):
+        self.make_job()
+        self.sync([run("limit", "router", [self.spawn(), agent(1, error="limit")]),
+                   run("abnormal", "router", [self.spawn(), agent(1, error="api-error")])])
+        rows = {row["id"]: row for row in self.rows()}
+        self.assertEqual(rows["limit"]["end_kind"], "limit")
+        self.assertFalse(self.copy_path("limit").exists())
+        self.assertTrue(self.copy_path("abnormal").is_file())
+
     def test_a_copy_holds_only_the_listed_keys(self):
         self.make_job()
         spawn = dict(self.spawn(), extra="no")
@@ -1038,6 +1047,15 @@ class RunCopiesTest(RunsFixture):
                 row = dict(clean, loop_repeats=repeats)
                 self.assertIs(factory_ledger.fails_a_kind(folder, row, threshold), fails)
         self.assertIs(factory_ledger.fails_a_kind(folder, clean, 1), False)
+
+    def test_fails_a_kind_leaves_out_a_limit_end(self):
+        folder = self.make_job()
+        clean = {"required_file": None, "end_kind": "handback", "reply_verdict": None,
+                 "denials": 0, "tool_errors": 0, "looked_at": None, "agent": "builder"}
+        for end, fails in (("limit", False), ("api-error", True), ("interrupted", True)):
+            with self.subTest(end=end):
+                self.assertIs(factory_ledger.fails_a_kind(folder, dict(clean, end_kind=end), 5),
+                              fails)
 
     def test_a_bad_health_setting_is_a_note_and_other_copies_are_saved(self):
         cases = {

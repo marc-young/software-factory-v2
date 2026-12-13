@@ -26,7 +26,8 @@ Check the PATTERN lines and the JSON.
    per (who, kind), where who is `<agent>/<short model>`. It prints a
    `PATTERN  <who>  <kind>  <failures>/<runs> runs  <n> jobs  <short ids>` line
    for each row with at least `min_count` failures (default 3) in at least
-   `min_jobs` jobs (default 2), sorted by failures. With no such row, it prints
+   `min_jobs` jobs (default 2), sorted by failures. A `usage-limit` row is
+   never flagged, whatever the thresholds. With no such row, it prints
    `HEALTH: OK`.
 2. **Given** failures all in one job, **Then** health says OK.
 3. **Given** `--last <n>`, **Then** only the last n jobs count. **Given**
@@ -36,7 +37,9 @@ Check the PATTERN lines and the JSON.
    ids, and where the host keeps this repo's run records (from the host
    adapter, 024 FR-004).
 4. **Kinds**: `no-result` (runs with a required file: first try false);
-   `abnormal-end` (end isn't handback); `verdict-mismatch` (a reply verdict
+   `abnormal-end` (end isn't handback or limit; a run that ended on a limit
+   isn't counted); `usage-limit` (every run; failed when the end is limit;
+   never flagged); `verdict-mismatch` (a reply verdict
    that differs from the file's); `denials` and `tool-errors` (a run with at
    least one); `looked-at-nothing` (ux and ui runs whose LOOKED AT starts with
    nothing); `loop` (runs whose row has a `loop_repeats` count, 008 FR-023;
