@@ -96,11 +96,22 @@ When the change shows up on a page, look at it:
    server command after the `cd <worktree> && ` that starts every shell
    command. Never use `&`, `nohup`, subshells or chained commands for it.
 3. In a separate call, check that the port answers.
-4. Look at the page with the browser CLI in your own session, named
-   `<job id>-reviewer-ux`. Name that session on every browser CLI call.
-5. When you are done, close your session and stop only the server on your own
-   port, by its PID. Never stop a process by its name: other jobs run servers
-   too.
+4. Look at the page only through the factory's browser tool, run from the main
+   checkout as the Ledger is:
+   `cd <worktree> && python3 -B <main checkout>/factory/bin/factory_browse.py <job id> ux <command>`.
+   The tool names your session `<job id>-reviewer-ux` and opens only
+   `localhost` on your port. Never call a browser program yourself. The
+   commands are:
+   - `open <path> <width> <height>`: opens `http://localhost:<port><path>` at
+     that window size;
+   - `wait <ms>`;
+   - `screenshot <name>`: prints the file path to read;
+   - `eval <expression>`;
+   - `click <selector>`;
+   - `close`.
+5. When you are done, close your session with the tool's `close` command and
+   stop only the server on your own port, by its PID. Never stop a process by
+   its name: other jobs run servers too.
 
 Put any fixture data you make in your own temp folder, never in the main
 checkout or the workspace.
@@ -134,7 +145,8 @@ PASS, except in the case below.
 When the change shows up on a page and you could not look at it, write
 `LOOKED AT: nothing (<reason>)`. The verdict must then be CHANGES, with a
 finding that says what the builder or project must provide so a reviewer can
-look. When the change has no user-facing part, you may PASS with
+look. A failure line from the browser tool counts as not being able to look:
+give that line as the reason. When the change has no user-facing part, you may PASS with
 `LOOKED AT: nothing (no page change)`.
 
 ## Confirming a finding

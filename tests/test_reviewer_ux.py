@@ -24,6 +24,8 @@ import factory_contract
 import factory_render
 
 CONFIG = ROOT / "factory" / "config.json"
+# The browser tool's eval command, the one allowed use of the word (spec 014 FR-005).
+BROWSER_EVAL = "`eval <expression>`"
 
 
 class LensTests:
@@ -120,14 +122,32 @@ class LensTests:
             "server command",
             "Never use `&`, `nohup`, subshells or chained commands for it.",
             "In a separate call, check that the port answers.",
-            "Look at the page with the browser CLI in your own session, named "
-            f"`<job id>-reviewer-{self.LENS}`.",
+            "Look at the page only through the factory's browser tool, run from the main "
+            "checkout as the Ledger is: "
+            "`cd <worktree> && python3 -B <main checkout>/factory/bin/factory_browse.py "
+            f"<job id> {self.LENS} <command>`.",
+            f"The tool names your session `<job id>-reviewer-{self.LENS}` and opens only "
+            "`localhost` on your port. Never call a browser program yourself.",
         )
+
+    def test_us4_1_lists_the_browser_tool_commands_and_no_browser_cli(self):
+        start = self.text.index(factory_contract.normalize("The commands are:"))
+        self.assert_in_order(
+            self.text[start:],
+            "- `open <path> <width> <height>`",
+            "- `wait <ms>`",
+            "- `screenshot <name>`: prints the file path to read",
+            "- `eval <expression>`",
+            "- `click <selector>`",
+            "- `close`.",
+        )
+        self.assertNotIn("browser CLI", self.definition.read_text(encoding="utf-8"))
 
     def test_us4_1_stops_only_its_own_server_and_keeps_fixtures_apart(self):
         self.assert_states(
             "Use only that port.",
-            "close your session and stop only the server on your own port, by its PID.",
+            "close your session with the tool's `close` command and stop only the server "
+            "on your own port, by its PID.",
             "Never stop a process by its name",
             "Put any fixture data you make in your own temp folder, never in the main "
             "checkout or the workspace.",
@@ -151,6 +171,14 @@ class LensTests:
             "`LOOKED AT: nothing (<reason>)`.",
             "The verdict must then be CHANGES, with a finding that says what the builder "
             "or project must provide so a reviewer can look.",
+        )
+
+    def test_us4_3_a_browser_tool_failure_means_could_not_look(self):
+        self.assert_in_order(
+            self.text,
+            "When the change shows up on a page and you could not look at it, write "
+            "`LOOKED AT: nothing (<reason>)`. The verdict must then be CHANGES",
+            "A failure line from the browser tool counts as not being able to look",
         )
 
     def test_us4_4_no_page_change_may_pass(self):
@@ -201,8 +229,10 @@ class LensTests:
         self.assert_states("Check the change against them")
 
     def test_fr005_never_mentions_evals(self):
-        text = self.definition.read_text(encoding="utf-8").lower()
-        self.assertNotIn("eval", text)
+        # The browser tool's command form is no mention of the eval harness (ADR 0175).
+        text = self.definition.read_text(encoding="utf-8")
+        self.assertEqual(text.count(BROWSER_EVAL), 1)
+        self.assertNotIn("eval", text.replace(BROWSER_EVAL, "").lower())
 
     def test_fr006_metadata_and_fallback_tier(self):
         self.assertEqual(self.metadata["name"], f"reviewer-{self.LENS}")

@@ -390,7 +390,9 @@ class PrepareTest(unittest.TestCase):
         self.assertGreaterEqual(len(files), 8)
         for path in files:
             with self.subTest(path=path.name):
-                self.assertNotIn("eval", path.read_text(encoding="utf-8").lower())
+                # The browser tool's command form is no mention of evals (ADR 0175).
+                text = path.read_text(encoding="utf-8").replace("`eval <expression>`", "")
+                self.assertNotIn("eval", text.lower())
 
     def test_fr002_header_does_not_name_the_case(self):
         self.make_case("12-off-by-one")
