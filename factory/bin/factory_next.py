@@ -314,6 +314,9 @@ class NextAction:
         feedback = sorted((int(m.group(1)), m.group(0))
                           for m in map(ledger.FEEDBACK_FILE.match, self.file_names()) if m)
         names += [name for _, name in feedback]
+        decisions = sorted((int(m.group(1)), m.group(0))
+                           for m in map(ledger.DECISION_FILE.match, self.file_names()) if m)
+        names += [name for _, name in decisions]
         rounds = sorted((int(name.split("-", 1)[1]), name) for name in self.file_names()
                         if ledger.ROUND_FOLDER.match(name) and (self.job_dir / name).is_dir())
         for _, folder in rounds:
