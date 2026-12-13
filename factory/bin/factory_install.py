@@ -16,8 +16,9 @@ commit's tree.
 
 Refusals (exit 2, one line on stderr, no file and no pin written): an unsafe
 entry, a missing or non-UTF-8 manifest, a failed fetch, a bad --ref, an option
-value that starts with `-`, and an existing permission settings file that an
-allowlist append can't safely be made to.
+value that starts with `-`, an existing permission settings file that an
+allowlist append can't safely be made to, and a factory/local that exists and
+is not a directory.
 
 Clashes (exit 1, nothing written): a manifest path other than the permission
 settings file, factory/checks.sh or factory/UPSTREAM that already exists in
@@ -29,7 +30,8 @@ without one (`added <path>`). An existing permission settings file gains the
 shipped file's missing permissions.allow entries, inserted as text only, every
 other byte kept (`merged <path>`). Then it writes and stages the placeholder
 checks script factory/checks.sh, which fails until the project replaces it,
-and last the pin factory/UPSTREAM holding the full SHA. It prints
+then, unless it exists, an empty factory/local/.gitkeep, which is created, not
+shipped, so the folder for local additions is always there, and last the pin factory/UPSTREAM holding the full SHA. It prints
 `installed <short> from <url>`. Every output line has the credentials of every
 scheme:// URL removed. It never commits, pushes or calls the forge.
 
@@ -52,6 +54,8 @@ import factory_update
 
 TOOL = "factory_install"
 CHECKS = "factory/checks.sh"
+LOCAL_DIR = "factory/local"
+GITKEEP = f"{LOCAL_DIR}/.gitkeep"
 PIN = factory_update.PIN
 EXECUTABLE = "100755"
 REGULAR = "100644"
@@ -155,6 +159,9 @@ def plan(root, commit, host_folder, permissions):
         else:
             clashes.append(entry)
     clashes += [path for path in (CHECKS, PIN) if os.path.lexists(root / path)]
+    local = root / LOCAL_DIR
+    if os.path.lexists(local) and (local.is_symlink() or not local.is_dir()):
+        raise InstallError(f"{LOCAL_DIR} exists in the project and is not a directory")
     return clashes, files, merges
 
 
@@ -200,6 +207,9 @@ def install(cwd, ref, from_url, config, hosts_dir, out):
                 print(f"added {path}", file=out)
         write_new(root, CHECKS, EXECUTABLE, PLACEHOLDER.encode("utf-8"))
         print(f"added {CHECKS}", file=out)
+        if not os.path.lexists(root / GITKEEP):
+            write_new(root, GITKEEP, REGULAR, b"")
+            print(f"added {GITKEEP}", file=out)
         write_new(root, PIN, REGULAR, f"{commit}\n".encode("ascii"))
         print(f"added {PIN}", file=out)
     except OSError as e:

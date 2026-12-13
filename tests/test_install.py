@@ -35,6 +35,7 @@ HOST_FOLDER = ".fake-host"
 PERMS_PATH = f"{HOST_FOLDER}/perms.json"
 PIN = "factory/UPSTREAM"
 CHECKS = "factory/checks.sh"
+GITKEEP = "factory/local/.gitkeep"
 MANIFEST = "factory/manifest.txt"
 SHIPPED_PERMS = '{\n  "permissions": {\n    "allow": [\n      "a",\n      "b"\n    ]\n  }\n}\n'
 FILES = {
@@ -157,6 +158,7 @@ class InstallTest(unittest.TestCase):
             f"added {HOST_FOLDER}/agents/a.md",
             f"added {MANIFEST}",
             f"added {CHECKS}",
+            f"added {GITKEEP}",
             f"added {PIN}",
             f"installed {commit[:7]} from {self.source}",
         ], lines)
@@ -222,6 +224,32 @@ class InstallTest(unittest.TestCase):
         self.assertRegex(pin, r"\A[0-9a-f]{40}\n\Z")
         self.assertEqual(f"{commit}\n", pin)
         self.assertEqual("100644", self.staged_mode(PIN))
+
+    def test_us1_2_creates_and_stages_an_empty_local_gitkeep_before_the_pin(self):
+        self.source_commit()
+        code, lines, err = self.run_install()
+        self.assertEqual(0, code, err)
+        self.assertEqual(b"", (self.project / GITKEEP).read_bytes())
+        self.assertEqual("100644", self.staged_mode(GITKEEP))
+        self.assertLess(lines.index(f"added {GITKEEP}"), lines.index(f"added {PIN}"))
+
+    def test_us1_2_an_existing_local_gitkeep_is_kept_and_is_no_clash(self):
+        self.source_commit()
+        (self.project / "factory" / "local").mkdir(parents=True)
+        (self.project / GITKEEP).write_bytes(b"mine\n")
+        code, lines, err = self.run_install()
+        self.assertEqual(0, code, err)
+        self.assertEqual(b"mine\n", (self.project / GITKEEP).read_bytes())
+        self.assertFalse([line for line in lines if GITKEEP in line], lines)
+        self.assertEqual("", self.staged_mode(GITKEEP))
+
+    def test_us1_2_a_file_at_factory_local_refuses_and_writes_nothing(self):
+        self.source_commit()
+        (self.project / "factory").mkdir()
+        (self.project / "factory" / "local").write_text("mine\n", encoding="utf-8")
+        before = self.snapshot()
+        code, lines, err = self.run_install()
+        self.assert_refused(code, lines, err, before, "factory/local")
 
     def test_us1_2_each_unsafe_entry_refuses_and_writes_nothing(self):
         self.source_commit()
