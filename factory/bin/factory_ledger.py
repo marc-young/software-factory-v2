@@ -137,7 +137,9 @@ and review fields are cleared. A gate failure or a review that asks for
 changes goes back to build, except in the last round (round >= round_limit),
 where it goes to needs-human and the Ledger escalates: it writes decision.md,
 ESCALATE then a ## Why section. Feedback newer than decision.md moves the job
-back to build and raises round_limit to the current round plus max_rounds.
+back to build and raises round_limit to the current round plus max_rounds;
+after the save, the move renames decision.md to decision-<k>.md, k being the
+newest feedback number.
 
 The other moves need their own evidence (002 FR-004). build -> needs-human
 needs build.md's first line STATUS: BLOCKED (round <current>) and a ## Blocked
@@ -318,6 +320,7 @@ REJECTION = "rejection.md"
 REJECTED = "REJECTED"
 CHANGES = "VERDICT: CHANGES"
 FEEDBACK_FILE = re.compile(r"^feedback-(\d+)\.md$")
+DECISION_FILE = re.compile(r"^decision-(\d+)\.md$")
 INTAKE_FILE = re.compile(r"^intake-(\d+)\.md$")
 HEADER_LINE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):\s*(.*?)\s*$")
 READY_LINE = re.compile(r"^STATUS: READY \(round (\d+)\)$")
@@ -737,6 +740,8 @@ class Move:
         # For the move event: the round the move leaves, and the ## Why it wrote.
         self.from_round = round_number(record)
         self.escalation = None
+        # Set by check_feedback: the newest feedback number, for keep_decision.
+        self.feedback = None
         # Set by the merge command (spec 007): its moves, and an escalation's reason.
         self.by_merge = False
         self.why = None
@@ -995,6 +1000,22 @@ class Move:
         except OSError as e:
             self.refuse(f"{path}: cannot rename to {kept.name}: {e.strerror or e}")
 
+    def keep_decision(self):
+        """needs-human -> build, after the save: rename decision.md to decision-<k>.md.
+
+        k is the newest feedback number. Never raises: return None, or the one
+        warning line when the rename failed.
+        """
+        if self.feedback is None:
+            return None
+        kept = f"decision-{self.feedback}.md"
+        try:
+            os.replace(self.job_dir / DECISION, self.job_dir / kept)
+        except OSError as e:
+            return one_line(f"{self.id}: moved to {self.to}, but couldn't rename {DECISION} to "
+                            f"{kept}: {e.strerror or e}")
+        return None
+
     def next_state(self):
         """The record's next object (FR-015), created empty when it has none."""
         if not isinstance(self.record.get("next"), dict):
@@ -1102,6 +1123,7 @@ class Move:
         if not newer:
             self.refuse(f"{newest[1]} is not newer than {DECISION}; build needs newer feedback")
         self.record["round_limit"] = self.round + self.config["max_rounds"]
+        self.feedback = newest[0]
         return f"feedback-{newest[0]}"
 
     def check_rejection(self):
@@ -1394,7 +1416,7 @@ def make_move(job_dir, to, config, forge, project_root, by_merge=False, why=None
         except Refusal as e:
             log_refusal(job_dir, cause, before, to, e)
             raise
-        failed = join_warnings(step.log_move(cause), step.make_effects())
+        failed = join_warnings(step.keep_decision(), step.log_move(cause), step.make_effects())
     warning = cleanup(project_root, job_dir.name) if record["stage"] in TERMINAL else None
     return record, failed, warning
 
@@ -1445,7 +1467,7 @@ def operator_move(jobs_dir, job, to, data, config, forge, project_root=None):
         except Refusal as e:
             log_refusal(job_dir, cause, before, to, e)
             raise
-        failed = join_warnings(step.log_move(cause), step.make_effects())
+        failed = join_warnings(step.keep_decision(), step.log_move(cause), step.make_effects())
     warning = cleanup(project_root, job_dir.name) if record["stage"] in TERMINAL else None
     return job_dir.name, name, record, failed, warning
 

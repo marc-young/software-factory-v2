@@ -63,7 +63,7 @@ HAZARD = re.compile(r"<[a-z]+[^>]*>", re.I)
 
 # US2 requirements 5 and 6: the drawer's file order and the tone words.
 JOB_FILES = ["issue.md", "intake.md", "spec.md", "build.md", "decision.md", "rejection.md"]
-EARLIER_FILES = ["intake", "feedback"]
+EARLIER_FILES = ["intake", "feedback", "decision"]
 ROUND_FILES = [
     ("checks.md", "gate"),
     ("review-code.md", "code"),

@@ -139,7 +139,8 @@ class BuilderTest(unittest.TestCase):
             "every review whose first line is `VERDICT: CHANGES` in the last round's folder",
             "the named `<job folder>/feedback-<k>.md`",
             "the last round's results and the newest feedback file, if any",
-            "For history, also read `<job folder>/decision.md` and every round folder.",
+            "For history, also read `<job folder>/decision.md`, every "
+            "`<job folder>/decision-<k>.md` and every round folder.",
             "Address every finding",
             "Feedback wins over reviews and the spec where they disagree.",
         )

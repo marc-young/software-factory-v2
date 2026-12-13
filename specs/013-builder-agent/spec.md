@@ -38,7 +38,8 @@ with a fake forge, and check the branch, the PR call and the report.
    heads it `## #PRNUM: <title>`; the Ledger numbers it.
 5. **Given** a later round, **Then** it reads the round's failing gate record
    and log, or every `VERDICT: CHANGES` review, or the named feedback file
-   (with `decision.md` and every round folder for history). It addresses each
+   (with `decision.md`, every `decision-<k>.md` and every round folder for
+   history). It addresses each
    finding. Feedback beats reviews and spec where they disagree.
 6. **Given** the spec can't be met (it contradicts itself, it needs a human
    decision, the environment fails, or it would need a protected file),

@@ -200,7 +200,8 @@ refuses, once and twice.
   - Approver: `PR: #<pr>. Final round: <N>. Job files: <list>.`, where the
     list names, relative to the job folder and comma-separated, each of these
     that exists: the issue snapshot, the intake file, the spec, the build
-    report, the `feedback-<k>.md` files by `k`, then for each round by number
+    report, the `feedback-<k>.md` files by `k`, the `decision-<k>.md` files
+    by `k`, then for each round by number
     its gate record and its reviews. With no feedback file, the prompt ends
     with ` No feedback files.`, so the Approver knows none was missed.
   - intake and spec writer: the header alone.

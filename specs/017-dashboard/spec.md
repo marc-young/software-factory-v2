@@ -62,7 +62,8 @@ every stage, and check the columns and cards.
    a drawer opens with the job's id, stage, round, cost and time, and a list of
    every file the job wrote, grouped as Job and Round N. Job files come in
    pipeline order (issue, intake, spec, build, decision, rejection; then
-   earlier intake and feedback files). Round files go: gate, code, security,
+   earlier intake, feedback and decision files, such as `decision-<k>.md`).
+   Round files go: gate, code, security,
    ux, ui, merge gate.
 2. **Given** each file, **Then** its first line decides a tone mark: good
    (PASS, APPROVE, READY, ACCEPT), warning (CHANGES, NEEDS-INFO) or stop

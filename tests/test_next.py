@@ -617,6 +617,23 @@ class NextTest(unittest.TestCase):
         self.assertEqual(lines[0], f"SPAWN approver - approver-{JOB}")
         self.assertIn("You are resuming: Your file decision.md is missing.", lines[1])
 
+    def test_an_archived_decision_is_not_read_as_the_new_one(self):
+        self.write_record("approve", pr=PR, files={
+            "decision-1.md": "ESCALATE\n\n## Why\nOld.\n", "feedback-1.md": "BY: x\n\nf\n"})
+        self.write_checks()
+        lines = self.run_next(f"approver-{JOB}")
+        self.assertEqual(lines[0], f"SPAWN approver - approver-{JOB}")
+        self.assertIn("You are resuming: Your file decision.md is missing.", lines[1])
+        self.assertIn("feedback-1.md, decision-1.md, round-1/checks.md", lines[1])
+        self.assertEqual(self.record()["stage"], "approve")
+
+    def test_decision_files_alone_are_no_feedback(self):
+        self.write_record("approve", pr=PR, files={"decision-1.md": "ESCALATE\n"})
+        self.write_checks()
+        prompt = self.run_next()[1]
+        self.assertTrue(prompt.endswith("decision-1.md, round-1/checks.md. No feedback files."),
+                        prompt)
+
     def test_us2_7_a_name_outside_the_step_stops(self):
         self.write_record("build")
         lines = self.run_next(f"approver-{JOB}")
@@ -1044,6 +1061,7 @@ class NextTest(unittest.TestCase):
         self.write_record("approve", pr=PR, round=2, files={
             "issue.md": "i", "intake.md": "i", "intake-1.md": "old", "spec.md": "s",
             "build.md": "b", "decision.md": "d", "feedback-10.md": "f", "feedback-2.md": "f",
+            "decision-10.md": "d", "decision-2.md": "d", "decision-1.md": "d",
             "round-1/checks.md": "c", "round-1/checks.log": "l",
             "round-1/review-security.md": "r", "round-1/review-code.md": "r",
             "round-2/review-code.md": "r"})
@@ -1051,7 +1069,8 @@ class NextTest(unittest.TestCase):
         prompt = self.run_next()[1]
         self.assertEqual(prompt, f"{self.header()} PR: #{PR}. Final round: 2. Job files: "
                                  f"issue.md, intake.md, spec.md, build.md, feedback-2.md, "
-                                 f"feedback-10.md, round-1/checks.md, round-1/review-code.md, "
+                                 f"feedback-10.md, decision-1.md, decision-2.md, decision-10.md, "
+                                 f"round-1/checks.md, round-1/review-code.md, "
                                  f"round-1/review-security.md, round-2/checks.md, "
                                  f"round-2/review-code.md.")
 
