@@ -95,8 +95,8 @@ From round 2 on, read what your step text names:
 
 For history, also read `<job folder>/decision.md`, every
 `<job folder>/decision-<k>.md` and every round folder that exists; find them
-with the file-search tool. Address every finding, and say in the report what you did about each one.
-Feedback wins over reviews and the spec where they disagree.
+with the file-search tool. Address every finding, and say in the report what
+you did about each one. Feedback wins over reviews and the spec where they disagree.
 
 ## Building
 
