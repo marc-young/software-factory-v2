@@ -20,14 +20,21 @@ Commands, each one call (open two) to the browser backend BROWSER_CLI, always
     click <selector>
     close
 
-The path starts with `/` and has no whitespace or control character; width
-and height are integers from 100 to 4000; a name is letters, digits, `_` and
-`-`, starting with a letter or digit; an expression or a selector is one
-non-empty argument that does not start with `-`. The backend runs through one
-command runner, which tests replace. The default runner never lets the command
-interpreter act on an argument: when the backend resolves to a batch file (a
-Windows npm shim), an argument holding any of `" & | < > ^ % !` or a line
-break is a usage error, refused before any backend call.
+The path is non-empty and has no whitespace or control character; a path
+without a leading `/` is taken as `/<path>`, and a drive path (`C:...`, the
+form Git Bash makes of `/dashboard.html`) is refused with a hint to drop the
+`/`. Width and height are integers from 100 to 4000; a name is letters,
+digits, `_` and `-`, starting with a letter or digit; an expression or a
+selector is one non-empty argument that does not start with `-`. The backend
+runs through one command runner, which tests replace. The default runner never
+lets the command interpreter act on an argument. When the backend resolves to
+a batch file that is an npm shim, it runs the shim's target instead, as an
+argument list: the last `"%dp0%\\<path>"` (or `"%~dp0\\<path>"`) on the
+shim's `%*` line, an existing `.js` file (run through the shim's `node.exe`,
+else `node` on PATH) or `.exe` file. When a batch file would still run (a shim
+with no such target, or a `node` that is a batch file), an argument holding
+any of `" & | < > ^ % !` or a line break is a usage error, refused before any
+backend call.
 
 Exit codes: 0 done; 1 the backend can't be run or exits non-zero (a failing
 `set viewport` makes no `open` call); 2 a usage or configuration error, with no
@@ -62,6 +69,9 @@ SCREENSHOT_DIR = "factory-browse"
 BATCH_SUFFIXES = (".bat", ".cmd")
 BATCH_UNSAFE = frozenset("\"&|<>^%!\r\n")
 BATCH_UNSAFE_TEXT = "\" & | < > ^ % ! or a line break"
+SHIM_TARGET = re.compile(r'"%(?:dp0%|~dp0)\\([^"]*)"')
+SHIM_SUFFIXES = (".js", ".exe")
+DRIVE_PATH = re.compile(r"[A-Za-z]:")
 
 
 class UsageError(Exception):
@@ -76,30 +86,73 @@ def one_line(text):
     return " ".join(str(text).split())
 
 
-def check_command(args):
-    """The program args[0] resolves to; refuse what a batch file would let run.
+def is_batch(program):
+    return program.lower().endswith(BATCH_SUFFIXES)
 
-    A batch file (a Windows npm shim, for one) runs through the command
-    interpreter, which reads its own metacharacters in the arguments whatever
-    the quoting, so an argument holding one is refused there.
+
+def shim_target(shim):
+    """The existing .js or .exe file an npm shim runs, or None when not found.
+
+    The target is the last "%dp0%\\<relative path>" (or "%~dp0\\<relative
+    path>") on the line holding %*; %dp0% and %~dp0 are the shim's folder.
+    """
+    try:
+        text = Path(shim).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    lines = [line for line in text.splitlines() if "%*" in line]
+    found = SHIM_TARGET.findall(lines[-1]) if lines else []
+    if not found or "%" in found[-1] or not found[-1].lower().endswith(SHIM_SUFFIXES):
+        return None
+    target = Path(shim).parent / found[-1].replace("\\", "/")
+    return target if target.is_file() else None
+
+
+def refuse_batch_metacharacters(name, program, args):
+    """A batch file runs through the command interpreter, which reads its own
+    metacharacters in the arguments whatever the quoting: refuse them."""
+    for arg in args:
+        if any(c in BATCH_UNSAFE for c in arg):
+            raise UsageError(one_line(
+                f"{name} is the batch file {program}, which runs through the "
+                f"command interpreter, so no argument may hold any of "
+                f"{BATCH_UNSAFE_TEXT}; found {arg!r}"))
+
+
+def check_command(args):
+    """The argument list the default runner runs for args; refuse what a batch
+    file would let run.
+
+    A batch file that is an npm shim with a target (shim_target) is not run:
+    its .exe target runs directly, its .js target through node (the shim's own
+    node.exe, else node on PATH). Any other batch file, and a node that is one,
+    runs only with no interpreter metacharacter in an argument.
     """
     program = shutil.which(args[0]) or args[0]
-    if program.lower().endswith(BATCH_SUFFIXES):
-        for arg in args[1:]:
-            if any(c in BATCH_UNSAFE for c in arg):
-                raise UsageError(one_line(
-                    f"{args[0]} is the batch file {program}, which runs through the "
-                    f"command interpreter, so no argument may hold any of "
-                    f"{BATCH_UNSAFE_TEXT}; found {arg!r}"))
-    return program
+    if not is_batch(program):
+        return [program, *args[1:]]
+    target = shim_target(program)
+    if target is None:
+        refuse_batch_metacharacters(args[0], program, args[1:])
+        return [program, *args[1:]]
+    if target.suffix.lower() == ".exe":
+        return [str(target), *args[1:]]
+    node = Path(program).parent / "node.exe"
+    node = str(node) if node.is_file() else shutil.which("node")
+    if node is None:
+        raise BrowseError(one_line(
+            f"cannot run {args[0]}: the npm shim {program} runs {target} through "
+            f"node, and node is neither beside it nor on PATH"))
+    if is_batch(node):
+        refuse_batch_metacharacters("node", node, args[1:])
+    return [node, str(target), *args[1:]]
 
 
 def run_command(args):
     """Run a command; return (exit code, stdout, stderr) as text."""
-    program = check_command(args)
+    command = check_command(args)
     try:
-        done = subprocess.run([program, *args[1:]], stdin=subprocess.DEVNULL,
-                              capture_output=True)
+        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True)
     except OSError as e:
         raise BrowseError(one_line(f"cannot run {args[0]}: {e.strerror or e}")) from None
     return (
@@ -117,10 +170,14 @@ def number(value, what, bounds):
 
 
 def page_path(value):
-    if not value.startswith("/") or any(c.isspace() or not c.isprintable() for c in value):
-        raise UsageError(f"the path must start with / and have no whitespace or "
+    if DRIVE_PATH.match(value):
+        raise UsageError(f"the path {value!r} is a drive path (a shell may have turned "
+                         f"/<page> into one); write the page path without the leading /, "
+                         f"for example open dashboard.html <width> <height>")
+    if not value or any(c.isspace() or not c.isprintable() for c in value):
+        raise UsageError(f"the path must be non-empty and have no whitespace or "
                          f"control character, found {value!r}")
-    return value
+    return value if value.startswith("/") else "/" + value
 
 
 def plain_argument(value, what):
