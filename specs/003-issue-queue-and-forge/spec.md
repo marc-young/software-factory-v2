@@ -98,8 +98,9 @@ issues, then check the rows and their order.
 
 1. **Given** a needs-human job, **When** the operator's feedback text is passed
    as data, **Then** it is saved as `feedback-<k>.md` (attributed to the
-   operator), the job moves to build with a fresh round budget, and the Ledger
-   prints `<id>: feedback-<k>.md, round <n>`.
+   operator), the job moves to build with a fresh round budget, `decision.md`
+   is renamed to `decision-<k>.md` after the save, and the Ledger prints
+   `<id>: feedback-<k>.md, round <n>`.
 2. **Given** a job that isn't needs-human, or empty feedback, **Then** feedback
    is refused.
 3. **Given** a needs-info or needs-human job, **When** a reason is passed as

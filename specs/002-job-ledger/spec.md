@@ -209,7 +209,11 @@ files, so the dashboard and the orchestrator see the truth.
   - approve → merging / needs-human: the decision file's first line is exactly
     `APPROVE` / `ESCALATE`.
   - needs-human → build: the newest feedback file is newer than the decision
-    file.
+    file. After the save, the Ledger keeps the decision file as
+    `decision-<k>.md`, `<k>` being the newest feedback number, so the job
+    folder has no `decision.md`; a failed rename is one warning line and
+    never undoes the saved move. A refused move leaves `decision.md` as it
+    was.
   - needs-info or needs-human → rejected: a rejection file exists.
   - → merged: the PR is merged on the forge.
 - **FR-005**: The last-round rule: a job is in its last round when
@@ -302,7 +306,8 @@ files, so the dashboard and the orchestrator see the truth.
   running-agents snapshot `running_agents` (008 US6).
 - **Job folder files**: issue snapshot, intake file (and earlier
   `intake-<k>.md` files), spec, build report, `round-<N>/` (gate record, gate
-  log, reviews, merge-gate record), decision, `feedback-<k>.md`, rejection,
+  log, reviews, merge-gate record), decision (and earlier `decision-<k>.md`
+  files), `feedback-<k>.md`, rejection,
   agent-run log, event log (`events.jsonl`, FR-016).
 - **Agent file header**: `KEY: value` lines at the top of a file, up to the
   first blank line. Keys are matched case-insensitively.

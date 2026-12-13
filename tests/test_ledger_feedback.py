@@ -208,6 +208,50 @@ class FeedbackRejectTest(unittest.TestCase):
         self.assertTrue(err.rstrip("\n").endswith("do it by hand"), err)
         self.assertEqual(self.record()["stage"], "build")
 
+    # ---- US4.1: the old decision is kept as decision-<k>.md --------------------
+
+    def test_feedback_keeps_the_decision_as_decision_k(self):
+        folder = self.escalated_job()
+        old = (folder / "decision.md").read_bytes()
+        code, out, err = self.run_main("feedback", JOB, data=FEEDBACK.encode())
+        self.assertEqual((code, out, err), (0, f"{JOB}: feedback-2.md, round 4\n", ""))
+        self.assertFalse((folder / "decision.md").exists())
+        self.assertEqual((folder / "decision-2.md").read_bytes(), old)
+        self.assertEqual([name for name in self.files() if name.startswith("decision")],
+                         ["decision-2.md"])
+
+    def test_plain_move_to_build_keeps_the_decision_as_decision_k(self):
+        folder = self.escalated_job()
+        old = (folder / "decision.md").read_bytes()
+        (folder / "feedback-2.md").write_bytes(b"BY: someone\n\nnewer\n")
+        code, _, err = self.run_main("move", JOB, "build")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.record()["stage"], "build")
+        self.assertFalse((folder / "decision.md").exists())
+        self.assertEqual((folder / "decision-2.md").read_bytes(), old)
+        self.assertFalse((folder / "decision-1.md").exists())
+
+    def test_refused_feedback_leaves_the_decision_alone(self):
+        folder = self.escalated_job()
+        future = time.time() + 1000
+        os.utime(folder / "decision.md", (future, future))
+        old = (folder / "decision.md").read_bytes()
+        self.assert_refused(["feedback", JOB], FEEDBACK.encode(), "not newer than decision.md")
+        self.assertEqual((folder / "decision.md").read_bytes(), old)
+        self.assertEqual([name for name in self.files()
+                          if factory_ledger.DECISION_FILE.match(name)], [])
+
+    def test_failed_decision_rename_keeps_the_move(self):
+        folder = self.escalated_job()
+        (folder / "decision-2.md").mkdir()
+        code, out, err = self.run_main("feedback", JOB, data=FEEDBACK.encode())
+        self.assertEqual((code, out), (0, f"{JOB}: feedback-2.md, round 4\n"))
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertIn("couldn't rename decision.md to decision-2.md", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(self.record()["stage"], "build")
+        self.assertTrue((folder / "decision.md").is_file())
+
     # ---- US4.3: reject -----------------------------------------------------
 
     def assert_rejected(self, stage, waiting_label, pr=None):
