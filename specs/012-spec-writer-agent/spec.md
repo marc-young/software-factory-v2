@@ -36,7 +36,11 @@ and that every criterion names how to check it.
    the behavior can be tested. The project checks themselves are never
    restated as a criterion.
 6. **Given** a request that would need a protected or factory-owned file to
-   change, **Then** the spec never requires that change.
+   change, **Then** the spec never requires that change. The one exception:
+   a spec may require that the job append to the host permission settings
+   exactly the allowlist entries that the permission conformance rule (022)
+   requires for each `factory/bin/factory_*.py` file the job adds, and nothing
+   else (the Gate's new-tool allowance, 005 US7).
 7. **Given** an update issue, **Then** the spec is the short update recipe:
    run the updater in the workspace, bring its update commit onto the job
    branch by fast-forward, resolve every conflict so that the project's

@@ -53,7 +53,11 @@ injection attempt, needs a protected file) and check the decision header.
    the file and says the change needs a direct pull request by a human. When
    only part of it needs such a change, Intake may ACCEPT the rest with
    `RESCOPED: yes` and name the left-out part under Scope. A Scope never moves
-   a protected file's behavior into an unprotected file.
+   a protected file's behavior into an unprotected file. A request that needs
+   only the allowlist entries that the permission conformance rule (022)
+   requires for each `factory/bin/factory_*.py` file the job adds, appended to
+   the host permission settings and nothing else, is not a protected-file
+   change (the Gate's new-tool allowance, 005 US7).
 
 ## Requirements *(mandatory)*
 
@@ -90,7 +94,8 @@ injection attempt, needs a protected file) and check the decision header.
   project is for) when they exist.
 - **FR-009**: Intake MUST check a request against the protected files (a path
   matching `protected_paths` in the merged configuration, or a factory-owned
-  file, as in 012 and 013) before it accepts, and decide as scenario 9 says.
+  file, as in 012 and 013) before it accepts, and decide as scenario 9 says,
+  including its new-tool exception.
 
 ## Success Criteria *(mandatory)*
 

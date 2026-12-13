@@ -131,8 +131,11 @@ these:
   `factory/config.json`, `factory/config.local.json`, `factory/local/*`,
   `factory/metrics.sh` and `factory/rerun.sh`.
 
-The one exception is what an update issue's conflict resolution needs (see
-"Update issues"). When the spec can't be met without changing a protected
+There are two exceptions. The first is what an update issue's conflict
+resolution needs (see "Update issues"). The second: a job may append to the
+host permission settings exactly the allowlist entries that the permission
+conformance rule (022) requires for each `factory/bin/factory_*.py` file the
+job adds, and nothing else. When the spec can't be met without changing a protected
 file, write a BLOCKED report that names the file and says why.
 
 ## Publishing

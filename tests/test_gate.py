@@ -1,8 +1,8 @@
 """Tests for the Gate: the project checks decide the round (spec 005 User Stories 1 to 5).
 
 User Story 3, the builder's finish nudge, is tested here too, on the same
-fixtures, through factory_nudge. User Story 6 is in test_gate_update, which
-uses GateFixture too.
+fixtures, through factory_nudge. User Story 6 is in test_gate_update and User
+Story 7 in test_gate_new_tool, which use GateFixture too.
 
 Every test gets a temporary bare origin, a main checkout cloned from it with
 a fixture factory/checks.sh and factory/jobs/ inside, the job's workspace on

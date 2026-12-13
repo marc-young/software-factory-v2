@@ -100,7 +100,11 @@ with a fake forge, and check the branch, the PR call and the report.
   spec, matching the surrounding code's idioms, naming, imports and comment
   density.
 - **FR-003**: The builder MUST never modify, delete or add a protected or
-  factory-owned file.
+  factory-owned file, with two exceptions: what an update issue's conflict
+  resolution needs, and appending to the host permission settings exactly the
+  allowlist entries that the permission conformance rule (022) requires for
+  each `factory/bin/factory_*.py` file the job adds, and nothing else (the
+  Gate's new-tool allowance, 005 US7).
 - **FR-004**: The builder MUST never push, never open or mark ready a PR, and
   never merge (010 FR-009).
 - **FR-005**: The builder's portable definition MUST declare the `finish`
