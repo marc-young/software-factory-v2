@@ -65,6 +65,15 @@ and that every criterion names how to check it.
    and requirement. **Given** no such spec is affected, **Then** the spec says
    so under Assumptions, with the reason. **Given** a guide that names no
    specs, **Then** the rule does not apply.
+10. **Given** a cut (an Out of scope item or an Assumption that leaves
+    something out), **Then** the spec writer checks it against the agent
+    guide's rules, the requirements of the specs the guide names, every part
+    of the existing pattern that Context names (with the rules the approver
+    and reviewers keep for it) and any target the issue states, and requires
+    the thing when one of them requires it. **Given** a cut that Intake's
+    Scope or the protected-file rule forces, **Then** an Assumption names the
+    rule, spec or target the cut conflicts with, and what a human would have
+    to decide.
 
 ## Requirements *(mandatory)*
 
