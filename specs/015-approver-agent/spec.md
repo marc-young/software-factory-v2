@@ -73,7 +73,8 @@ touch each escalation category. Check the first line of the decision and its
 9. **Given** a final-round gate record with an `allowed:` line that ends
    `(entries for the new tools <paths>)` (005 US7), **Then** `ESCALATE`, and
    `## For the human` names each new tool and its entries and asks the human
-   to confirm that the factory may run them.
+   to confirm that the factory may run them. A test ties this rule's wording
+   to the line the Gate writes, so a change to either one fails it.
 
 ## Requirements *(mandatory)*
 
