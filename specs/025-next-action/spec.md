@@ -124,9 +124,14 @@ justifies, and prints the next action.
 7. **Given** a name that isn't an agent of the job's current step, **Then**
    `STOP`, saying so. **Given** the job is already in a waiting or terminal
    stage, **Then** `DONE <stage>`.
-8. **Given** `--limit`, **Then** nothing moves, and it spawns the step's agent
-   again (for the builder, a new builder told it is resuming), so the current
-   step runs again later.
+8. **Given** `--limit`, **Then** nothing moves. **Given** the host adapter
+   declares H6 (024) and the name is in `live`, **Then** it prints
+   `RESUME <name>` with, for the builder, the round's prompt and otherwise the
+   job header, followed by
+   ` The usage limit has reset: carry on with your step where you stopped.`;
+   this resume doesn't count as story 3's one resume. **Otherwise** it spawns
+   the step's agent again (for the builder, a new builder told it is
+   resuming), so the current step runs again later.
 
 ---
 
@@ -226,5 +231,6 @@ refuses, once and twice.
 
 - Spawning stays in the orchestrator's session, because only the session's own
   subagents leave the run records cost and measurement read (008, 024 H8).
-- On a usage limit the step's agent is spawned again rather than resumed: its
-  context ended in an error, and the step's files say how far it got.
+- On a usage limit a live agent is resumed, so the stopped run goes on and
+  ends with its file. A new agent is spawned only when the host can't resume
+  it or it isn't live; then the step's files say how far the stopped one got.
