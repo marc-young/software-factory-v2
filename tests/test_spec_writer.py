@@ -182,6 +182,28 @@ class SpecWriterTest(unittest.TestCase):
             "When the agent guide names no specs, skip this rule.",
         )
 
+    def test_us1_10_scope_cuts(self):
+        self.assert_in_order(
+            "**Never ask.**",
+            "**Scope cuts.**",
+            "**Existing patterns.**",
+        )
+        self.assert_in_order(
+            "**Scope cuts.** Before you list anything under `## Out of scope`, or record an "
+            "Assumption that leaves something out, check the cut against:",
+            "the agent guide's rules, such as updating the specs that describe the changed "
+            "behavior;",
+            "the requirements of the specs the guide names that cover what the change adds "
+            "or changes, such as a conformance rule for every tool of one kind;",
+            "every part of the existing pattern that Context names, including the rules the "
+            "approver and reviewers keep for that pattern;",
+            "any target the issue states.",
+            "Never cut something one of these requires: require it instead.",
+            "When a binding input forces the cut (Intake's Scope or the protected-file rule), "
+            "add an Assumption that names the rule, spec or target the cut conflicts with, "
+            "and what a human would have to decide.",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
