@@ -23,15 +23,21 @@ manifest, including paths with spaces and unsafe paths.
 1. **Check**: the project is a git repository whose `origin` is on the forge;
    the forge CLI is signed in as a user who can push and manage labels; the
    default branch exists on `origin`; the host has a shipped adapter (024), and
-   the host and the language runtime meet the minimum versions. No shipped path, checks script or upstream pin
+   the host and the language runtime meet the minimum versions; and, when the
+   project's changes show up on a page, the browser backend (`agent-browser`,
+   014 US5) is on `PATH`. No shipped path, checks script or upstream pin
    already exists. If one does, the agent shows the clash and asks. An existing
    permission settings file has the factory's allowlist entries merged in, not
    overwritten.
 2. **Copy**: every manifest path (skipping blanks and `#` comments) comes from
-   one resolved commit, unchanged, plus the placeholder checks script. The
-   copy stops, and writes no upstream pin, on a path outside the host folder
-   and the factory folder or with an unsafe component. The pin holds the full
-   40-character SHA.
+   one resolved commit, unchanged, plus the placeholder checks script and,
+   when it is missing, an empty `factory/local/.gitkeep`, staged, so the folder
+   for local agent additions always exists. That file is created, not shipped:
+   `factory/local/` is project-owned. An existing one stays as it is and is no
+   clash. The copy stops, and writes no upstream pin, on a path outside the
+   host folder and the factory folder or with an unsafe component, and on a
+   `factory/local` that is not a folder. The pin holds the full 40-character
+   SHA.
 3. **Adapt** (project-owned only, never a shipped file): the project checks
    script with the project's real install, lint, typecheck, test and build
    commands (non-interactive, rewriting nothing, failing on any failure); the
@@ -51,7 +57,11 @@ manifest, including paths with spaces and unsafe paths.
    portable definitions are valid and the rendered files are up to date (024
    US1); config files are valid JSON; shipped portable definitions are
    unchanged from the source; the ignore rules work as intended;
-   every shipped file is committable; the pin is a 40-character hex SHA.
+   every shipped file is committable; the pin is a 40-character hex SHA; and,
+   when the project's changes show up on a page, the browser backend runs
+   (`agent-browser --version`). Without it the UI and UX reviewers can't look
+   at pages: they write `LOOKED AT: nothing (<reason>)` and ask for CHANGES on
+   every page-facing change (014 US4.3).
 5. **Hand over**: commit on the user's current branch, show the diff, and ask
    before pushing (jobs branch from the remote base, so the install must be
    there first). Tell the user how to start, how approval works, to start with
