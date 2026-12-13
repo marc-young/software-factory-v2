@@ -76,6 +76,28 @@ class InstallGuideTest(unittest.TestCase):
             "merged into it, not overwritten",
         )
 
+    def test_us1_1_check_names_the_browser_backend_for_page_facing_projects(self):
+        self.assert_names(
+            "Check",
+            "When the project's changes show up on a page: the browser backend "
+            "`agent-browser` is on `PATH`.",
+        )
+
+    def test_us1_2_copy_creates_and_stages_the_local_gitkeep(self):
+        self.assert_names(
+            "Copy",
+            "It creates and stages an empty `factory/local/.gitkeep` when that file is missing",
+            "The file is created, not shipped",
+        )
+
+    def test_us1_4_verify_checks_the_browser_backend_and_what_degrades(self):
+        self.assert_names(
+            "Verify",
+            "`agent-browser --version`",
+            "Without it the UI and UX reviewers can't look at pages: they write "
+            "`LOOKED AT: nothing (<reason>)` and ask for CHANGES on every page-facing change.",
+        )
+
     def test_us1_2_copy_names_the_copy_tool(self):
         self.assert_names(
             "Copy",

@@ -21,6 +21,9 @@ user what is missing and stop.
   factory's source.
 - The host and the language runtime meet the minimum versions: Python 3.10 or
   later, and the host version the adapter's install notes give.
+- When the project's changes show up on a page: the browser backend
+  `agent-browser` is on `PATH`. The UI and UX reviewers look at pages through
+  it.
 
 None of these may exist in the project yet: a shipped path (a path listed in
 `factory/manifest.txt`), the checks script `factory/checks.sh` or the upstream
@@ -51,6 +54,9 @@ goes in project-owned files (Adapt).
   lacks (`merged <path>`); every other byte stays.
 - It adds the placeholder checks script `factory/checks.sh`, which fails until
   you replace it.
+- It creates and stages an empty `factory/local/.gitkeep` when that file is
+  missing, so the folder for local agent additions always exists. The file is
+  created, not shipped; an existing one stays as it is.
 - Last, it writes the upstream pin `factory/UPSTREAM`: the full 40-character
   SHA of the copied commit.
 
@@ -58,8 +64,8 @@ It refuses (exit 2), and writes no file and no pin, when a manifest path is
 unsafe: outside the host folder and the factory folder, absolute, with a
 backslash, a drive letter, an empty, `.` or `..` component, a `.git`
 component or an 8.3 short name, project-owned, or not a regular file. It also
-refuses a missing manifest, a failed fetch, a bad `--ref` and a permission
-settings file it can't append to. When a shipped path, the checks script or
+refuses a missing manifest, a failed fetch, a bad `--ref`, a permission
+settings file it can't append to and a `factory/local` that is not a folder. When a shipped path, the checks script or
 the pin already exists, it prints `clash <path>` for each one, exits 1 and
 writes nothing: show the clashes to the user and ask.
 
@@ -134,6 +140,10 @@ Run each check and fix what fails before you hand over.
 - Every shipped file is committable, so none is ignored:
   `git check-ignore` on each path in `factory/manifest.txt` prints nothing.
 - The pin `factory/UPSTREAM` is a 40-character hex SHA and a newline.
+- When the project's changes show up on a page, the browser backend runs:
+  `agent-browser --version`. Without it the UI and UX reviewers can't look at
+  pages: they write `LOOKED AT: nothing (<reason>)` and ask for CHANGES on
+  every page-facing change.
 
 ## Hand over
 
