@@ -22,6 +22,13 @@ synced (derived fields, cost, agent runs) with that bookkeeping. The lock is
 never held while a move, the Router, the Gate or the merge runs: each takes
 it itself, and the record is read again after each.
 
+With --limit nothing moves. When the host adapter declares H6 and the name
+is in live, it is RESUME <name> with the builder's round prompt, or for any
+other agent the job header, followed by "The usage limit has reset: carry on
+with your step where you stopped."; this limit resume does not use up story
+3's one missing-file resume. Otherwise the step's agent is spawned again,
+the builder told it is resuming.
+
 Story 3: an agent that returns without its required file, and a builder
 whose build -> gate move the Ledger refuses, is resumed once with a message
 saying what is missing or refused. The name then goes into next.resumed,
@@ -66,6 +73,7 @@ FINISHED = ledger.TERMINAL + ledger.WAITING
 JOB_FILES = ("issue.md", "intake.md", "spec.md", "build.md")
 RESUMING = ("A previous builder may have stopped partway through round {n}: read build.md "
             "and the commit log, then finish the round.")
+LIMIT_RESET = " The usage limit has reset: carry on with your step where you stopped."
 
 
 def one_line(text):
@@ -379,6 +387,21 @@ class NextAction:
             self.actions[-1] = one_line(f"{self.actions[-1]} You are resuming: {message}")
         self.retried.append(name)
 
+    def limit_reset(self, name, agent, reviewer):
+        """US2.8: RESUME a live agent after a usage limit, or SPAWN it told it is resuming.
+
+        The resume is not story 3's one resume: the name never goes into next.resumed.
+        """
+        if RESUME in self.adapter.capabilities and name in next_of(self.record)["live"]:
+            if agent == "builder":
+                message = self.builder_prompt(resuming=False) + LIMIT_RESET
+            else:
+                message = self.header() + LIMIT_RESET
+            self.actions += [f"RESUME {name}", one_line(message)]
+            self.resumed.append(name)
+        else:
+            self.spawn(agent, reviewer, resuming=True)
+
     def missing_file(self, agent, path):
         """US3.1: intake.md, spec.md or decision.md is missing."""
         self.retry(agent, None,
@@ -448,7 +471,7 @@ class NextAction:
                         f"its agents: {expected}")
         agent, reviewer = agents[name]
         if limit:
-            self.spawn(agent, reviewer, resuming=True)
+            self.limit_reset(name, agent, reviewer)
         elif reviewer is not None:
             self.reviewer_returned(name, reviewer)
         else:

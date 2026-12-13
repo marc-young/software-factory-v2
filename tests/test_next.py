@@ -48,6 +48,7 @@ ROUTED = {"code": {"tier": "medium", "model": "model-b"},
           "security": {"tier": "large", "model": "model-c"}}
 RESUMING = ("A previous builder may have stopped partway through round {n}: read build.md "
             "and the commit log, then finish the round.")
+LIMIT_RESET = factory_next.LIMIT_RESET
 BLOCKED = "## Blocked\nThe spec needs a protected file.\n"
 
 
@@ -628,20 +629,85 @@ class NextTest(unittest.TestCase):
         self.write_record("merged", ended_at="2026-12-01T00:00:00Z")
         self.assertEqual(self.run_next(f"builder-{JOB}"), ["DONE merged"])
 
-    def test_us2_8_limit_spawns_the_step_agent_again(self):
-        self.write_record("build", round=2, next={"running": [], "live": [f"builder-{JOB}"],
+    def limit_builder_job(self, live):
+        name = f"builder-{JOB}"
+        self.write_record("build", round=2, next={"running": [name],
+                                                  "live": [name] if live else [],
                                                   "resumed": [], "cause": "review"})
-        lines = self.run_next(f"builder-{JOB}", "--limit")
-        self.assertEqual(lines[0], f"SPAWN builder - builder-{JOB}")
-        self.assertTrue(lines[1].endswith(RESUMING.format(n=2)), lines[1])
+        return name
+
+    def test_us2_8_limit_resumes_the_live_builder(self):
+        name = self.limit_builder_job(live=True)
+        lines = self.run_next(name, "--limit")
+        self.assertEqual(lines, [
+            f"RESUME {name}",
+            f"{self.header()} Build round 2. Port: {BUILDER_PORT}. Reviewers asked for changes "
+            f"in round 1: address every VERDICT: CHANGES review in round-1/, and update build.md "
+            f"for round 2.{LIMIT_RESET}"])
+        self.assertNotIn("A previous builder", lines[1])
         record = self.record()
         self.assertEqual((record["stage"], record["round"]), ("build", 2))
-        self.write_record("review")
-        self.assertEqual(self.run_next(f"reviewer-code-{JOB}-r1", "--limit"),
-                         self.reviewer_spawns()[:2])
-        self.assertEqual(self.record()["stage"], "review")
+        self.assertEqual(record["next"]["running"], [name])
+        self.assertEqual(record["next"]["live"], [name])
+        self.assertNotIn(name, record["next"]["resumed"])
+
+    def test_us2_8_limit_resumes_a_live_reviewer_or_single_agent_with_the_header(self):
+        reviewer = f"reviewer-code-{JOB}-r1"
+        cases = (("review", reviewer, {"pr": PR}), ("spec", f"spec-writer-{JOB}", {"round": 0}),
+                 ("intake", f"intake-{JOB}", {"round": 0}))
+        for stage, name, fields in cases:
+            with self.subTest(name=name):
+                self.write_record(stage, next={"running": [name], "live": [name], "resumed": [],
+                                               "cause": "spec"}, **fields)
+                self.assertEqual(self.run_next(name, "--limit"),
+                                 [f"RESUME {name}", f"{self.header()}{LIMIT_RESET}"])
+                record = self.record()
+                self.assertEqual(record["stage"], stage)
+                self.assertEqual(record["next"]["running"], [name])
+                self.assertEqual(record["next"]["resumed"], [])
+
+    def test_us2_8_limit_spawns_without_h6_or_when_not_live(self):
+        cases = (("no H6", FakeAdapter(()), True), ("not live", FakeAdapter(), False))
+        for case, adapter, live in cases:
+            with self.subTest(case=case):
+                name = self.limit_builder_job(live)
+                lines = self.run_next(name, "--limit", adapter=adapter)
+                self.assertEqual(lines[0], f"SPAWN builder - {name}")
+                self.assertEqual(len(lines), 2)
+                self.assertTrue(lines[1].endswith(RESUMING.format(n=2)), lines[1])
+                self.assertNotIn(LIMIT_RESET.strip(), lines[1])
+                record = self.record()
+                self.assertEqual((record["stage"], record["round"]), ("build", 2))
+                self.assertEqual(record["next"]["resumed"], [])
+                self.write_record("review", next={"running": [], "live": [] if not live else
+                                                  [f"reviewer-code-{JOB}-r1"], "resumed": [],
+                                                  "cause": "spec"})
+                self.assertEqual(self.run_next(f"reviewer-code-{JOB}-r1", "--limit",
+                                               adapter=adapter),
+                                 self.reviewer_spawns()[:2])
+                self.assertEqual(self.record()["stage"], "review")
+
+    def test_us2_8_limit_for_a_name_outside_the_step_stops(self):
+        self.write_record("review", next={"running": [], "live": [f"builder-{JOB}"],
+                                          "resumed": [], "cause": "spec"})
         lines = self.run_next(f"builder-{JOB}", "--limit")
-        self.assertTrue(lines[0].startswith("STOP "), lines)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith(f"STOP {JOB}: builder-{JOB} is not an agent of the "
+                                            f"job's current step (review)"), lines)
+        self.write_record("merged", ended_at="2026-12-01T00:00:00Z")
+        self.assertEqual(self.run_next(f"builder-{JOB}", "--limit"), ["DONE merged"])
+
+    def test_us2_8_a_limit_resume_keeps_the_one_missing_file_resume(self):
+        for kind in self.KINDS:
+            with self.subTest(kind=kind):
+                name, _, _, message, _ = self.missing(kind)
+                lines = self.run_next(name, "--limit")
+                self.assertEqual(lines[0], f"RESUME {name}")
+                self.assertTrue(lines[1].endswith(LIMIT_RESET), lines[1])
+                self.assertEqual(self.record()["next"]["resumed"], [])
+                self.assertEqual(self.run_next(name),
+                                 [f"RESUME {name}", f"{self.header()} {message}"])
+                self.assertEqual(self.record()["next"]["resumed"], [name])
 
     # ---- User Story 3: missing files and refusals -------------------------------
 
