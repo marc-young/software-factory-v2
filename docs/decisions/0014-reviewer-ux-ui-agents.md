@@ -46,6 +46,7 @@ browser tool without naming a host tool (constitution XIII).
    Constitution XIII forbids naming host tools, and spec 014 names none. When
    no browser CLI is available the reviewer can't look, so it writes
    `LOOKED AT: nothing (<reason>)` and asks for CHANGES (US4.3).
+   Superseded by ADR 0175.
 7. **Screenshots and fixtures.** The ui lens saves its screenshots in its own
    temp folder, with any fixture data, because a reviewer changes no file in
    the workspace or the main checkout.

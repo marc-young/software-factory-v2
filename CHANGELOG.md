@@ -5,6 +5,17 @@ Changes that installed projects must act on, newest first. Head each entry
 and ignore lines, which the updater makes) and `### Manual steps` (anything
 else). The updater reads the entries newer than a project's pin.
 
+## #PRNUM: A browser tool for the UI and UX reviewers
+
+### Applied steps
+- allow `Bash(python3 -B factory/bin/factory_browse.py:*)`
+- allow `Bash(python -B factory/bin/factory_browse.py:*)`
+
+### Manual steps
+- When the project's changes show up on a page, install `agent-browser` and put it on `PATH`: the UI and UX reviewers now look at pages only through `factory/bin/factory_browse.py`, which runs it.
+- In a direct commit to the base branch, add an empty `factory/local/.gitkeep` if the `factory/local/` folder is missing, and remove any local addition that tells the UI or UX reviewer how to call a browser program.
+- Render the host-loaded files again after updating: `python3 -B factory/bin/factory_render.py`.
+
 ## #166: Run summaries with the orchestrator's usage
 
 ### Manual steps
