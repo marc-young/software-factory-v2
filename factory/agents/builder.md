@@ -84,8 +84,8 @@ From round 2 on, read what your step text names:
 - with no cause: the last round's results and the newest feedback file, if
   any.
 
-For history, also read `<job folder>/decision.md` and every round folder.
-Address every finding, and say in the report what you did about each one.
+For history, also read `<job folder>/decision.md`, every
+`<job folder>/decision-<k>.md` and every round folder. Address every finding, and say in the report what you did about each one.
 Feedback wins over reviews and the spec where they disagree.
 
 ## Building
