@@ -77,13 +77,14 @@ may append to the permission settings exactly the allowlist entries for the
 factory/bin/factory_<name>.py files it adds. It is considered only when the
 branch changes the permission settings by their exact path, doesn't change
 factory/UPSTREAM, and adds (status A) at least one path matching
-factory/bin/factory_<name>.py, case-sensitive, where <name> has no `/`;
-otherwise the file is judged as above. The Gate derives the allowed entries
+factory/bin/factory_<name>.py, case-sensitive, where <name> is one or more
+ASCII letters, digits and underscores (so no wildcard, space, colon or line
+break reaches an entry or the record); otherwise the file is judged as above. The Gate derives the allowed entries
 itself: every template in the loaded adapter's render.permissions_tool_entries
 (a non-empty list of distinct strings, each with {path} exactly once), with
 {path} replaced by every added tool path. The adapter is the one loaded from
 the hosts folder, never the workspace, and nothing else the branch wrote is
-read for the list. A branch that deletes any factory/bin/factory_<name>.py
+read for the list. A branch that deletes any factory/bin/factory_*.py
 (a rename too) gets no allowance. Both versions of the file must pass the US6
 checks, HEAD's list must be the base's list with every derived entry
 appended, in any order, each once and none already present, and everything
@@ -210,9 +211,12 @@ FIRST_FAILURE = 200
 # updater's (allowance_names).
 UPSTREAM_BRANCH = "main"
 FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
-# 005 US7: the new-tool allowance's tool paths (case-sensitive) and the adapter's
-# entry templates, each holding the tool path's placeholder exactly once.
-NEW_TOOL = re.compile(r"factory/bin/factory_[^/]+\.py")
+# 005 US7: the new-tool allowance's tool paths (case-sensitive; a name of letters,
+# digits and underscores only, so no wildcard, space or line break reaches an
+# entry), any deleted factory tool, and the adapter's entry templates, each
+# holding the tool path's placeholder exactly once.
+NEW_TOOL = re.compile(r"factory/bin/factory_[A-Za-z0-9_]+\.py")
+ANY_TOOL = re.compile(r"factory/bin/factory_[^/]*\.py")
 TOOL_ENTRIES = "permissions_tool_entries"
 TOOL_PLACEHOLDER = "{path}"
 
@@ -623,7 +627,7 @@ def tool_entries(workspace, merge_base, head, changes, permissions, adapter, too
     """The entries the branch appends for its new tools; raise NoAllowance otherwise."""
     templates = tool_templates(adapter)
     for status, path in changes:
-        if status == "D" and NEW_TOOL.fullmatch(path):
+        if status == "D" and ANY_TOOL.fullmatch(path):
             raise NoAllowance(f"the branch deletes the factory tool {path}")
     derived = [template.replace(TOOL_PLACEHOLDER, tool) for tool in tools
                for template in templates]

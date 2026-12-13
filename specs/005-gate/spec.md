@@ -225,7 +225,9 @@ and the hit.
 
 1. **Given** a branch that doesn't change `factory/UPSTREAM`, adds (status
    `A`) one or more paths `factory/bin/factory_<name>.py` (case-sensitive,
-   `<name>` without `/`), and whose only change to the permission settings
+   `<name>` one or more ASCII letters, digits and underscores, so no
+   wildcard, space, colon or line break reaches an entry; any other added
+   name is no tool), and whose only change to the permission settings
    (by their exact path) is appending, in any order and each once, every
    entry derived for those tools, none present at the base, **Then** that file
    is no hit, neither as factory-owned nor under a configured pattern. The

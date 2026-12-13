@@ -232,6 +232,23 @@ class GateNewToolTest(GateFixture):
                            PERMS: self.settings(["Old(a)", "Old(b)"] + entries(other))})
         self.assert_plain_hit()
 
+    def test_us7_3_a_tool_name_outside_letters_digits_and_underscores_is_no_tool(self):
+        for name in ("factory/bin/factory_*.py", "factory/bin/factory_a b.py",
+                     "factory/bin/factory_a:b.py", "factory/bin/factory_a\nb.py",
+                     "factory/bin/factory_.py"):
+            with self.subTest(name=name):
+                git(self.workspace, "reset", "-q", "--hard", self.start)
+                self.commit(stage={name: "print('tool')\n",
+                                   PERMS: self.settings(["Old(a)", "Old(b)"] + entries(name))})
+                self.assert_plain_hit()
+
+    def test_us7_3_an_unsafe_name_beside_a_real_tool_gets_no_allowance(self):
+        unsafe = "factory/bin/factory_*.py"
+        self.commit(stage={TOOL: "print('tool')\n", unsafe: "print('tool')\n",
+                           PERMS: self.settings(["Old(a)", "Old(b)"] + entries(TOOL)
+                                                + entries(unsafe))})
+        self.assert_no_allowance(f"adds `Run(a {unsafe})`, which is not an entry for a new tool")
+
     def test_us7_3_the_settings_under_another_case_are_judged_as_in_us2(self):
         other = PERMS.upper()
         self.commit(stage={TOOL: "print('tool')\n",

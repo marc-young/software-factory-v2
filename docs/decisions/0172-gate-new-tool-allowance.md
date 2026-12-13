@@ -26,7 +26,13 @@ and whether the entries must keep a fixed order.
    next to `permissions_path` and `permissions_source` under `render`.
 2. **The entries come from the diff.** The tools are the status `A` paths of
    `git diff --name-status --no-renames` from the merge base that match
-   `factory/bin/factory_<name>.py`, case-sensitive, with no `/` in `<name>`.
+   `factory/bin/factory_<name>.py`, case-sensitive, where `<name>` is one or
+   more ASCII letters, digits and underscores, as every existing tool's name
+   is. The spec only excluded `/`, but the path goes straight into a
+   permission rule and the record: a name holding `*`, a space, `:`, `)` or a
+   line break would widen the rule far beyond one tool's launcher (a
+   `factory_*.py` entry would match any path) or break the record's lines. An
+   added path with any other name is no tool, so it gives no allowance.
    The allowed list is every template with `{path}` replaced by every such
    path. Nothing else the branch wrote is read for the list, so a branch can't
    allow itself an entry by writing it anywhere.
