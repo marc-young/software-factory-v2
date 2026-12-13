@@ -6,15 +6,17 @@ else.
 
 [Demo](#demo) · [Results](#results-evals) · [Architecture](#architecture) ·
 [Cost & latency](#cost--latency) · [Run it](#run-it) ·
-[Specs](specs/README.md) · [Principles](.specify/memory/constitution.md)
+[Specs](specs/README.md) · [Principles](.specify/memory/constitution.md) ·
+[License](#license)
 
-> This repository was built by the factory itself. Its 26 specs were filed as
-> issues, and the previous factory turned them into **58 merged pull requests
-> (+46,811 lines) in 3 days**. Then the new factory replaced
-> the old one. It now builds its own changes: **11 merged PRs** so far, from
+> This repository was built by the factory itself. Its first 26 specs were
+> filed as issues, and the previous factory turned them into **58 merged pull
+> requests (+46,811 lines) in 3 days**. Then the new factory replaced
+> the old one. It now builds its own changes: **24 merged PRs** so far, from
 > [#126](https://github.com/marc-young/software-factory-v2/pull/126) (dark
-> mode) to [#151](https://github.com/marc-young/software-factory-v2/pull/151)
-> (Intake checks the scope against protected files).
+> mode) to [#177](https://github.com/marc-young/software-factory-v2/pull/177)
+> (a browser tool for the UI and UX reviewers), 13 of them in the last two
+> days.
 
 ## The problem
 
@@ -63,10 +65,14 @@ A job's trip, as the forge sees it:
 5. **Gate** (a tool) runs the *main checkout's* checks against the branch,
    reruns flaky tests and fails any branch that touches a protected file. It
    also fails a branch that changes a file a spec governs without updating
-   that spec, so the specs stay true.
+   that spec, so the specs stay true. The one narrow exception: a branch that
+   adds a new `factory/bin/factory_*.py` tool may append that tool's own
+   allowlist entries to the permission settings, and the Approver then sends
+   the PR to a human.
 6. **Router** (a tool) picks the reviewers and their model tier from the risk
    and the surfaces. **Reviewers** (code, security, UX, UI) each save a
-   verdict.
+   verdict. The UX and UI reviewers look at the real page, through a browser
+   tool that builds the session name and the `localhost` URL itself.
 7. **Approver** merges the PR, or escalates it to you with one specific
    question (`factory:needs-human`).
 
@@ -99,7 +105,8 @@ flowchart TD
     merge --> done(["PR merged, issue closed"])
 
     subgraph measure ["The factory measures itself"]
-        runs["Agent run records"] --> cost["Cost and run log per job"]
+        runs["Agent run records"] --> cost["Cost, run log and event log per job"]
+        cost --> otel["OpenTelemetry export"]
         cost --> health["Health: repeated failures"]
         health --> diag["Diagnostician agent<br/>root cause, one fix, a prediction"]
         diag --> rules["Rules report: did the fix<br/>meet its prediction?"]
@@ -110,7 +117,7 @@ flowchart TD
     classDef tool fill:#e8f0fe,stroke:#1a56db,color:#111
     classDef agent fill:#fef3c7,stroke:#b45309,color:#111
     classDef ext fill:#f3f4f6,stroke:#6b7280,color:#111
-    class queue,gate,route,merge,runs,cost,health,rules tool
+    class queue,gate,route,merge,runs,cost,otel,health,rules tool
     class intake,spec,build,reviews,approve,diag agent
     class issue,author,human,done ext
 ```
@@ -137,12 +144,32 @@ rules hold it together (from the [constitution](.specify/memory/constitution.md)
 
 | Part | Where |
 |---|---|
-| Tools (ledger, gate, router, merge, health, update, install, unattended runner) | [`factory/bin/`](factory/bin) |
+| Tools (ledger, gate, router, merge, health, browser, OpenTelemetry export, update, install, unattended runner) | [`factory/bin/`](factory/bin) |
 | Portable agent definitions | [`factory/agents/`](factory/agents) |
 | Host adapter (Claude Code) | [`factory/hosts/claude-code/`](factory/hosts/claude-code) |
 | Dashboard | [`factory/dashboard.html`](factory/dashboard.html) |
-| 26 specs, in build order | [`specs/`](specs/README.md) |
-| 63 decision records | [`docs/decisions/`](docs/decisions) |
+| 27 specs, in build order | [`specs/`](specs/README.md) |
+| 70 decision records | [`docs/decisions/`](docs/decisions) |
+
+### What every job leaves behind
+
+A job folder is an audit trail, not just a status:
+
+- **An event log.** `events.jsonl` gets one JSON line for the job's creation,
+  each stage move and each refused move.
+- **An agent-run log.** Each row records that run's own token usage per
+  category, cost, cache-read ratio, turns, loop count, agent definition hash
+  and upstream pin. The job's cost is the sum of its rows, so a run whose
+  host record has expired still counts.
+- **Copies of failing runs.** A trimmed copy of each failing run is saved to
+  `runs/`, so the diagnostician can still read it after the host's own record
+  is gone.
+- **Run summaries.** Each `/factory run` is bracketed by `run-start` and
+  `run-end`, which record the orchestrator's own usage, peak context and cost,
+  kept apart from every job's cost.
+- **Traces.** `factory_otel.py <job>` exports a job as OpenTelemetry spans (a
+  job span, a span per round and an `invoke_agent` span per run, on the GenAI
+  semantic conventions), to a folder or an OTLP/HTTP endpoint.
 | Reviewer eval harness | [`evals/`](evals/README.md) |
 
 ## Results (evals)
@@ -152,7 +179,9 @@ The factory's own records give the evaluation: every job's `job.json`,
 These are this factory's predecessor
 ([software-factory](https://github.com/marc-young/software-factory), 62 jobs),
 a separate web app ([LeetCoach](https://github.com/marc-young/LeetCoach), 23
-jobs) and this repo since its rebuild (12 jobs). The 58 rebuild PRs were built
+jobs) and this repo since its rebuild (12 jobs, through
+[#151](https://github.com/marc-young/software-factory-v2/pull/151); the
+figures were last computed on 2026-12-11). The 58 rebuild PRs were built
 by the previous factory. Their job folders didn't survive the promotion, so
 only the forge metrics below cover them.
 
@@ -248,8 +277,8 @@ What keeps cost down:
 - **Bounded rounds.** Three rounds at most (`max_rounds`), then a human. 82%
   of jobs need one.
 - **A fast gate.** The checks run each test module in its own process,
-  several at once, the slowest first. The gate now runs 1,509 tests in about
-  90 s, where job 006's gate took 641 s.
+  several at once, the slowest first. The gate now runs 1,743 tests in about
+  80 s, where job 006's gate took 641 s.
 - **The finish nudge.** A hook runs the fast checks when the builder is about
   to finish, so the gate rarely fails on something the builder could have caught.
 - **Tools, not tokens.** Moving state, running checks, routing, merging and
@@ -257,11 +286,18 @@ What keeps cost down:
 - **Usage limits.** The status line records the limit windows. When one is
   blocking, the factory books its next run for just after the reset (a cron
   line, run by the OS scheduler through the unattended runner) instead of
-  failing jobs.
+  failing jobs. An agent cut off by a limit is resumed where it stopped, not
+  started again from scratch.
+- **Jobs side by side.** Up to three jobs run at once (`concurrency`), each in
+  its own worktree. The board shows each job's running agents and flags a run
+  that looks stuck.
 - **It watches itself.** `factory_health.py` flags failures that repeat across
-  jobs (gate fails, tool errors, verdict mismatches). A diagnostician proposes
-  one fix with a prediction, and the rules report later checks the prediction
-  against new runs.
+  jobs: gate fails, tool errors, verdict mismatches, agents stuck in a loop,
+  and reverts of factory merges on the base branch. Usage-limit ends are
+  counted apart from abnormal ends, so a busy day doesn't look like a broken
+  agent. A diagnostician proposes one fix with a prediction (in this repo it
+  prefers a fix to the factory itself over a local rule), and the rules report
+  later checks the prediction against new runs.
 
 ## Run it
 
@@ -272,7 +308,7 @@ at run time or in tests.
 
 ```sh
 git clone https://github.com/marc-young/software-factory-v2 && cd software-factory-v2
-python3 -B -m unittest discover -s tests -t .      # the whole suite: 1,509 tests, one process
+python3 -B -m unittest discover -s tests -t .      # the whole suite: 1,743 tests, one process
 bash factory/checks.sh                             # exactly what the gate runs, modules in parallel
 ```
 
@@ -321,8 +357,30 @@ What's still weak, honestly:
 The rebuild's parity check (does v2 behave like v1 on the same issues?) is the
 last open step of [`REBUILD.md`](REBUILD.md).
 
+## License
+
+Copyright (C) 2026 Marc Young.
+
+The software factory is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version.
+
+It is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
+A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+You should have received a copy of the GNU General Public License along with
+this program. If not, see <https://www.gnu.org/licenses/>.
+
+When you install the factory into your project, the factory's own files
+(everything listed in [`factory/manifest.txt`](factory/manifest.txt)) stay
+under the GPL. The code the factory builds for you, and your project's own
+files, are yours: running the factory on a project doesn't put that project
+under the GPL.
+
 ---
 
 Built with the factory, from [specs](specs/README.md) through
 [decisions](docs/decisions) to merged PRs. Contributions start as an issue:
-label it `factory`.
+label it `factory`. By contributing, you agree that your contribution is
+licensed under the same terms.
