@@ -232,12 +232,32 @@ class ScenarioTest(DiagnosticianTestCase):
         self.assert_in_order("tool or gate", "then interface", "then config or routing",
                              "then prompt")
 
-    def test_us2_4_scope(self):
+    def test_us2_4_pin_check(self):
         self.assert_states(
-            "When the cause is in the project (its checks, environment, conventions, tooling "
-            "or local config), write `SCOPE: project` and give the fix as a `## Local change`.",
+            "Check whether the upstream pin `<repo>/factory/UPSTREAM` exists, with the "
+            "file-search tool. Decide the scope from that check only, never by guessing from "
+            "the repository's name, contents or history.",
+            "The upstream pin `<repo>/factory/UPSTREAM`: check whether it exists with the "
+            "file-search tool",
+        )
+
+    def test_us2_4_scope_in_an_install(self):
+        self.assert_states(
+            "When the pin exists, the main checkout is an install. In an install, when the "
+            "cause is in the project (its checks, environment, conventions, tooling or local "
+            "config), write `SCOPE: project` and give the fix as a `## Local change`.",
             "When a shipped agent or tool is wrong for every project, write `SCOPE: factory` "
             "and give the fix as an `## Issue`.",
+        )
+
+    def test_us2_4_scope_in_the_factory_repository(self):
+        self.assert_states(
+            "When the pin is missing, the main checkout is the factory's own repository.",
+            "There, whenever the same fix would help every install, write `SCOPE: factory` "
+            "and give the fix as an `## Issue`, even when the cause is in the repository's "
+            "checks, environment, conventions, tooling or local config.",
+            "Write `SCOPE: project` only for a cause that only this repository has, for "
+            "example its own checks script or its own local config.",
         )
 
     def test_us2_5_checks_script_fix_is_made_by_hand(self):

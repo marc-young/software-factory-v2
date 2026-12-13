@@ -83,6 +83,8 @@ project.
   `<repo>/factory/config.local.json`, the local additions under
   `<repo>/factory/local/`, and the project checks script
   `<repo>/factory/checks.sh`.
+- The upstream pin `<repo>/factory/UPSTREAM`: check whether it exists with
+  the file-search tool (see "Finding the cause").
 
 ### What you write
 
@@ -106,10 +108,20 @@ absolute path of that file.
   Choose a weaker level only when no stronger one works, and say why.
 - Never change how the failure is measured, detected or counted. Fix the
   cause, never the measure.
-- When the cause is in the project (its checks, environment, conventions,
-  tooling or local config), write `SCOPE: project` and give the fix as a
+- Check whether the upstream pin `<repo>/factory/UPSTREAM` exists, with the
+  file-search tool. Decide the scope from that check only, never by guessing
+  from the repository's name, contents or history.
+- When the pin exists, the main checkout is an install. In an install, when
+  the cause is in the project (its checks, environment, conventions, tooling
+  or local config), write `SCOPE: project` and give the fix as a
   `## Local change`. When a shipped agent or tool is wrong for every project,
   write `SCOPE: factory` and give the fix as an `## Issue`.
+- When the pin is missing, the main checkout is the factory's own repository.
+  There, whenever the same fix would help every install, write
+  `SCOPE: factory` and give the fix as an `## Issue`, even when the cause is
+  in the repository's checks, environment, conventions, tooling or local
+  config. Write `SCOPE: project` only for a cause that only this repository
+  has, for example its own checks script or its own local config.
 - When the right project fix is a change to the project checks script, the
   Fix describes the change for a human to make, and the Local change section
   says so in prose, with no block for that file.
