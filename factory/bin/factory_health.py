@@ -3,12 +3,13 @@
 Health reads the agent-run logs and round files of the last `window` jobs that
 have an agent-run log, counts runs and failures per (who, kind), and prints a
 PATTERN line for each row with at least `min_count` failures in at least
-`min_jobs` jobs, or HEALTH: OK. A row whose pattern has a merged fix (a merged
-job whose issue body holds the pattern's marker) counts only the activity that
-started after that fix job ended; --all ignores fixes. Plain health and --json
-read files and, for the `reverts` kind, the local origin/<base_branch> git
-history (only when a merged window job has a PR; no fetch): never the forge or
-the host's run records. Health writes nothing.
+`min_jobs` jobs (never a `usage-limit` row), or HEALTH: OK. A row whose
+pattern has a merged fix (a merged job whose issue body holds the pattern's
+marker) counts only the activity that started after that fix job ended; --all
+ignores fixes. Plain health and --json read files and, for the `reverts` kind,
+the local origin/<base_branch> git history (only when a merged window job has
+a PR; no fetch): never the forge or the host's run records. Health writes
+nothing.
 
 --diagnose (User Story 2) prints, for each flagged row, a `DIAGNOSE <name>
 <path>` line and the diagnostician's prompt line, or one `SKIP` line when the
@@ -55,8 +56,10 @@ GATES = ("PASS", "FAIL")
 NO_BUILDER = "builder/?"
 ESCAPE_WHO = "job/-"
 # The kinds of 019 US1.4, in its order; the dashboard's pattern-kinds block must equal it.
-KINDS = ("no-result", "abnormal-end", "verdict-mismatch", "denials", "tool-errors",
-         "looked-at-nothing", "loop", "gate-fail", "escapes", "reverts")
+KINDS = ("no-result", "abnormal-end", "usage-limit", "verdict-mismatch", "denials",
+         "tool-errors", "looked-at-nothing", "loop", "gate-fail", "escapes", "reverts")
+# A kind that is counted but never flagged (019 US1.1).
+UNFLAGGED = ("usage-limit",)
 REVERT_LINE = re.compile(r"This reverts commit ([0-9a-fA-F]{7,40})(?![0-9a-fA-F])")
 MERGE_SUBJECT = re.compile(r"Merge pull request #(\d+) from [^/\s]+/(\S+)")
 SQUASH_SUBJECT = re.compile(r"\(#(\d+)\)$")
@@ -205,7 +208,10 @@ def job_events(job_dir, rows, adapter, loop_threshold):
         required = row.get("required_file")
         if required is not None:
             add(who, "no-result", row.get("file_first_try") is not True, start)
-        add(who, "abnormal-end", row.get("end_kind") != "handback", start)
+        end = row.get("end_kind")
+        if end != "limit":
+            add(who, "abnormal-end", end != "handback", start)
+        add(who, "usage-limit", end == "limit", start)
         reply = row.get("reply_verdict")
         if reply in VERDICTS and isinstance(required, str):
             saved = factory_ledger.saved_verdict(job_dir / required)
@@ -402,7 +408,8 @@ def health_rows(events, fixes, limits):
             "failures": failures,
             "rate": round(failures / len(items), 3),
             "jobs": jobs,
-            "flagged": failures >= limits["min_count"] and len(jobs) >= limits["min_jobs"],
+            "flagged": kind not in UNFLAGGED and failures >= limits["min_count"]
+                       and len(jobs) >= limits["min_jobs"],
             "fixed_at": fix.ended_at if fix is not None else None,
             "fix_job": fix.job if fix is not None else None,
         })

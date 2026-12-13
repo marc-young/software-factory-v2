@@ -150,7 +150,9 @@ and clean, and a temporary job folder; sync, then read `runs/`.
    loop, or the latest builder run of a round whose gate record says
    `GATE: FAIL`),
    **Then** the sync writes `runs/<run id>.json`. A clean run, an earlier
-   builder run of a failed round that is otherwise clean, and a run with
+   builder run of a failed round that is otherwise clean, a run whose end is
+   `limit` and that fails no other per-run kind and is not charged with a
+   failed gate round (`usage-limit` saves no copy), and a run with
    `finished: false` get none.
 2. **Given** a saved copy, **Then** it holds only the listed keys: no full tool
    output, and text past its limit cut with ` [cut]`.
@@ -332,7 +334,9 @@ then read `job.json`.
   looked-at-nothing, loop, or being the builder row charged with a
   `GATE: FAIL` round), decided exactly as health decides them (loop with the
   threshold of FR-024), and that has no file yet at
-  `runs/<run id>.json`. `escapes` saves nothing; a row whose record is gone
+  `runs/<run id>.json`. `escapes` and `usage-limit` save nothing, so a run
+  whose end is `limit`, that fails no other per-run kind and is not charged
+  with a `GATE: FAIL` round gets no copy; a row whose record is gone
   from the log saves nothing and adds no note.
 - **FR-014**: A run copy MUST be UTF-8 JSON with a 2-space indent and LF line
   endings, with exactly the top-level keys `id`, `agent`, `start`, `end`,

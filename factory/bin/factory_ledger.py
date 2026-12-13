@@ -3216,14 +3216,14 @@ def latest_row(rows):
 
 
 def fails_a_kind(job_dir, row, loop_threshold):
-    """Whether the row fails a per-run kind of 019 US1.4 other than gate-fail.
+    """Whether the row fails a per-run kind of 019 US1.4 other than gate-fail and usage-limit.
 
     loop_threshold is None when no row counts as failing loop.
     """
     required = row.get("required_file")
     if required is not None and row.get("file_first_try") is not True:
         return True
-    if row.get("end_kind") != "handback":
+    if row.get("end_kind") not in ("handback", "limit"):
         return True
     reply = row.get("reply_verdict")
     if reply in VERDICTS.values() and isinstance(required, str):
