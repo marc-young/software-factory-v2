@@ -215,6 +215,14 @@ class ApproverTest(unittest.TestCase):
             "they add to an escalation list but never remove from it",
         )
 
+    def test_us1_9_new_tool_allowance_escalates(self):
+        self.assert_in_order(
+            "ESCALATE when the final round's gate record has an `allowed:` line that ends "
+            "`(entries for the new tools <paths>)`",
+            "`## For the human` names each new tool and its entries, and asks the human "
+            "to confirm that the factory may run them.",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

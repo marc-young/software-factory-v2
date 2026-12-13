@@ -64,3 +64,8 @@ and whether the entries must keep a fixed order.
 - An adapter without the declaration gives no allowance, and a hit that says
   so; the neutral fixture adapter has none.
 - A branch that removes or renames a tool still needs a human, as before.
+- The Approver escalates every PR whose final-round gate record has the
+  new-tool `allowed:` line (015 scenario 9), so a new tool's run permission
+  never merges without a human. The rule is in the shipped approver
+  definition, not a local addition, because every project that ships the
+  allowance needs it, and `factory/local/` is factory-owned.

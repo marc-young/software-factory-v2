@@ -145,6 +145,14 @@ measures itself. The judges are:
 Ledger) and says that the change alters how the factory judges or measures
 itself.
 
+### A new tool's allowlist entries
+
+ESCALATE when the final round's gate record has an `allowed:` line that ends
+`(entries for the new tools <paths>)`: the Gate let the branch append
+permission allowlist entries for the tools it adds. `## For the human` names
+each new tool and its entries, and asks the human to confirm that the factory
+may run them.
+
 ### Product and business decisions
 
 ESCALATE when a spec Assumption is really a product or business decision:

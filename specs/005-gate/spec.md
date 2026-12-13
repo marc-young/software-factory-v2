@@ -236,7 +236,8 @@ and the hit.
    any other hits, and the Summary has
    `- <file> only adds the allowlist entries for the new tools <paths>.`
    Entries and paths are each in backticks, separated by `, `. The merge-time
-   run applies it too.
+   run applies it too. The Approver escalates a PR whose final-round record
+   has that line (015 scenario 9).
 2. **Given** the allowed list, **Then** the Gate derived it itself: every
    template in the adapter's `render.permissions_tool_entries` (a non-empty
    list of distinct strings, each holding `{path}` exactly once), with

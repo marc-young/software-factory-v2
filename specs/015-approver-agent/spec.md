@@ -70,6 +70,10 @@ touch each escalation category. Check the first line of the decision and its
    mechanism with its path), asking the human to pick one.
 8. **Given** project additions to the escalation list, **Then** they add to
    the list. Nothing can remove an item from it.
+9. **Given** a final-round gate record with an `allowed:` line that ends
+   `(entries for the new tools <paths>)` (005 US7), **Then** `ESCALATE`, and
+   `## For the human` names each new tool and its entries and asks the human
+   to confirm that the factory may run them.
 
 ## Requirements *(mandatory)*
 
@@ -91,5 +95,7 @@ touch each escalation category. Check the first line of the decision and its
 
 - **SC-001**: No change to the factory's judges or measurement merges without
   a human, except a clean update from upstream (scenario 6).
+- **SC-003**: No new tool's allowlist entries merge without a human
+  (scenario 9).
 - **SC-002**: Escalations carry a specific question. "Please review" alone is
   not a decision.
