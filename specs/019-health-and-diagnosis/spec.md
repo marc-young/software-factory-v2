@@ -101,10 +101,19 @@ The prompt holds only tool output, never issue text.
    tool, at the strongest level that works (tool or gate, then interface, then
    config or routing, then prompt). It never changes how the failure is
    measured.
-4. **Given** the cause is in the project (its checks, environment,
-   conventions, tooling, local config), **Then** `SCOPE: project`, with the fix
-   as a local change. **Given** a shipped agent or tool is wrong for every
-   project, **Then** `SCOPE: factory`, with the fix as an issue.
+4. **Given** its scope, **Then** it checks whether the upstream pin
+   `factory/UPSTREAM` exists in the main checkout, with the file-search tool,
+   and decides from that check only, never by guessing. **Given** the pin
+   exists (an install) and the cause is in the project (its checks,
+   environment, conventions, tooling, local config), **Then**
+   `SCOPE: project`, with the fix as a local change; **given** an install and
+   a shipped agent or tool that is wrong for every project, **Then**
+   `SCOPE: factory`, with the fix as an issue. **Given** the pin is missing
+   (the factory's own repository) and the same fix would help every install,
+   **Then** `SCOPE: factory`, with the fix as an issue, even when the cause is
+   in the repository's checks, environment, conventions, tooling or local
+   config; `SCOPE: project` only for a cause that only this repository has,
+   such as its own checks script or its own local config.
 5. **Given** the right project fix is a change to the project checks script,
    **Then** the fix is described for a human to make, and the local-change
    section says so in prose, with no block for that file.
