@@ -45,6 +45,7 @@
     "host_folder": ".claude",
     "permissions_path": "settings.json",
     "permissions_source": "settings.json",
+    "permissions_tool_entries": ["Bash(python3 -B {path}:*)", "Bash(python -B {path}:*)"],
     "agent_path": "agents/{name}.md",
     "entry_point_path": "skills/{name}/SKILL.md",
     "agent_metadata": {"name": "name", "description": "description", "tools": "tools", "model": "model", "hooks": "hooks"},

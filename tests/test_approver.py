@@ -10,6 +10,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import re
 import unittest
 from pathlib import Path
 
@@ -18,6 +19,7 @@ BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
 import factory_contract
+import factory_gate
 import factory_render
 
 DEFINITION = factory_render.DEFINITIONS_DIR / "approver.md"
@@ -214,6 +216,31 @@ class ApproverTest(unittest.TestCase):
         self.assert_states(
             "they add to an escalation list but never remove from it",
         )
+
+    def test_us1_9_new_tool_allowance_escalates(self):
+        self.assert_in_order(
+            "ESCALATE when the final round's gate record has an `allowed:` line that ends "
+            "`(entries for the new tools <paths>)`",
+            "`## For the human` names each new tool and its entries, and asks the human "
+            "to confirm that the factory may run them.",
+        )
+
+    def test_us1_9_the_rule_matches_the_gates_allowed_line(self):
+        rule = re.search(r"has an `(\w+:)` line that ends `([^`]*<paths>[^`]*)`", self.text)
+        self.assertIsNotNone(rule, "the approver states no new-tool allowed: rule")
+        word, ending = rule.groups()
+        tools = ["factory/bin/factory_a.py", "factory/bin/factory_b.py"]
+        paths = factory_gate.quoted_list(tools)
+        new_tool = factory_gate.Allowance(".perms.json", ["x a", "x b"], None, None, tools)
+        update = factory_gate.Allowance(".perms.json", ["x a"], "abc1234", None)
+        for allowance, escalates in ((new_tool, True), (update, False)):
+            record = factory_gate.record_text("PASS", "0" * 40, 0, 1.0, [], "",
+                                              allowance=allowance)
+            line = record.split("## Protected paths\n", 1)[1].splitlines()[0]
+            with self.subTest(escalates=escalates):
+                self.assertTrue(line.startswith(word), line)
+                self.assertEqual(line.endswith(ending.replace("<paths>", paths)),
+                                 escalates, line)
 
 
 if __name__ == "__main__":

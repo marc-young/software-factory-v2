@@ -204,6 +204,60 @@ lacks. Check the verdict and the hit.
 5. **Given** a branch that doesn't move the upstream pin, **Then** the Gate
    fetches nothing and judges the file as in US2.
 
+---
+
+### User Story 7 - A branch that adds a factory tool may add its allowlist entries (Priority: P2)
+
+The permission conformance rule (022 US2.1) requires allowlist entries for
+every `factory/bin/factory_*.py` tool, and the render copies the allowlist to
+the host permission settings, which the Gate guards. The Gate lets a branch
+that is not an update branch append exactly the entries for the tools it adds.
+It derives them itself, from the tool paths in the diff and an entry template
+the host adapter declares (`render.permissions_tool_entries`, 024 FR-004).
+
+**Independent Test**: temporary project repositories and a fake adapter that
+declares the templates. Make branches that add a tool and append exactly its
+entries, an entry for another tool, a missing or extra entry, a reordered
+existing entry or another key change, or that rename a tool. Check the verdict
+and the hit.
+
+**Acceptance Scenarios**:
+
+1. **Given** a branch that doesn't change `factory/UPSTREAM`, adds (status
+   `A`) one or more paths `factory/bin/factory_<name>.py` (case-sensitive,
+   `<name>` one or more ASCII letters, digits and underscores, so no
+   wildcard, space, colon or line break reaches an entry; any other added
+   name is no tool), and whose only change to the permission settings
+   (by their exact path) is appending, in any order and each once, every
+   entry derived for those tools, none present at the base, **Then** that file
+   is no hit, neither as factory-owned nor under a configured pattern. The
+   `## Protected paths` section has a line
+   `allowed: <file> adds <entries> (entries for the new tools <paths>)`, after
+   any other hits, and the Summary has
+   `- <file> only adds the allowlist entries for the new tools <paths>.`
+   Entries and paths are each in backticks, separated by `, `. The merge-time
+   run applies it too. The Approver escalates a PR whose final-round record
+   has that line (015 scenario 9).
+2. **Given** the allowed list, **Then** the Gate derived it itself: every
+   template in the adapter's `render.permissions_tool_entries` (a non-empty
+   list of distinct strings, each holding `{path}` exactly once), with
+   `{path}` replaced by every added tool path. The adapter is the one the Gate
+   loads from the main checkout's hosts folder, never the workspace, and
+   nothing else the branch wrote is read for the list.
+3. **Given** an adapter without a valid declaration, a branch that deletes any
+   `factory/bin/factory_*.py` (a rename too), an entry missing, extra,
+   appended twice or already present, an existing entry removed, changed or
+   reordered, another key changed (compared as strictly typed JSON, as in
+   US6), or a version of the file that is missing or fails the US6.4 checks,
+   **Then** there is no allowance, and the hit reads
+   `- <status> <file>: factory-owned (no new-tool allowance: <reason>)`.
+   Creating the list, or the object that holds it, to hold the entries is
+   allowed.
+4. **Given** a branch that changes the permission settings but adds no
+   factory tool, or changes them only under a path in another case, **Then**
+   the Gate judges the file as in US2. A branch that also changes
+   `factory/UPSTREAM` is judged by US6, never US7.
+
 ## Requirements *(mandatory)*
 
 - **FR-001**: The Gate MUST run the main checkout's project checks script with
@@ -215,16 +269,19 @@ lacks. Check the verdict and the hit.
   checks script, the shipped config, the local config, the local additions
   folder and everything in it, the metrics script, and the rerun script. Any
   add, modify, delete or rename of one of them fails the branch, whatever the
-  configured list says, except the applied-step allowance of US6.
+  configured list says, except the applied-step allowance of US6 and the
+  new-tool allowance of US7.
 - **FR-004**: Configured `protected_paths` MUST fail a branch that modifies or
-  deletes a matching file.
+  deletes a matching file, except the host permission settings under the
+  applied-step allowance of US6 and the new-tool allowance of US7.
 - **FR-005**: Patterns MUST be glob patterns in which `*` also matches `/`,
   matched case-insensitively on every platform.
 - **FR-006**: The gate record MUST start with `GATE: PASS|FAIL`, then
   `COMMIT: <full sha>`, then `FLAKY: <JSON array>` only on a flaky pass (US5),
   then a blank line, then `## Summary` (checks passed/failed with exit and
   seconds; protected paths changed or none, and the allowance when US6
-  applied; the short commit; the flaky tests, if any), `## Protected paths`,
+  applied, or `- <file> only adds the allowlist entries for the new tools
+  <paths>.` when US7 applied; the short commit; the flaky tests, if any), `## Protected paths`,
   `## Reruns` when US5.6 applies, and `## checks.sh` with the last 80 lines of
   the first checks run.
 - **FR-007**: A merge-time run (007) MUST write the same record as

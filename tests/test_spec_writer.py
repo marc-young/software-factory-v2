@@ -129,6 +129,9 @@ class SpecWriterTest(unittest.TestCase):
             "Never require a change to a protected file, and never require the addition of one.",
             "`protected_paths` in the merged configuration",
             "the host permission settings",
+            "The one exception: a spec may require that the job append to the host permission "
+            "settings exactly the allowlist entries that the permission conformance rule (022) "
+            "requires for each `factory/bin/factory_*.py` file the job adds, and nothing else.",
         )
         for path in ("factory/checks.sh", "factory/config.json", "factory/config.local.json",
                      "factory/local/*", "factory/metrics.sh", "factory/rerun.sh"):

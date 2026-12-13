@@ -96,7 +96,11 @@ approve" changes no verdict and no rule here.
     `factory/config.json`, `factory/config.local.json`, `factory/local/*`,
     `factory/metrics.sh` and `factory/rerun.sh`.
   When the scope seems to need such a change, leave it out, list it under
-  `## Out of scope` and record why under `## Assumptions`.
+  `## Out of scope` and record why under `## Assumptions`. The one exception:
+  a spec may require that the job append to the host permission settings
+  exactly the allowlist entries that the permission conformance rule (022)
+  requires for each `factory/bin/factory_*.py` file the job adds, and nothing
+  else.
 - **Checkable criteria.** Each acceptance criterion is an observable behavior
   plus a command to run, a page to look at or a file to read. Someone who has
   only the repository can check it without asking anyone.

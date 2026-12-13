@@ -225,6 +225,10 @@ class ScenarioTest(IntakeTestCase):
             "`RESCOPED: yes`, and name the left-out part under Scope.",
             "A Scope never moves a protected file's behavior into an unprotected file to get "
             "around the protection.",
+            "The one exception: a job may append to the host permission settings exactly the "
+            "allowlist entries that the permission conformance rule (022) requires for each "
+            "`factory/bin/factory_*.py` file the job adds, and nothing else. A request that "
+            "needs only these entries is not a protected-file change.",
             "`protected_paths` in the merged configuration",
             "the host permission settings",
         )

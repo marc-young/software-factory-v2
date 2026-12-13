@@ -242,6 +242,12 @@ mapping and the price rows name host models.
     the host keeps a project's run records: its subagent transcripts and, as
     `sessions`, its main-session transcripts (US2.9);
   - its host notes for each role.
+
+  An adapter with H11 MAY also declare `render.permissions_tool_entries`: the
+  allowlist entries one `factory/bin/factory_*.py` tool needs, as a non-empty
+  list of distinct strings, each holding `{path}` exactly once, which stands
+  for the tool's path. The Gate's new-tool allowance (005 US7) and the
+  permission conformance test read it; without it, US7 never applies.
 - **FR-005**: Rendering MUST be deterministic: the same definitions, the same
   configuration and the same adapter give byte-identical files. Rendered files
   MUST state that they are generated and from which source, in a form the host

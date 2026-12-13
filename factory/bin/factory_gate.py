@@ -1,4 +1,4 @@
-"""The Gate: the project checks decide the round (spec 005 User Stories 1, 2, 4, 5 and 6).
+"""The Gate: the project checks decide the round (spec 005 User Stories 1, 2, 4, 5, 6 and 7).
 
 The Gate runs the main checkout's factory/checks.sh, never the workspace's
 copy, with the job's workspace as the working directory: started with the
@@ -72,6 +72,31 @@ When it was considered and doesn't apply, every failure (git, fetch, decode,
 JSON or the change itself) is a reason, never an error, and the hit reads
 - <status> <file>: factory-owned (no applied-step allowance: <reason>).
 
+The new-tool allowance (User Story 7): a branch that is not an update branch
+may append to the permission settings exactly the allowlist entries for the
+factory/bin/factory_<name>.py files it adds. It is considered only when the
+branch changes the permission settings by their exact path, doesn't change
+factory/UPSTREAM, and adds (status A) at least one path matching
+factory/bin/factory_<name>.py, case-sensitive, where <name> is one or more
+ASCII letters, digits and underscores (so no wildcard, space, colon or line
+break reaches an entry or the record); otherwise the file is judged as above. The Gate derives the allowed entries
+itself: every template in the loaded adapter's render.permissions_tool_entries
+(a non-empty list of distinct strings, each with {path} exactly once), with
+{path} replaced by every added tool path. The adapter is the one loaded from
+the hosts folder, never the workspace, and nothing else the branch wrote is
+read for the list. A branch that deletes any factory/bin/factory_*.py
+(a rename too) gets no allowance. Both versions of the file must pass the US6
+checks, HEAD's list must be the base's list with every derived entry
+appended, in any order, each once and none already present, and everything
+else must be equal as strictly typed JSON, as in US6. Then the file is no
+hit, and the record says so:
+
+    ## Summary:         - <file> only adds the allowlist entries for the new tools `<p>`.
+    ## Protected paths: allowed: <file> adds `<a>`, `<b>` (entries for the new tools `<p>`)
+
+When it was considered and doesn't apply, the hit reads
+- <status> <file>: factory-owned (no new-tool allowance: <reason>).
+
 The verdict is PASS only when no protected path changed and the checks exit
 0 or every test they named passed on a rerun (a flaky pass).
 
@@ -92,13 +117,14 @@ overwriting both when the Gate runs again:
     - Protected paths changed: <path> (factory-owned), <path> (pattern <p>)
       ..., or none
     - <file> only adds upstream's applied steps (upstream <short>). (US6 only)
+    - <file> only adds the allowlist entries for the new tools <paths>. (US7 only)
     - the short commit
     - Flaky tests: <t1>, <t2> (passed after <n> rerun attempt(s)). (flaky only)
 
     ## Protected paths
     - <status letter> <path>: factory-owned
     - <status letter> <path>: matches protected pattern <first pattern matched>
-    allowed: <file> adds ... (US6, after any hits)
+    allowed: <file> adds ... (US6 or US7, after any hits)
     (or None.)
 
     ## Reruns (when the Gate reran, or skipped over 20 named tests)
@@ -185,6 +211,14 @@ FIRST_FAILURE = 200
 # updater's (allowance_names).
 UPSTREAM_BRANCH = "main"
 FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
+# 005 US7: the new-tool allowance's tool paths (case-sensitive; a name of letters,
+# digits and underscores only, so no wildcard, space or line break reaches an
+# entry), any deleted factory tool, and the adapter's entry templates, each
+# holding the tool path's placeholder exactly once.
+NEW_TOOL = re.compile(r"factory/bin/factory_[A-Za-z0-9_]+\.py")
+ANY_TOOL = re.compile(r"factory/bin/factory_[^/]*\.py")
+TOOL_ENTRIES = "permissions_tool_entries"
+TOOL_PLACEHOLDER = "{path}"
 
 
 class GateError(Exception):
@@ -332,7 +366,8 @@ def branch_changes(workspace, base):
 
 # ---- the applied-step allowance (US6) ----------------------------------------------
 
-Allowance = namedtuple("Allowance", "path entries short reason")
+# tools is None for US6 and the added tool paths for US7 (new_tool_allowance).
+Allowance = namedtuple("Allowance", "path entries short reason tools", defaults=(None,))
 
 
 class NoAllowance(Exception):
@@ -476,8 +511,12 @@ def without_allow(settings, keep_empty):
     return result
 
 
-def appended_entries(path, old, new, allowed):
-    """The entries new appends to old, each one allowed (US6.1, US6.3)."""
+def appended_entries(path, old, new, allowed,
+                     unlisted="which upstream's applied steps don't list"):
+    """The entries new appends to old, each one allowed (US6.1, US6.3, US7).
+
+    unlisted ends the reason for an appended entry that allowed lacks.
+    """
     old_allow = old.get("permissions", {}).get("allow", [])
     new_allow = new.get("permissions", {}).get("allow", [])
     for i, value in enumerate(old_allow):
@@ -497,8 +536,7 @@ def appended_entries(path, old, new, allowed):
         if contains(appended[:i], value):
             raise NoAllowance(f"{path} adds {entry_text(value)} twice")
         if not isinstance(value, str) or value not in allowed:
-            raise NoAllowance(f"{path} adds {entry_text(value)}, which upstream's applied "
-                              f"steps don't list")
+            raise NoAllowance(f"{path} adds {entry_text(value)}, {unlisted}")
     changed = difference(without_allow(old, True),
                          without_allow(new, "permissions" in old), "")
     if changed is not None:
@@ -570,6 +608,58 @@ def update_allowance(workspace, merge_base, head, changes, permissions, config):
     except RecursionError:
         return Allowance(permissions, None, None, f"{permissions} is nested too deeply")
     return Allowance(permissions, entries, short, None)
+
+
+# ---- the new-tool allowance (US7) --------------------------------------------------
+
+def tool_templates(adapter):
+    """The adapter's render.permissions_tool_entries, checked; raise NoAllowance otherwise."""
+    render = adapter.declarations.get("render")
+    templates = render.get(TOOL_ENTRIES) if isinstance(render, dict) else None
+    if (not isinstance(templates, list) or not templates
+            or not all(isinstance(t, str) and t.count(TOOL_PLACEHOLDER) == 1 for t in templates)
+            or len(set(templates)) != len(templates)):
+        raise NoAllowance(f"host adapter {adapter.name} has no valid render.{TOOL_ENTRIES}")
+    return templates
+
+
+def tool_entries(workspace, merge_base, head, changes, permissions, adapter, tools):
+    """The entries the branch appends for its new tools; raise NoAllowance otherwise."""
+    templates = tool_templates(adapter)
+    for status, path in changes:
+        if status == "D" and ANY_TOOL.fullmatch(path):
+            raise NoAllowance(f"the branch deletes the factory tool {path}")
+    derived = [template.replace(TOOL_PLACEHOLDER, tool) for tool in tools
+               for template in templates]
+    update = allowance_names()
+    before = settings_at(workspace, merge_base, permissions, "the merge base", update)
+    after = settings_at(workspace, head, permissions, "HEAD", update)
+    appended = appended_entries(permissions, before, after, derived,
+                                "which is not an entry for a new tool")
+    for entry in derived:
+        if entry not in appended:
+            raise NoAllowance(f"{permissions} does not add {entry_text(entry)}")
+    return appended
+
+
+def new_tool_allowance(workspace, merge_base, head, changes, permissions, adapter):
+    """The US7 allowance for the permission settings, or None when it isn't considered.
+
+    It is considered only when the branch changes the permission settings by
+    their exact path, doesn't change the pin and adds a factory tool. Any
+    failure is a reason, never an exception (fail closed).
+    """
+    paths = [path for _, path in changes]
+    tools = [path for status, path in changes if status == "A" and NEW_TOOL.fullmatch(path)]
+    if permissions not in paths or allowance_names().PIN in paths or not tools:
+        return None
+    try:
+        entries = tool_entries(workspace, merge_base, head, changes, permissions, adapter, tools)
+    except NoAllowance as e:
+        return Allowance(permissions, None, None, one_line(str(e)), tools)
+    except RecursionError:
+        return Allowance(permissions, None, None, f"{permissions} is nested too deeply", tools)
+    return Allowance(permissions, entries, None, None, tools)
 
 
 # ---- the checks --------------------------------------------------------------------
@@ -766,17 +856,24 @@ def fence(lines):
 
 
 def hit_line(status, path, pattern, allowance=None):
-    """A hit's line; a factory-owned hit refused the US6 allowance names the reason."""
+    """A hit's line; a factory-owned hit refused the US6 or US7 allowance names the reason."""
     if pattern is None:
         if allowance is not None and allowance.reason is not None and path == allowance.path:
-            return (f"- {status} {path}: factory-owned (no applied-step allowance: "
-                    f"{allowance.reason})")
+            kind = "applied-step" if allowance.tools is None else "new-tool"
+            return f"- {status} {path}: factory-owned (no {kind} allowance: {allowance.reason})"
         return f"- {status} {path}: factory-owned"
     return f"- {status} {path}: matches protected pattern {pattern}"
 
 
+def quoted_list(values):
+    return ", ".join(f"`{value}`" for value in values)
+
+
 def allowed_line(allowance):
-    entries = ", ".join(f"`{entry}`" for entry in allowance.entries)
+    entries = quoted_list(allowance.entries)
+    if allowance.tools is not None:
+        return (f"allowed: {allowance.path} adds {entries} "
+                f"(entries for the new tools {quoted_list(allowance.tools)})")
     return (f"allowed: {allowance.path} adds {entries} "
             f"(applied steps from upstream {allowance.short})")
 
@@ -790,7 +887,7 @@ def record_text(verdict, head, code, seconds, hits, output, flaky=None, reruns=N
     """The record. flaky is (tests, attempts) on a flaky pass; reruns the ## Reruns lines.
 
     synced is the merge-time run's ## Summary line about the sync, else None.
-    allowance is the US6 Allowance when it was considered, else None.
+    allowance is the US6 or US7 Allowance when it was considered, else None.
     """
     allowed = allowance is not None and allowance.reason is None
     passed = "passed" if code == 0 else "failed"
@@ -806,7 +903,10 @@ def record_text(verdict, head, code, seconds, hits, output, flaky=None, reruns=N
         f"- Checks {passed}: exit {code} after {seconds:.1f} seconds.",
         f"- Protected paths changed: {changed}.",
     ]
-    if allowed:
+    if allowed and allowance.tools is not None:
+        lines.append(f"- {allowance.path} only adds the allowlist entries for the new tools "
+                     f"{quoted_list(allowance.tools)}.")
+    elif allowed:
         lines.append(f"- {allowance.path} only adds upstream's applied steps "
                      f"(upstream {allowance.short}).")
     lines += [
@@ -879,6 +979,9 @@ def decide(caller, jobs_dir, job, config, hosts_dir, project_root, env):
     head, merge_base, changes = branch_changes(workspace, base)
     hits = protected_hits(changes, permissions, config["protected_paths"])
     allowance = update_allowance(workspace, merge_base, head, changes, permissions, config)
+    if allowance is None:
+        allowance = new_tool_allowance(workspace, merge_base, head, changes, permissions,
+                                       adapter)
     if allowance is not None and allowance.reason is None:
         hits = [hit for hit in hits if hit[1] != permissions]
     code, seconds, output, named = run_checks(shell, script, workspace, checks_environment)

@@ -250,7 +250,11 @@ class BuilderTest(unittest.TestCase):
             "Never modify, delete or add a protected file.",
             "`protected_paths` in the merged configuration",
             "the host permission settings",
-            "The one exception is what an update issue's conflict resolution needs",
+            "There are two exceptions. The first is what an update issue's conflict "
+            "resolution needs",
+            "The second: a job may append to the host permission settings exactly the "
+            "allowlist entries that the permission conformance rule (022) requires for each "
+            "`factory/bin/factory_*.py` file the job adds, and nothing else.",
         )
         for path in ("factory/checks.sh", "factory/config.json", "factory/config.local.json",
                      "factory/local/*", "factory/metrics.sh", "factory/rerun.sh"):
