@@ -4,7 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 010
-**Governs**: `factory/agents/reviewer-code.md`, `factory/agents/reviewer-security.md`, `factory/agents/reviewer-ui.md`, `factory/agents/reviewer-ux.md`
+**Governs**: `factory/agents/reviewer-code.md`, `factory/agents/reviewer-security.md`, `factory/agents/reviewer-ui.md`, `factory/agents/reviewer-ux.md`, `factory/bin/factory_browse.py`
 
 ## Overview
 
@@ -94,14 +94,17 @@ suite, which already passed.
    dev server from the agent guide on its port. It starts every server as a
    background task the host tracks (H12, 024), holding only the server command (never with `&`,
    `nohup`, subshells or chained commands), checks in a separate call that the
-   port answers, and looks at the page with the browser CLI in its own session.
+   port answers, and looks at the page only through the factory's browser tool
+   (US5), run from the main checkout as the Ledger is, never calling a browser
+   program itself. It closes its session with the tool's `close` command.
 2. **Given** no dev server is documented, **Then** it tries the project's other
    documented way to view the change, then a static file server for the changed
    HTML. A missing dev server is never by itself a reason to skip looking.
 3. **Given** it could not look at a change that shows up on a page, **Then** it
    writes `LOOKED AT: nothing (<reason>)`, and its verdict **must** be CHANGES,
    with a finding that says what the builder or project must provide so a
-   reviewer can look.
+   reviewer can look. A failure line from the browser tool (US5) counts as not
+   being able to look.
 4. **Given** no user-facing change, **Then** it may PASS with
    `LOOKED AT: nothing (no page change)`.
 5. **UX** checks: the flow keeps the spec's promise with no dead ends;
@@ -115,6 +118,63 @@ suite, which already passed.
    width; readable contrast.
 7. **Given** either lens, **Then** it never signs in or submits forms, because
    the dev server may talk to real services.
+
+---
+
+### User Story 5 - The browser tool keeps the lenses on their own session and port (Priority: P1)
+
+The UX and UI lenses look at pages through one factory tool,
+`python3 -B factory/bin/factory_browse.py <job id> <lens> <command> [<args>]`,
+which builds the session name and the URL itself, so 010 FR-008 holds in code.
+
+**Independent Test**: run the tool with a fake command runner, temporary
+config files and a temporary temp root; no test starts a browser.
+
+**Acceptance Scenarios**:
+
+1. **Given** a job id matching `^[0-9]{3}-[a-z0-9]+(-[a-z0-9]+)*$` and the lens
+   `ui` or `ux`, **Then** the session is `<job id>-reviewer-<lens>` and the
+   port is `ports.base + ports.step * <job number>` plus the reviewer's offset
+   (025 FR-004), from the merged configuration. Every backend call is
+   `[<backend>, "--session", <session>, ...]`, an argument list with no shell.
+   The backend is the module constant `agent-browser`; there is no setting for
+   it.
+2. **Given** a command, **Then** the tool makes these backend calls and prints
+   on success:
+   - `open <path> <width> <height>`: `set viewport <width> <height>`, then
+     `open http://localhost:<port><path>`; prints
+     `OPENED http://localhost:<port><path> <width>x<height>`. The path starts
+     with `/` and has no whitespace or control character; width and height are
+     integers from 100 to 4000.
+   - `wait <ms>`: `wait <ms>`, an integer from 1 to 60000; prints
+     `WAITED <ms>`.
+   - `screenshot <name>`: the name matches `^[A-Za-z0-9][A-Za-z0-9_-]*$`; the
+     tool creates `<system temp>/factory-browse/<session>/`, calls
+     `screenshot <that folder>/<name>.png` and prints the file's absolute path.
+   - `eval <expression>`: prints the backend's output unchanged.
+   - `click <selector>`: prints `CLICKED <selector>`.
+   - `close`: prints `CLOSED <session>`.
+   An expression or a selector is one non-empty argument that does not start
+   with `-`.
+3. **Given** a wrong argument count, a bad job id, lens, command, number,
+   path, name, expression or selector, or a missing or invalid configuration,
+   **Then** the tool exits 2 with one line on stderr and makes no backend call.
+4. **Given** a backend that can't be run, **Then** it exits 1 with
+   `factory_browse: cannot run agent-browser: <reason>`. **Given** a backend
+   that exits non-zero, **Then** it exits 1 with
+   `factory_browse: agent-browser <command> failed: <detail>` (the first
+   non-empty of stderr, stdout or `exit <n>`, on one line). A failing
+   `set viewport` makes no `open` call. Every stderr line starts
+   `factory_browse: `.
+5. **Given** the tool's tests, **Then** the backend runs through one command
+   runner that they replace with a fake, as the forge client's tests do.
+   **Given** the default runner and a backend that resolves on `PATH` to a
+   batch file (a Windows npm shim, run through the command interpreter),
+   **Then** an argument holding any of `" & | < > ^ % !` or a line break is a
+   usage error (exit 2), refused before any backend call, so the interpreter
+   never acts on an argument.
+6. **Given** a failure line from the tool, **Then** the lens could not look:
+   `LOOKED AT: nothing (<reason>)` and CHANGES (US4.3).
 
 ## Requirements *(mandatory)*
 
@@ -136,7 +196,8 @@ suite, which already passed.
   exist: code conventions; security hot spots; the kinds of users; where the
   design tokens, theme and shared components live.
 - **FR-005**: No reviewer definition may mention the eval harness, so a
-  reviewer can't tell an eval from a job (023).
+  reviewer can't tell an eval from a job (023). The browser tool's command
+  form `eval <expression>` (US5) is no mention of the harness.
 - **FR-006**: The model tier is set per job by routing. The definition's tier
   is a fallback.
 

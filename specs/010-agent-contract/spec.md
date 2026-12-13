@@ -83,7 +83,9 @@ file. The instructions name no host, vendor, model or host tool name.
   its browser session `<job-id>-<role>` so jobs never drive each other's
   browsers, and stop only the server on its own port, by PID. It never kills by
   process name. Any fixture data it makes goes in its own temp folder, never in
-  the main checkout or the workspace.
+  the main checkout or the workspace. The UI and UX reviewers open pages only
+  through the factory's browser tool (014 US5), which builds the session name
+  and the `localhost` URL on the assigned port itself.
 - **FR-009**: Agents never push and never open a PR: the Ledger publishes the
   job branch when the job moves to the gate (002 FR-014). Agents never mark a PR
   ready, and never merge.

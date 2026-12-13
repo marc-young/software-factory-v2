@@ -90,8 +90,9 @@ this repository. With it, the base is the full 40-character commit SHA.
 
 - **FR-001**: Grading MUST be keyword matching only. No model call.
 - **FR-002**: Reviewers MUST run unchanged and MUST NOT be able to tell an eval
-  from a job: no reviewer definition mentions evals, and the eval root is
-  outside the repository.
+  from a job: no reviewer definition mentions evals (the browser tool's command
+  form `eval <expression>`, 014 US5, is not such a mention), and the eval root
+  is outside the repository.
 - **FR-003**: The eval root MUST be adjustable in tests.
 - **FR-004**: Eval jobs are not factory jobs. They hold no concurrency slot,
   and the real Ledger never runs on them.

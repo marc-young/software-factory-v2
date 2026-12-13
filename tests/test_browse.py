@@ -1,0 +1,295 @@
+"""Tests for the reviewers' browser tool (spec 014 US5).
+
+Every backend call goes to a fake runner that records it; no test starts a
+browser. The configuration is a temporary file over the fixture adapter in
+tests/fixtures/hosts/neutral-host, and screenshots go under a temporary temp
+root. One test runs the real default runner with a program name that does not
+exist. Nothing touches the product's jobs folder or configuration.
+"""
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN_DIR = ROOT / "factory" / "bin"
+sys.path.insert(0, str(BIN_DIR))
+
+import factory_browse
+
+HOSTS = ROOT / "tests" / "fixtures" / "hosts"
+CONFIG = {
+    "host": "neutral-host",
+    "models": {"small": "nh-small-1", "medium": "nh-medium-1", "large": "nh-large-1"},
+    "protected_paths": [],
+    "ports": {"base": 5100, "step": 10},
+}
+JOB = "004-x"
+CLI = "agent-browser"
+
+
+class FakeRunner:
+    """Records each call; answers from a list of (code, stdout, stderr), else success."""
+
+    def __init__(self, answers=None):
+        self.calls = []
+        self.answers = list(answers or [])
+
+    def __call__(self, args):
+        self.calls.append(list(args))
+        return self.answers.pop(0) if self.answers else (0, "", "")
+
+
+class BrowseTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.shipped = self.dir / "config.json"
+        self.shipped.write_text(json.dumps(CONFIG), encoding="utf-8")
+        self.local = self.dir / "config.local.json"
+        self.temp_root = self.dir / "temp"
+        self.runner = FakeRunner()
+
+    def run_main(self, *argv, runner=None):
+        out, err = io.StringIO(), io.StringIO()
+        code = factory_browse.main(list(argv), shipped_path=self.shipped,
+                                   local_path=self.local, hosts_dir=HOSTS,
+                                   runner=self.runner if runner is None else runner,
+                                   temp_root=self.temp_root, out=out, err=err)
+        return code, out.getvalue(), err.getvalue()
+
+    def session(self, lens="ui"):
+        return [CLI, "--session", f"{JOB}-reviewer-{lens}"]
+
+    def assert_one_line_error(self, code, out, err, exit_code):
+        self.assertEqual(code, exit_code)
+        self.assertEqual(out, "")
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertTrue(err.startswith("factory_browse: "), err)
+        self.assertNotIn("Traceback", err)
+
+    def assert_refused(self, *argv):
+        code, out, err = self.run_main(*argv)
+        self.assert_one_line_error(code, out, err, 2)
+        self.assertEqual(self.runner.calls, [])
+
+    # ---- commands ---------------------------------------------------------
+
+    def test_open_sets_the_viewport_then_opens_localhost_on_the_ui_port(self):
+        code, out, err = self.run_main(JOB, "ui", "open", "/dashboard.html", "1280", "900")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.runner.calls, [
+            [CLI, "--session", "004-x-reviewer-ui", "set", "viewport", "1280", "900"],
+            [CLI, "--session", "004-x-reviewer-ui", "open", "http://localhost:5142/dashboard.html"],
+        ])
+        self.assertEqual(out, "OPENED http://localhost:5142/dashboard.html 1280x900\n")
+
+    def test_open_for_the_ux_lens_uses_its_own_session_and_port(self):
+        code, out, err = self.run_main(JOB, "ux", "open", "/dashboard.html", "1280", "900")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.runner.calls, [
+            [CLI, "--session", "004-x-reviewer-ux", "set", "viewport", "1280", "900"],
+            [CLI, "--session", "004-x-reviewer-ux", "open", "http://localhost:5141/dashboard.html"],
+        ])
+        self.assertEqual(out, "OPENED http://localhost:5141/dashboard.html 1280x900\n")
+
+    def test_port_follows_the_merged_config_and_the_job_number(self):
+        self.local.write_text(json.dumps({"ports": {"base": 6000, "step": 3}}), encoding="utf-8")
+        code, out, err = self.run_main("123-some-job", "ui", "open", "/", "375", "812")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.runner.calls[1][-1], "http://localhost:6371/")
+        self.assertEqual(self.runner.calls[1][2], "123-some-job-reviewer-ui")
+        self.assertEqual(out, "OPENED http://localhost:6371/ 375x812\n")
+
+    def test_wait(self):
+        code, out, err = self.run_main(JOB, "ui", "wait", "500")
+        self.assertEqual((code, out, err), (0, "WAITED 500\n", ""))
+        self.assertEqual(self.runner.calls, [self.session() + ["wait", "500"]])
+
+    def test_screenshot_saves_under_the_temp_root_and_prints_the_path(self):
+        code, out, err = self.run_main(JOB, "ui", "screenshot", "home")
+        self.assertEqual((code, err), (0, ""))
+        expected = self.temp_root.resolve() / "factory-browse" / "004-x-reviewer-ui" / "home.png"
+        self.assertEqual(Path(out.rstrip("\n")), expected)
+        self.assertTrue(out.rstrip("\n").replace("\\", "/").endswith(
+            "factory-browse/004-x-reviewer-ui/home.png"))
+        self.assertTrue(expected.parent.is_dir())
+        self.assertEqual(self.runner.calls, [self.session() + ["screenshot", str(expected)]])
+
+    def test_eval_prints_the_backend_output_unchanged(self):
+        runner = FakeRunner([(0, "\"Factory\"\n  two\n", "")])
+        code, out, err = self.run_main(JOB, "ux", "eval", "document.title", runner=runner)
+        self.assertEqual((code, out, err), (0, "\"Factory\"\n  two\n", ""))
+        self.assertEqual(runner.calls, [self.session("ux") + ["eval", "document.title"]])
+
+    def test_click(self):
+        code, out, err = self.run_main(JOB, "ui", "click", ".card")
+        self.assertEqual((code, out, err), (0, "CLICKED .card\n", ""))
+        self.assertEqual(self.runner.calls, [self.session() + ["click", ".card"]])
+
+    def test_close(self):
+        code, out, err = self.run_main(JOB, "ux", "close")
+        self.assertEqual((code, out, err), (0, "CLOSED 004-x-reviewer-ux\n", ""))
+        self.assertEqual(self.runner.calls, [self.session("ux") + ["close"]])
+
+    # ---- refusals: exit 2, one line, no backend call ------------------------
+
+    def test_bad_paths_are_refused(self):
+        for path in ("@evil.com/", "http://x", "/a b", "/a\tb", "/a\x01b", ""):
+            with self.subTest(path=path):
+                self.assert_refused(JOB, "ui", "open", path, "1280", "900")
+
+    def test_bad_lens_is_refused(self):
+        self.assert_refused(JOB, "code", "close")
+
+    def test_bad_job_ids_are_refused(self):
+        for job in ("x", "04-x", "004", "004-X", "004-x-", "../004-x"):
+            with self.subTest(job=job):
+                self.assert_refused(job, "ui", "close")
+
+    def test_bad_command_is_refused(self):
+        self.assert_refused(JOB, "ui", "viewport", "1280", "900")
+
+    def test_wrong_argument_counts_are_refused(self):
+        for argv in ([], [JOB], [JOB, "ui"], [JOB, "ui", "open", "/", "1280"],
+                     [JOB, "ui", "close", "now"], [JOB, "ui", "wait"]):
+            with self.subTest(argv=argv):
+                self.assert_refused(*argv)
+
+    def test_bad_numbers_are_refused(self):
+        for width, height in (("50", "900"), ("1280", "4001"), ("+500", "900"),
+                              ("1e3", "900"), ("1280", "")):
+            with self.subTest(size=(width, height)):
+                self.assert_refused(JOB, "ui", "open", "/", width, height)
+        for ms in ("0", "60001", "-1", "1.5"):
+            with self.subTest(ms=ms):
+                self.assert_refused(JOB, "ui", "wait", ms)
+
+    def test_bad_screenshot_names_are_refused(self):
+        for name in ("../x", "a/b", "-x", "", "a.png", "_x"):
+            with self.subTest(name=name):
+                self.assert_refused(JOB, "ui", "screenshot", name)
+        self.assertFalse(self.temp_root.exists())
+
+    def test_expression_starting_with_a_dash_is_refused(self):
+        self.assert_refused(JOB, "ui", "eval", "--help")
+        self.assert_refused(JOB, "ui", "eval", "")
+
+    def test_selector_starting_with_a_dash_is_refused(self):
+        self.assert_refused(JOB, "ui", "click", "-x")
+        self.assert_refused(JOB, "ui", "click", "")
+
+    def test_missing_config_is_refused(self):
+        self.shipped.unlink()
+        self.assert_refused(JOB, "ui", "close")
+
+    def test_invalid_config_is_refused(self):
+        self.shipped.write_text("{not json", encoding="utf-8")
+        self.assert_refused(JOB, "ui", "close")
+
+    def test_missing_or_bad_ports_are_refused(self):
+        for ports in (None, {"base": 5100}, {"base": "5100", "step": 10},
+                      {"base": 5100, "step": True}):
+            with self.subTest(ports=ports):
+                config = dict(CONFIG)
+                if ports is None:
+                    del config["ports"]
+                else:
+                    config["ports"] = ports
+                self.shipped.write_text(json.dumps(config), encoding="utf-8")
+                self.assert_refused(JOB, "ui", "close")
+
+    # ---- backend failures: exit 1 ------------------------------------------
+
+    def test_failing_viewport_makes_no_open_call(self):
+        runner = FakeRunner([(1, "", "Unknown command\nmore\n")])
+        code, out, err = self.run_main(JOB, "ui", "open", "/", "1280", "900", runner=runner)
+        self.assert_one_line_error(code, out, err, 1)
+        self.assertIn("agent-browser", err)
+        self.assertIn("set viewport failed: Unknown command more", err)
+        self.assertEqual(runner.calls, [self.session() + ["set", "viewport", "1280", "900"]])
+
+    def test_failure_detail_falls_back_to_stdout_then_the_exit_code(self):
+        for answer, detail in (((3, "out text\n", "  \n"), "out text"), ((3, "", ""), "exit 3")):
+            with self.subTest(answer=answer):
+                code, out, err = self.run_main(JOB, "ui", "close", runner=FakeRunner([answer]))
+                self.assert_one_line_error(code, out, err, 1)
+                self.assertEqual(err, f"factory_browse: agent-browser close failed: {detail}\n")
+
+    def test_runner_error_is_one_line(self):
+        def runner(args):
+            raise factory_browse.BrowseError("cannot run agent-browser: gone")
+
+        code, out, err = self.run_main(JOB, "ui", "close", runner=runner)
+        self.assert_one_line_error(code, out, err, 1)
+        self.assertEqual(err, "factory_browse: cannot run agent-browser: gone\n")
+
+    # ---- the default runner and a batch-file backend -------------------------
+
+    def run_default_runner(self, resolved, *argv):
+        """Run main with the default runner, the backend resolving to resolved."""
+        done = mock.Mock(returncode=0, stdout=b"ok\n", stderr=b"")
+        with mock.patch.object(factory_browse.shutil, "which", return_value=resolved), \
+                mock.patch.object(factory_browse.subprocess, "run", return_value=done) as run:
+            code, out, err = self.run_main(*argv, runner=factory_browse.run_command)
+        return code, out, err, run
+
+    def test_batch_backend_refuses_interpreter_metacharacters_before_any_call(self):
+        shim = "C:\\npm\\agent-browser.CMD"
+        for argv in ([JOB, "ui", "eval", 'a" & echo INJECTED & "b'],
+                     [JOB, "ui", "eval", "a && b"],
+                     [JOB, "ui", "click", "a|b"],
+                     [JOB, "ui", "eval", "%PATH%"],
+                     [JOB, "ui", "eval", "a^b"],
+                     [JOB, "ui", "eval", "a!b"],
+                     [JOB, "ui", "eval", "a\nb"],
+                     [JOB, "ui", "open", "/x&calc", "1280", "900"],
+                     [JOB, "ui", "open", "/x?a=1<2", "1280", "900"]):
+            with self.subTest(argv=argv):
+                code, out, err, run = self.run_default_runner(shim, *argv)
+                self.assert_one_line_error(code, out, err, 2)
+                self.assertIn("batch file", err)
+                run.assert_not_called()
+
+    def test_batch_backend_runs_arguments_without_metacharacters(self):
+        shim = "C:\\npm\\agent-browser.bat"
+        code, out, err, run = self.run_default_runner(
+            shim, JOB, "ui", "eval", "document.querySelector('#x b').textContent")
+        self.assertEqual((code, out, err), (0, "ok\n", ""))
+        self.assertEqual(run.call_args.args[0], [
+            shim, "--session", "004-x-reviewer-ui", "eval",
+            "document.querySelector('#x b').textContent"])
+
+    def test_non_batch_backend_passes_metacharacters_as_data(self):
+        program = "/usr/local/bin/agent-browser"
+        code, out, err, run = self.run_default_runner(program, JOB, "ux", "eval", "a && b")
+        self.assertEqual((code, out, err), (0, "ok\n", ""))
+        self.assertEqual(run.call_args.args[0],
+                         [program, "--session", "004-x-reviewer-ux", "eval", "a && b"])
+
+    def test_run_command_itself_refuses_a_batch_metacharacter(self):
+        with mock.patch.object(factory_browse.shutil, "which", return_value="C:\\x\\b.cmd"), \
+                mock.patch.object(factory_browse.subprocess, "run") as run:
+            with self.assertRaises(factory_browse.UsageError):
+                factory_browse.run_command(["b", "eval", "a&b"])
+        run.assert_not_called()
+
+    def test_real_runner_with_a_missing_program_exits_1(self):
+        missing = "factory-browse-no-such-program-0175"
+        with mock.patch.object(factory_browse, "BROWSER_CLI", missing):
+            code, out, err = self.run_main(JOB, "ui", "close",
+                                           runner=factory_browse.run_command)
+        self.assert_one_line_error(code, out, err, 1)
+        self.assertIn(f"cannot run {missing}", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

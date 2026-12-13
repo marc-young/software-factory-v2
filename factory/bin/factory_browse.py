@@ -1,0 +1,274 @@
+"""The browser tool the UI and UX reviewers look at pages through (spec 014 US5).
+
+A reviewer runs the main checkout's copy, never the workspace's:
+
+    python3 -B factory_browse.py <job id> <lens> <command> [<args>]
+
+The lens is ui or ux. The tool names the session `<job id>-reviewer-<lens>`
+and computes the reviewer's port itself, as the next-action tool does (spec
+025 FR-004): ports.base + ports.step * <job number> + the reviewer's offset,
+from the merged configuration. So the session and the localhost URL on that
+port (spec 010 FR-008) hold in code, not only in the reviewer's instructions.
+
+Commands, each one call (open two) to the browser backend BROWSER_CLI, always
+`[BROWSER_CLI, "--session", <session>, ...]` as an argument list, no shell:
+
+    open <path> <width> <height>   set viewport, then open http://localhost:<port><path>
+    wait <ms>                      wait 1 to 60000 milliseconds
+    screenshot <name>              save <temp>/factory-browse/<session>/<name>.png, print its path
+    eval <expression>              print the backend's output unchanged
+    click <selector>
+    close
+
+The path starts with `/` and has no whitespace or control character; width
+and height are integers from 100 to 4000; a name is letters, digits, `_` and
+`-`, starting with a letter or digit; an expression or a selector is one
+non-empty argument that does not start with `-`. The backend runs through one
+command runner, which tests replace. The default runner never lets the command
+interpreter act on an argument: when the backend resolves to a batch file (a
+Windows npm shim), an argument holding any of `" & | < > ^ % !` or a line
+break is a usage error, refused before any backend call.
+
+Exit codes: 0 done; 1 the backend can't be run or exits non-zero (a failing
+`set viewport` makes no `open` call); 2 a usage or configuration error, with no
+backend call. Every error is one line on stderr, starting `factory_browse: `.
+"""
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import contextlib
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import factory_config
+import factory_next
+
+TOOL = "factory_browse"
+BROWSER_CLI = "agent-browser"
+USAGE = f"usage: {TOOL}.py <job id> <ui|ux> <open|wait|screenshot|eval|click|close> [<args>]"
+JOB_ID = re.compile(r"[0-9]{3}-[a-z0-9]+(-[a-z0-9]+)*")
+LENSES = ("ui", "ux")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+DIGITS = re.compile(r"[0-9]+")
+ARGUMENTS = {"open": 3, "wait": 1, "screenshot": 1, "eval": 1, "click": 1, "close": 0}
+SIZE = (100, 4000)
+WAIT_MS = (1, 60000)
+SCREENSHOT_DIR = "factory-browse"
+BATCH_SUFFIXES = (".bat", ".cmd")
+BATCH_UNSAFE = frozenset("\"&|<>^%!\r\n")
+BATCH_UNSAFE_TEXT = "\" & | < > ^ % ! or a line break"
+
+
+class UsageError(Exception):
+    """A usage or configuration error (exit 2). Its message is one line."""
+
+
+class BrowseError(Exception):
+    """The backend can't be run or failed (exit 1). Its message is one line."""
+
+
+def one_line(text):
+    return " ".join(str(text).split())
+
+
+def check_command(args):
+    """The program args[0] resolves to; refuse what a batch file would let run.
+
+    A batch file (a Windows npm shim, for one) runs through the command
+    interpreter, which reads its own metacharacters in the arguments whatever
+    the quoting, so an argument holding one is refused there.
+    """
+    program = shutil.which(args[0]) or args[0]
+    if program.lower().endswith(BATCH_SUFFIXES):
+        for arg in args[1:]:
+            if any(c in BATCH_UNSAFE for c in arg):
+                raise UsageError(one_line(
+                    f"{args[0]} is the batch file {program}, which runs through the "
+                    f"command interpreter, so no argument may hold any of "
+                    f"{BATCH_UNSAFE_TEXT}; found {arg!r}"))
+    return program
+
+
+def run_command(args):
+    """Run a command; return (exit code, stdout, stderr) as text."""
+    program = check_command(args)
+    try:
+        done = subprocess.run([program, *args[1:]], stdin=subprocess.DEVNULL,
+                              capture_output=True)
+    except OSError as e:
+        raise BrowseError(one_line(f"cannot run {args[0]}: {e.strerror or e}")) from None
+    return (
+        done.returncode,
+        done.stdout.decode("utf-8", "replace"),
+        done.stderr.decode("utf-8", "replace"),
+    )
+
+
+def number(value, what, bounds):
+    low, high = bounds
+    if not DIGITS.fullmatch(value) or not low <= int(value) <= high:
+        raise UsageError(f"{what} must be an integer from {low} to {high}, found {value!r}")
+    return int(value)
+
+
+def page_path(value):
+    if not value.startswith("/") or any(c.isspace() or not c.isprintable() for c in value):
+        raise UsageError(f"the path must start with / and have no whitespace or "
+                         f"control character, found {value!r}")
+    return value
+
+
+def plain_argument(value, what):
+    if not value or value.startswith("-"):
+        raise UsageError(f"the {what} must be non-empty and must not start with -, "
+                         f"found {value!r}")
+    return value
+
+
+def parse(argv):
+    """(job id, lens, command, checked arguments); raise UsageError."""
+    if len(argv) < 3:
+        raise UsageError(USAGE)
+    job_id, lens, command, args = argv[0], argv[1], argv[2], argv[3:]
+    if not JOB_ID.fullmatch(job_id):
+        raise UsageError(f"bad job id {job_id!r}")
+    if lens not in LENSES:
+        raise UsageError(f"the lens must be ui or ux, found {lens!r}")
+    if command not in ARGUMENTS:
+        raise UsageError(f"unknown command {command!r}; {USAGE}")
+    if len(args) != ARGUMENTS[command]:
+        raise UsageError(f"{command} takes {ARGUMENTS[command]} argument(s), "
+                         f"found {len(args)}; {USAGE}")
+    if command == "open":
+        args = [page_path(args[0]), number(args[1], "the width", SIZE),
+                number(args[2], "the height", SIZE)]
+    elif command == "wait":
+        args = [number(args[0], "the wait", WAIT_MS)]
+    elif command == "screenshot":
+        if not NAME.fullmatch(args[0]):
+            raise UsageError(f"the screenshot name must be letters, digits, _ and -, "
+                             f"starting with a letter or digit, found {args[0]!r}")
+    elif command == "eval":
+        plain_argument(args[0], "expression")
+    elif command == "click":
+        plain_argument(args[0], "selector")
+    return job_id, lens, command, args
+
+
+def port(config, job_id, lens):
+    """FR-004 of spec 025 for the reviewer of this lens."""
+    ports = config.get("ports")
+    values = []
+    for key in ("base", "step"):
+        value = ports.get(key) if isinstance(ports, dict) else None
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise UsageError(f"configuration ports.{key} must be an integer, found {value!r}")
+        values.append(value)
+    return values[0] + values[1] * int(job_id[:3]) + factory_next.PORT_OFFSETS[f"reviewer-{lens}"]
+
+
+class Browser:
+    """One reviewer's session. runner(args) -> (code, stdout, stderr)."""
+
+    def __init__(self, session, runner):
+        self.session = session
+        self.runner = runner
+
+    def args(self, words):
+        return [BROWSER_CLI, "--session", self.session, *words]
+
+    def check(self, *calls):
+        """Before any call, refuse what the default runner would refuse (no backend call)."""
+        if self.runner is run_command:
+            for words in calls:
+                check_command(self.args(words))
+
+    def call(self, *words):
+        code, stdout, stderr = self.runner(self.args(words))
+        if code != 0:
+            detail = stderr.strip() or stdout.strip() or f"exit {code}"
+            name = " ".join(words[:2]) if words[0] == "set" else words[0]
+            raise BrowseError(one_line(f"{BROWSER_CLI} {name} failed: {detail}"))
+        return stdout
+
+
+def browse(parsed, config, runner, temp_root, out):
+    job_id, lens, command, args = parsed
+    session = f"{job_id}-reviewer-{lens}"
+    url_base = f"http://localhost:{port(config, job_id, lens)}"
+    browser = Browser(session, runner)
+    if command == "open":
+        path, width, height = args
+        viewport = ("set", "viewport", str(width), str(height))
+        browser.check(viewport, ("open", url_base + path))
+        browser.call(*viewport)
+        browser.call("open", url_base + path)
+        print(f"OPENED {url_base}{path} {width}x{height}", file=out)
+    elif command == "wait":
+        browser.check(("wait", str(args[0])))
+        browser.call("wait", str(args[0]))
+        print(f"WAITED {args[0]}", file=out)
+    elif command == "screenshot":
+        folder = Path(temp_root).resolve() / SCREENSHOT_DIR / session
+        target = folder / f"{args[0]}.png"
+        browser.check(("screenshot", str(target)))
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            raise BrowseError(one_line(f"cannot create {folder}: {e.strerror or e}")) from None
+        browser.call("screenshot", str(target))
+        print(target, file=out)
+    elif command == "eval":
+        browser.check(("eval", args[0]))
+        out.write(browser.call("eval", args[0]))
+    elif command == "click":
+        browser.check(("click", args[0]))
+        browser.call("click", args[0])
+        print(f"CLICKED {args[0]}", file=out)
+    else:
+        browser.check(("close",))
+        browser.call("close")
+        print(f"CLOSED {session}", file=out)
+
+
+def main(argv=None, shipped_path=None, local_path=None, hosts_dir=None, runner=None,
+         temp_root=None, out=None, err=None):
+    argv = sys.argv[1:] if argv is None else argv
+    out = sys.stdout if out is None else out
+    err = sys.stderr if err is None else err
+    hosts_dir = factory_config.HOSTS_DIR if hosts_dir is None else hosts_dir
+    runner = run_command if runner is None else runner
+    temp_root = tempfile.gettempdir() if temp_root is None else temp_root
+    try:
+        parsed = parse(argv)
+        config = factory_config.load(TOOL, shipped_path, local_path,
+                                     factory_config.HostRegistry(hosts_dir))
+        browse(parsed, config, runner, temp_root, out)
+    except (UsageError, factory_config.ConfigError) as e:
+        print(prefixed(e), file=err)
+        return 2
+    except BrowseError as e:
+        print(prefixed(e), file=err)
+        return 1
+    except Exception as e:  # constitution XII: one line, never a stack trace
+        print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
+        return 1
+    return 0
+
+
+def prefixed(error):
+    message = one_line(error)
+    return message if message.startswith(f"{TOOL}: ") else f"{TOOL}: {message}"
+
+
+if __name__ == "__main__":
+    with contextlib.suppress(Exception):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    with contextlib.suppress(Exception):
+        sys.stderr.reconfigure(encoding="utf-8", newline="\n")
+    sys.exit(main())
