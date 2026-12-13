@@ -103,8 +103,9 @@ When the change shows up on a page, look at it:
    The tool names your session `<job id>-reviewer-ui` and opens only
    `localhost` on your port. Never call a browser program yourself. The
    commands are:
-   - `open <path> <width> <height>`: opens `http://localhost:<port><path>` at
-     that window size;
+   - `open <path> <width> <height>`: opens `http://localhost:<port>/<path>` at
+     that window size. Write the page path without the leading `/`, for
+     example `open dashboard.html <width> <height>`;
    - `wait <ms>`;
    - `screenshot <name>`: prints the file path to read;
    - `eval <expression>`;
