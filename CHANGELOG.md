@@ -5,7 +5,7 @@ Changes that installed projects must act on, newest first. Head each entry
 and ignore lines, which the updater makes) and `### Manual steps` (anything
 else). The updater reads the entries newer than a project's pin.
 
-## #PRNUM: A browser tool for the UI and UX reviewers
+## #177: A browser tool for the UI and UX reviewers
 
 ### Applied steps
 - allow `Bash(python3 -B factory/bin/factory_browse.py:*)`
