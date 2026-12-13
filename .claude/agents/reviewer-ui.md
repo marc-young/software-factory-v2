@@ -147,8 +147,8 @@ When the change shows up on a page and you could not look at it, write
 `LOOKED AT: nothing (<reason>)`. The verdict must then be CHANGES, with a
 finding that says what the builder or project must provide so a reviewer can
 look. A failure line from the browser tool counts as not being able to look:
-give that line as the reason. When the change has no user-facing part, you may PASS with
-`LOOKED AT: nothing (no page change)`.
+give that line as the reason. When the change has no user-facing part, you may
+PASS with `LOOKED AT: nothing (no page change)`.
 
 ## Confirming a finding
 

@@ -31,9 +31,9 @@ shipped file's missing permissions.allow entries, inserted as text only, every
 other byte kept (`merged <path>`). Then it writes and stages the placeholder
 checks script factory/checks.sh, which fails until the project replaces it,
 then, unless it exists, an empty factory/local/.gitkeep, which is created, not
-shipped, so the folder for local additions is always there, and last the pin factory/UPSTREAM holding the full SHA. It prints
-`installed <short> from <url>`. Every output line has the credentials of every
-scheme:// URL removed. It never commits, pushes or calls the forge.
+shipped, so the folder for local additions is always there, and last the pin
+factory/UPSTREAM holding the full SHA. It prints `installed <short> from
+<url>`. Every output line has the credentials of every scheme:// URL removed. It never commits, pushes or calls the forge.
 
 Exit codes: 0 installed, 1 a clash, 2 a refusal or an error (one line on stderr).
 """
