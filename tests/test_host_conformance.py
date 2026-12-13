@@ -176,6 +176,14 @@ def declaration_problems(folder, definitions_dir=factory_render.DEFINITIONS_DIR)
     if (factory_render.PERMISSIONS_CAPABILITY in capabilities
             and not isinstance(render.get("permissions_path"), str)):
         report("render.permissions_path", f"must be a string with {factory_render.PERMISSIONS_CAPABILITY}")
+    if "permissions_tool_entries" in render:
+        entries = render["permissions_tool_entries"]
+        if (not isinstance(entries, list) or not entries
+                or not all(isinstance(e, str) and e.count("{path}") == 1 for e in entries)
+                or len(set(entries)) != len(entries)):
+            report("render.permissions_tool_entries", "must be a non-empty list of distinct strings, "
+                                                      "each holding {path} exactly once, found "
+                                                      f"{json.dumps(entries)}")
     notes = render.get("notes")
     if not isinstance(notes, str) or "{role}" not in notes:
         report("render.notes", "must be a string holding {role}")
@@ -474,6 +482,18 @@ class BrokenAdapterTest(unittest.TestCase):
     def test_unknown_capability(self):
         self.edit(lambda d: d["capabilities"].append("H99"))
         self.assert_reported(declaration_problems(self.folder), "capabilities: unknown ids H99")
+
+    def test_permissions_tool_entries_malformed(self):
+        for name, value in (("not a list", "x {path}"), ("empty", []), ("non-string", [1]),
+                            ("duplicate", ["x {path}", "x {path}"]), ("no path", ["x"]),
+                            ("two paths", ["{path} {path}"])):
+            with self.subTest(case=name):
+                self.edit(lambda d: d["render"].update(permissions_tool_entries=value))
+                self.assert_reported(declaration_problems(self.folder), "render.permissions_tool_entries")
+
+    def test_permissions_tool_entries_is_optional(self):
+        self.edit(lambda d: d["render"].pop("permissions_tool_entries", None))
+        self.assertEqual(declaration_problems(self.folder), [])
 
     def test_name_differs_from_folder(self):
         self.edit(lambda d: d.update(name="another-host"))

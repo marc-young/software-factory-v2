@@ -30,7 +30,6 @@ FIXED = [
     "Bash(head:*)",
     "Bash(ls:*)",
 ]
-LAUNCHERS = ("python3 -B", "python -B")
 TOOL_CLASSES = ("read", "search", "edit", "write", "agent", "message")
 FORBIDDEN_PREFIXES = ("Bash(gh api", "Bash(gh secret", "Bash(gh repo")
 FORBIDDEN = ("Bash", "Bash(*)", "Bash(gh:*)", "Bash(python:*)", "Bash(python3:*)")
@@ -39,7 +38,8 @@ FORBIDDEN = ("Bash", "Bash(*)", "Bash(gh:*)", "Bash(python:*)", "Bash(python3:*)
 def expected_allow():
     entries = list(FIXED)
     for tool in sorted(BIN_DIR.glob("factory_*.py")):
-        entries.extend(f"Bash({launcher} factory/bin/{tool.name}:*)" for launcher in LAUNCHERS)
+        entries.extend(template.replace("{path}", f"factory/bin/{tool.name}")
+                       for template in DECLARATIONS["render"]["permissions_tool_entries"])
     for tool_class in TOOL_CLASSES:
         entries.extend(DECLARATIONS["render"]["tools"][tool_class])
     return entries
