@@ -53,6 +53,28 @@ DRAWER_BLOCK = re.compile(
     r'<script type="application/json" id="drawer-files">(.*?)</script>', re.S)
 KINDS_BLOCK = re.compile(
     r'<script type="application/json" id="pattern-kinds">(.*?)</script>', re.S)
+TIMELINE_BLOCK = re.compile(
+    r'<script type="application/json" id="trend-timeline">(.*?)</script>', re.S)
+# US3.3 requirement 2: the timeline settings.
+TIMELINE_SETTINGS = {
+    "last": [10, 30, 100, "all"],
+    "default": 30,
+    "median_jobs": 5,
+    "pattern_metrics": {
+        "no-result": "no-result",
+        "abnormal-end": "abnormal ends",
+        "verdict-mismatch": "verdict mismatch",
+        "denials": "denials",
+        "tool-errors": "tool errors",
+        "looked-at-nothing": "looked at nothing",
+        "gate-fail": "gate fails",
+        "escapes": "escapes",
+    },
+}
+# The heat scale: each step's mix of --accent into --card, and its label colour.
+HEAT_FILL = re.compile(
+    r"\.tl-h(\d+) rect \{ fill: color-mix\(in srgb, var\(--accent\) (\d+)%, var\(--card\)\); \}")
+HEAT_LABEL = re.compile(r"\.tl-h(\d+) text \{ fill: var\(--(text|card)\); \}")
 # US3.3: a quoted pattern marker line, as factory_health.marker writes it.
 MARKER_LINE = re.compile(r"^> <!-- factory-pattern: (\S+) (\S+) -->$")
 # The page's own marker pattern and its main script, to check them against health.
@@ -211,6 +233,121 @@ def contrast(first, second):
     """The WCAG 2.x contrast ratio of two opaque hex colors."""
     light, dark = sorted((luminance(first), luminance(second)), reverse=True)
     return (light + 0.05) / (dark + 0.05)
+
+
+def mix(first, second, percent):
+    """color-mix(in srgb, first percent%, second) of two opaque #rrggbb colors, as #rrggbb."""
+    a, b = (bytes.fromhex(c.lstrip("#")) for c in (first, second))
+    return "#" + "".join(f"{round(x * percent / 100 + y * (1 - percent / 100)):02x}" for x, y in zip(a, b))
+
+
+# A Python reference of the timeline (spec 017 US3.3), run on the fixtures.
+
+def kind_of(value):
+    """A metric value's kind, as the page's kindOf: count, ratio or None."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return "count"
+    if isinstance(value, list) and len(value) == 2 and all(kind_of(v) == "count" for v in value):
+        return "ratio"
+    return None
+
+
+def groups_of(record):
+    """{group name: metrics} of a record, the first group of a name winning."""
+    found = {}
+    for group in (record.get("metrics") or {}).get("groups", []):
+        if isinstance(group.get("name"), str) and isinstance(group.get("metrics"), dict):
+            found.setdefault(group["name"], group["metrics"])
+    return found
+
+
+def metric_kinds(records):
+    """{group: {key: kind}} by first appearance, records in ascending job number (FR-004)."""
+    kinds = {}
+    for _, record in sorted(records.items()):
+        for name, metrics in groups_of(record).items():
+            for key, value in metrics.items():
+                if kind_of(value) is not None:
+                    kinds.setdefault(name, {}).setdefault(key, kind_of(value))
+    return kinds
+
+
+def timeline_order(records):
+    """The finished jobs by ended_at, then job number."""
+    finished = [(job_id, r) for job_id, r in records.items()
+                if r.get("stage") in ("merged", "rejected") and LIMITS_TIME.match(str(r.get("ended_at")))]
+    return sorted(finished, key=lambda item: (item[1]["ended_at"], int(item[0].split("-", 1)[0])))
+
+
+def last_n(jobs, n):
+    """The last n jobs, or all of them for "all"."""
+    return list(jobs) if n == "all" else list(jobs)[-n:]
+
+
+def medians(jobs, window):
+    """Per job, the median of the numeric costs among it and the window - 1 jobs before it."""
+    found = []
+    for i in range(len(jobs)):
+        costs = sorted(r["cost_usd"] for _, r in jobs[max(0, i + 1 - window):i + 1]
+                       if kind_of(r.get("cost_usd")) == "count")
+        mid = len(costs) // 2
+        found.append(None if not costs else costs[mid] if len(costs) % 2 else (costs[mid - 1] + costs[mid]) / 2)
+    return found
+
+
+def heat_row(jobs, group, key, kind):
+    """{job number: (fraction, label)} of a strip row; None as fraction is the whole-0 outline.
+    A job without the value, or with one of the other kind, has no entry."""
+    values = {}
+    for job_id, record in jobs:
+        value = groups_of(record).get(group, {}).get(key)
+        if kind_of(value) == kind:
+            values[job_id.split("-", 1)[0]] = value
+    largest = max(values.values()) if kind == "count" and values else 0
+    cells = {}
+    for number, value in values.items():
+        if kind == "ratio":
+            part, whole = value
+            cells[number] = (None if whole == 0 else part / whole, f"{part}/{whole}" if part > 0 else None)
+        else:
+            cells[number] = (value / largest if largest > 0 else 0, str(value) if value > 0 else None)
+    return cells
+
+
+def zero_line(jobs, group, kinds):
+    """The strip's All zero line, or None: keys whose every present value is 0, in key order."""
+    names = []
+    for key, kind in kinds[group].items():
+        present = [v for v in (groups_of(r).get(group, {}).get(key) for _, r in jobs) if kind_of(v) == kind]
+        if present and all((v if kind == "count" else v[0]) == 0 for v in present):
+            names.append(key)
+    return "All zero: " + ", ".join(names) if names else None
+
+
+def ratio_total(jobs, group, key):
+    """A ratio row's total, as sumText writes it (JS Math.round: halves round up)."""
+    values = [v for v in (groups_of(r).get(group, {}).get(key) for _, r in jobs) if kind_of(v) == "ratio"]
+    part, whole = sum(v[0] for v in values), sum(v[1] for v in values)
+    return f"{part}/{whole}" + ("" if whole == 0 else f" ({int(part / whole * 100 + 0.5)}%)")
+
+
+def fixes(jobs):
+    """[(tag, job number, kind)]: each known-kind body marker of a merged job, in timeline order,
+    then in body order (health's body_lines is a set, so the body is split here)."""
+    markers = {}
+    for path in sorted(FIXTURE_JOBS.glob("*/issue.md")):
+        rows = [line.rstrip() for line in path.read_text(encoding="utf-8").splitlines()]
+        body = rows[rows.index("## Body") + 1:] if "## Body" in rows else []
+        for line in body[:body.index("## Comments")] if "## Comments" in body else body:
+            match = MARKER_LINE.match(line)
+            if match and match.group(2) in factory_health.KINDS:
+                markers.setdefault(path.parent.name, []).append(match.group(2))
+    found = []
+    for job_id, record in jobs:
+        if record["stage"] == "merged":
+            for kind in markers.get(job_id, []):
+                found.append((f"F{len(found) + 1}", job_id.split("-", 1)[0], kind))
+    return found
 
 
 class DashboardTest(unittest.TestCase):
@@ -645,6 +782,102 @@ class DashboardTest(unittest.TestCase):
         for text in ("stuck", "stuck: running over", "stuck: no tool call for over",
                      "running_agents", "no tool call yet", "tool call"):
             self.assertIn(text, script)
+
+    # The Trends timeline (spec 017 US3.3, issue #188).
+
+    def timeline_settings(self):
+        match = TIMELINE_BLOCK.search(self.page)
+        self.assertIsNotNone(match, "no trend-timeline JSON block")
+        return json.loads(match.group(1))
+
+    def test_timeline_settings_block(self):
+        settings = self.timeline_settings()
+        self.assertEqual(settings, TIMELINE_SETTINGS)
+        self.assertLessEqual(set(settings["pattern_metrics"]), set(factory_health.KINDS))
+        factory = groups_of(fixture_records()["015-speed-up-the-build"])["Factory"]
+        for name in settings["pattern_metrics"].values():
+            self.assertIn(name, factory)
+
+    def test_fixtures_have_the_timeline_cases(self):
+        records = fixture_records()
+        jobs = timeline_order(records)
+        self.assertTrue(any(r["stage"] == "rejected" for _, r in jobs))
+        self.assertTrue(any(kind_of(v) == "ratio" and v[1] == 0
+                            for _, r in jobs for metrics in groups_of(r).values() for v in metrics.values()))
+        factory = [groups_of(r)["Factory"] for _, r in jobs if "Factory" in groups_of(r)]
+        self.assertTrue(any(all(m[key] == 0 for m in factory if key in m)
+                            for key in metric_kinds(records)["Factory"]))
+        days = {}
+        for _, number, _ in fixes(jobs):
+            record = next(r for job_id, r in jobs if job_id.startswith(number + "-"))
+            days.setdefault(record["ended_at"][:10], set()).add(number)
+        self.assertTrue(any(len(numbers) >= 2 for numbers in days.values()))
+        ends = [r["ended_at"] for _, r in jobs]
+        self.assertGreater(len(ends), len(set(ends)))
+        fixture = records["022-stop-the-spec-writer-no-results"]
+        self.assertEqual((fixture["stage"], fixture["ended_at"], fixture["cost_usd"], fixture["issue"], fixture["pr"]),
+                         ("merged", records["016-stop-the-builder-tool-errors"]["ended_at"], 1.6, 22, 28))
+
+    def test_timeline_reference_order_and_last_n(self):
+        jobs = timeline_order(fixture_records())
+        numbers = [job_id.split("-", 1)[0] for job_id, _ in jobs]
+        self.assertEqual(numbers, ["015", "018", "019", "010", "011", "016", "022", "017"])
+        for n in self.timeline_settings()["last"]:
+            self.assertEqual(last_n(numbers, n), numbers, n)
+        self.assertEqual(last_n(numbers, 3), ["016", "022", "017"])
+
+    def test_timeline_reference_medians(self):
+        jobs = timeline_order(fixture_records())
+        found = medians(jobs, self.timeline_settings()["median_jobs"])
+        expected = [3.40, 2.075, 1.20, 1.55, 1.20, 1.20, 1.60, 1.75]
+        self.assertEqual(len(found), len(expected))
+        for value, wanted in zip(found, expected):
+            self.assertAlmostEqual(value, wanted)
+        self.assertEqual(f"${found[-1]:.2f}", "$1.75")
+
+    def test_timeline_reference_heat_cells(self):
+        jobs = timeline_order(fixture_records())
+        self.assertEqual(heat_row(jobs, "Factory", "denials", "count"),
+                         {"015": (0.5, "1"), "016": (0, None), "022": (1.0, "2")})
+        self.assertEqual(heat_row(jobs, "Factory", "no-result", "ratio"),
+                         {"015": (0.2, "1/5"), "022": (0.25, "1/4"), "010": (0.0, None), "016": (0.0, None)})
+        self.assertEqual(heat_row(jobs, "Factory", "recovered", "ratio")["016"], (None, None))
+        self.assertEqual(ratio_total(jobs, "Factory", "no-result"), "2/16 (13%)")
+
+    def test_timeline_reference_zero_line(self):
+        records = fixture_records()
+        line = zero_line(timeline_order(records), "Factory", metric_kinds(records))
+        self.assertEqual(line, "All zero: escapes, abnormal ends, verdict mismatch, looked at nothing")
+
+    def test_timeline_reference_fixes(self):
+        jobs = timeline_order(fixture_records())
+        self.assertEqual(fixes(jobs), [("F1", "018", "gate-fail"), ("F2", "016", "tool-errors"),
+                                       ("F3", "016", "looked-at-nothing"), ("F4", "022", "no-result")])
+
+    def test_main_script_holds_no_color_literal(self):
+        script = MAIN_SCRIPT.search(self.page).group(1)
+        found = COLOR.search(script)
+        self.assertIsNone(found, found and found.group(0))
+
+    def test_heat_steps_meet_aa_contrast_in_both_palettes(self):
+        light, dark, _, _ = self.palettes()
+        style = self.style()
+        fills = {int(step): int(percent) for step, percent in HEAT_FILL.findall(style)}
+        labels = {int(step): name for step, name in HEAT_LABEL.findall(style)}
+        self.assertEqual(sorted(fills), list(range(1, max(fills) + 1)))
+        self.assertEqual(sorted(labels), sorted(fills))
+        self.assertEqual(sorted(fills.values()), [fills[step] for step in sorted(fills)], "not light to dark")
+        for palette in (declarations(light.group(1)), declarations(dark.group(1))):
+            for step, percent in fills.items():
+                cell = mix(palette["--accent"], palette["--card"], percent)
+                ratio = contrast(cell, palette[f"--{labels[step]}"])
+                self.assertGreaterEqual(ratio, 4.5, f"step {step}: {ratio:.2f}")
+
+    def test_main_script_holds_the_timeline_text(self):
+        script = MAIN_SCRIPT.search(self.page).group(1)
+        for text in ("trend-timeline", "All zero: ", "aria-pressed"):
+            self.assertIn(text, script)
+        self.assertTrue("ResizeObserver" in script or '"resize"' in script)
 
 
 if __name__ == "__main__":
