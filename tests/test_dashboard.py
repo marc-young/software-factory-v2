@@ -444,6 +444,69 @@ def weekly_rules(jobs, kinds, pattern_metrics):
     return found
 
 
+# A Python reference of the Done column's groups (spec 017 US1.1), run on the fixtures.
+
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+          "October", "November", "December"]
+WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def done_groups(records):
+    """The Done column's groups: [(key, header, children, cards)], newest first at every level, then
+    No end date. A header is the name and the count; a leaf's cards are job numbers in board order."""
+    done = sorted(((job_id, r) for job_id, r in records.items() if r.get("stage") in ("merged", "rejected")),
+                  key=lambda item: -int(item[0].split("-", 1)[0]))
+    tree = {}
+    undated = []
+    for job_id, record in done:
+        if not LIMITS_TIME.match(str(record.get("ended_at"))):
+            undated.append((job_id, record))
+            continue
+        day = datetime.strptime(record["ended_at"], "%Y-%m-%dT%H:%M:%SZ").date()
+        monday = date.fromisoformat(week_of(record["ended_at"]))
+        path = [
+            (f"{day.year}", f"{day.year}"),
+            (f"{day:%Y-%m}", f"{MONTHS[day.month - 1]} {day.year}"),
+            (f"{day:%Y-%m}/{monday}", f"Week of {monday.day} {MONTHS[monday.month - 1][:3]}"),
+            (f"{day}", f"{WEEKDAYS[day.weekday()]} {day.day} {MONTHS[day.month - 1][:3]}"),
+        ]
+        level = tree
+        for key, name in path:
+            level = level.setdefault(key, {"name": name, "jobs": [], "children": {}})
+            level["jobs"].append((job_id, record))
+            level = level["children"]
+
+    def header(name, jobs):
+        rejected = sum(r["stage"] == "rejected" for _, r in jobs)
+        text = f"{name}, {len(jobs)} job{'' if len(jobs) == 1 else 's'}"
+        return text + (f", {rejected} rejected" if rejected else "")
+
+    def build(level):
+        found = []
+        for key in sorted(level, reverse=True):
+            group = level[key]
+            children = build(group["children"])
+            cards = [] if children else [job_id.split("-", 1)[0] for job_id, _ in group["jobs"]]
+            found.append((key, header(group["name"], group["jobs"]), children, cards))
+        return found
+
+    groups = build(tree)
+    if undated:
+        groups.append(("none", header("No end date", undated), [],
+                       [job_id.split("-", 1)[0] for job_id, _ in undated]))
+    return groups
+
+
+def default_open(groups):
+    """The keys of the groups that hold the newest Done day."""
+    keys = []
+    level = [g for g in groups if g[0] != "none"]
+    while level:
+        keys.append(level[0][0])
+        level = level[0][2]
+    return set(keys)
+
+
 class DashboardTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -918,7 +981,7 @@ class DashboardTest(unittest.TestCase):
     def test_timeline_reference_order_and_last_n(self):
         jobs = timeline_order(fixture_records())
         numbers = [job_id.split("-", 1)[0] for job_id, _ in jobs]
-        self.assertEqual(numbers, ["015", "018", "019", "010", "011", "016", "022", "017"])
+        self.assertEqual(numbers, ["023", "015", "018", "019", "010", "011", "016", "022", "017"])
         for n in self.timeline_settings()["last"]:
             self.assertEqual(last_n(numbers, n), numbers, n)
         self.assertEqual(last_n(numbers, 3), ["016", "022", "017"])
@@ -926,9 +989,10 @@ class DashboardTest(unittest.TestCase):
     def test_timeline_reference_medians(self):
         jobs = timeline_order(fixture_records())
         found = medians(jobs, self.timeline_settings()["median_jobs"])
-        expected = [3.40, 2.075, 1.20, 1.55, 1.20, 1.20, 1.60, 1.75]
+        expected = [None, 3.40, 2.075, 1.20, 1.55, 1.20, 1.20, 1.60, 1.75]
         self.assertEqual(len(found), len(expected))
-        for value, wanted in zip(found, expected):
+        self.assertIsNone(found[0])
+        for value, wanted in zip(found[1:], expected[1:]):
             self.assertAlmostEqual(value, wanted)
         self.assertEqual(f"${found[-1]:.2f}", "$1.75")
 
@@ -1042,6 +1106,76 @@ class DashboardTest(unittest.TestCase):
             block = media_block(self.page, query)
             self.assertIsNotNone(block, query)
             self.assertRegex(block, r"\.wk-grid\s*\{[^}]*grid-template-columns:\s*" + columns, query)
+
+    # The Done column's groups (spec 017 US1.1, issue #193).
+
+    def test_done_groups_reference_tree(self):
+        self.assertEqual(done_groups(fixture_records()), [
+            ("2026", "2026, 8 jobs, 2 rejected", [
+                ("2026-12", "December 2026, 3 jobs, 1 rejected", [
+                    ("2026-12/2026-11-30", "Week of 30 Nov, 3 jobs, 1 rejected", [
+                        ("2026-12-02", "Wed 2 Dec, 1 job, 1 rejected", [], ["017"]),
+                        ("2026-12-01", "Tue 1 Dec, 2 jobs", [], ["022", "016"]),
+                    ], []),
+                ], []),
+                ("2026-11", "November 2026, 5 jobs, 1 rejected", [
+                    ("2026-11/2026-11-30", "Week of 30 Nov, 2 jobs, 1 rejected", [
+                        ("2026-11-30", "Mon 30 Nov, 2 jobs, 1 rejected", [], ["011", "010"]),
+                    ], []),
+                    ("2026-11/2026-11-23", "Week of 23 Nov, 2 jobs", [
+                        ("2026-11-26", "Thu 26 Nov, 1 job", [], ["019"]),
+                        ("2026-11-25", "Wed 25 Nov, 1 job", [], ["018"]),
+                    ], []),
+                    ("2026-11/2026-11-09", "Week of 9 Nov, 1 job", [
+                        ("2026-11-10", "Tue 10 Nov, 1 job", [], ["015"]),
+                    ], []),
+                ], []),
+            ], []),
+            ("2025", "2025, 1 job", [
+                ("2025-06", "June 2025, 1 job", [
+                    ("2025-06/2025-06-16", "Week of 16 Jun, 1 job", [
+                        ("2025-06-18", "Wed 18 Jun, 1 job", [], ["023"]),
+                    ], []),
+                ], []),
+            ], []),
+            ("none", "No end date, 1 job, 1 rejected", [], ["024"]),
+        ])
+
+    def test_done_groups_default_open_keys(self):
+        self.assertEqual(default_open(done_groups(fixture_records())),
+                         {"2026", "2026-12", "2026-12/2026-11-30", "2026-12-02"})
+
+    def test_fixtures_cover_the_done_groups(self):
+        done = [r for r in fixture_records().values() if r.get("stage") in ("merged", "rejected")]
+        dated = [datetime.strptime(r["ended_at"], "%Y-%m-%dT%H:%M:%SZ").date()
+                 for r in done if LIMITS_TIME.match(str(r.get("ended_at")))]
+        self.assertGreaterEqual(len({d.year for d in dated}), 2)
+        self.assertGreaterEqual(len({(d.year, d.month) for d in dated}), 2)
+        mondays = {}
+        for d in dated:
+            mondays.setdefault(d - timedelta(days=d.weekday()), set()).add((d.year, d.month))
+        self.assertTrue(any(len(months) >= 2 for months in mondays.values()), "no week in two months")
+        self.assertGreaterEqual(len(mondays), 2)
+        days = {}
+        for d in dated:
+            days.setdefault(d - timedelta(days=d.weekday()), set()).add(d)
+        self.assertTrue(any(len(found) >= 2 for found in days.values()), "no two days of one week")
+        self.assertTrue(any(r["stage"] == "rejected" for r in done))
+        self.assertTrue(any(not LIMITS_TIME.match(str(r.get("ended_at"))) for r in done))
+
+    def test_main_script_holds_the_done_groups(self):
+        script = MAIN_SCRIPT.search(self.page).group(1)
+        for text in ('"factory-dashboard-done-groups"', "<details", "<summary", "data-group", "Expand all",
+                     "Collapse all", "No end date", " rejected"):
+            self.assertIn(text, script)
+        self.assertRegex(script, r"try\s*\{\s*const value = JSON\.parse\(localStorage\.getItem\(")
+        self.assertRegex(script, r"try\s*\{\s*localStorage\.setItem\(DONE_GROUPS_KEY")
+        self.assertRegex(script, r"""addEventListener\(\s*["']toggle["']""")
+        self.assertRegex(script, r'querySelector\("summary"\)\.focus\(')
+
+    def test_done_column_is_unchanged(self):
+        done = self.columns()[-1]
+        self.assertEqual(done, {"name": "Done", "worker": "nobody: finished", "stages": ["merged", "rejected"]})
 
 
 if __name__ == "__main__":

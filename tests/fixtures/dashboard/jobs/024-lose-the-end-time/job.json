@@ -1,0 +1,13 @@
+{
+  "id": "024-lose-the-end-time",
+  "issue": 24,
+  "title": "Lose the end time",
+  "issue_url": "https://forge.example/acme/widgets/issues/24",
+  "stage": "rejected",
+  "round": 0,
+  "round_limit": 3,
+  "cost_usd": null,
+  "started_at": "2026-12-03T08:00:00Z",
+  "ended_at": "unknown",
+  "next": {"running": [], "live": [], "resumed": [], "cause": ""}
+}
