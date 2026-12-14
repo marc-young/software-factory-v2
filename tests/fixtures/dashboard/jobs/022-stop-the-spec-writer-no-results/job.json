@@ -1,0 +1,44 @@
+{
+  "id": "022-stop-the-spec-writer-no-results",
+  "issue": 22,
+  "title": "Stop the spec writer's missing results",
+  "issue_url": "https://forge.example/acme/widgets/issues/22",
+  "pr": 28,
+  "pr_url": "https://forge.example/acme/widgets/pull/28",
+  "stage": "merged",
+  "round": 1,
+  "round_limit": 3,
+  "intake": {"decision": "ACCEPT", "rescoped": false, "risk": "low", "surfaces": []},
+  "routed": {"code": {"tier": "small"}},
+  "gate": "PASS",
+  "reviews": {"code": "PASS"},
+  "cost_usd": 1.6,
+  "metrics": {
+    "groups": [
+      {
+        "name": "Factory",
+        "metrics": {
+          "no-result": [1, 4],
+          "recovered": [1, 1],
+          "abnormal ends": 0,
+          "changes asked": [0, 2],
+          "verdict mismatch": 0,
+          "denials": 2,
+          "tool errors": 0,
+          "looked at nothing": 0,
+          "gate fails": [0, 1],
+          "flaky passes": 0,
+          "escapes": 0
+        },
+        "card": ["no-result"],
+        "breakdown": {
+          "denial spec-writer/large": 2,
+          "no-result spec-writer/large": 1
+        }
+      }
+    ]
+  },
+  "started_at": "2026-12-01T08:40:00Z",
+  "ended_at": "2026-12-01T09:45:00Z",
+  "next": {"running": [], "live": [], "resumed": [], "cause": ""}
+}

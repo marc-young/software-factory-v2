@@ -341,6 +341,69 @@
   .trends th, .trends td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
   .trends thead th { background: var(--panel); }
   .trends td.pattern { white-space: normal; overflow-wrap: anywhere; min-width: 12em; }
+  .timeline { padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+  .tl-switch { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 13px; }
+  .tl-switch button {
+    padding: 2px 10px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+  .tl-switch button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--card); font-weight: 600; }
+  .tl-switch button:focus-visible, .tl-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .tl-legend { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }
+  .tl-legend li { display: flex; align-items: center; gap: 4px; }
+  .tl-scroll { margin-top: 6px; overflow-x: auto; }
+  .tl-svg { display: block; font-size: 11px; }
+  .tl-svg text { fill: var(--text); }
+  .tl-svg .tl-muted { fill: var(--muted); }
+  .tl-svg .tl-heading { font-size: 13px; font-weight: 600; }
+  .tl-svg [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .tl-grid, .tl-day-line { stroke: var(--line); }
+  .tl-bar { fill: var(--accent); }
+  .tl-bar.rejected { fill: var(--muted); }
+  .tl-none { fill: transparent; }
+  .tl-median { fill: none; stroke: var(--text); stroke-width: 2; }
+  .tl-point { fill: var(--text); }
+  .tl-rule { stroke: var(--muted); stroke-dasharray: 4 3; }
+  .tl-rule-hit { stroke: var(--text); stroke-width: 2.5; }
+  .tl-leader { stroke: var(--muted); }
+  .tl-tag rect { fill: var(--panel); stroke: var(--muted); }
+  .tl-svg .tl-tag text { font-weight: 600; }
+  /* The heat scale: --accent mixed into --card, light to dark; each step's label colour meets 4.5:1 in both palettes. */
+  .tl-h0 rect { fill: var(--panel); }
+  .tl-h1 rect { fill: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+  .tl-h1 text { fill: var(--text); }
+  .tl-h2 rect { fill: color-mix(in srgb, var(--accent) 26%, var(--card)); }
+  .tl-h2 text { fill: var(--text); }
+  .tl-h3 rect { fill: color-mix(in srgb, var(--accent) 40%, var(--card)); }
+  .tl-h3 text { fill: var(--text); }
+  .tl-h4 rect { fill: color-mix(in srgb, var(--accent) 90%, var(--card)); }
+  .tl-h4 text { fill: var(--card); }
+  .tl-h5 rect { fill: color-mix(in srgb, var(--accent) 100%, var(--card)); }
+  .tl-h5 text { fill: var(--card); }
+  .tl-outline rect { fill: none; stroke: var(--line); pointer-events: all; }
+  .tl-fixes { margin: 8px 0 0; padding-left: 0; list-style: none; font-size: 13px; }
+  .tl-fixes li { margin-bottom: 2px; }
+  .tl-fixes .pattern { overflow-wrap: anywhere; }
+  .tl-tip {
+    position: fixed;
+    z-index: 5;
+    max-width: 340px;
+    padding: 4px 8px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--card);
+    color: var(--text);
+    box-shadow: 0 2px 8px var(--shadow);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+  .tl-tip[hidden] { display: none; }
   @media (max-width: 1400px) { .board { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
   @media (max-width: 900px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 600px) {
@@ -352,6 +415,7 @@
     .limit-reset { grid-column: 1 / -1; }
     .trends { padding: 8px; }
     .trends th, .trends td { padding: 4px 6px; }
+    .trends .timeline { padding: 8px 6px; }
     .drawer { width: 100%; }
     .drawer-top { padding: 10px 8px; }
     .drawer-body { flex-direction: column; }
@@ -385,6 +449,7 @@
   <main class="board" id="board" aria-live="polite" tabindex="-1"></main>
 </div>
 <section class="trends" id="trends" aria-label="Trends" hidden></section>
+<div class="tl-tip" id="tl-tip" role="tooltip" hidden></div>
 <footer class="bottom" id="footer"></footer>
 <div class="backdrop" id="backdrop" hidden>
   <section class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" tabindex="-1">
@@ -435,6 +500,24 @@
 ["no-result", "abnormal-end", "usage-limit", "verdict-mismatch", "denials", "tool-errors", "looked-at-nothing", "loop", "gate-fail", "escapes", "reverts"]
 </script>
 
+<script type="application/json" id="trend-timeline">
+{
+  "last": [10, 30, 100, "all"],
+  "default": 30,
+  "median_jobs": 5,
+  "pattern_metrics": {
+    "no-result": "no-result",
+    "abnormal-end": "abnormal ends",
+    "verdict-mismatch": "verdict mismatch",
+    "denials": "denials",
+    "tool-errors": "tool errors",
+    "looked-at-nothing": "looked at nothing",
+    "gate-fail": "gate fails",
+    "escapes": "escapes"
+  }
+}
+</script>
+
 <script>
 "use strict";
 
@@ -477,6 +560,13 @@ const NO_LIMITS = "No usage-limit data. Turn on the host adapter's limits record
   + "periodically, as the host's status-line command or its equivalent (see the install guide). "
   + "If the host reports no usage limits, this panel stays empty.";
 const VIEW_PARTS = ["top", "banner", "board-view", "trends", "footer"];
+// US3.3: the timeline's Last N choices, its default, the median window and each health kind's Factory row.
+const TIMELINE = JSON.parse(document.getElementById("trend-timeline").textContent);
+// The timeline's geometry in pixels, and its number of shaded heat steps.
+const TL = {
+  minCol: 44, total: 110, lane: 30, chart: 180, days: 18, numbers: 20,
+  heading: 28, row: 22, zero: 20, char: 6.6, tag: 26, steps: 5,
+};
 
 // Finished rounds never change, so their verdicts are read once (FR-007).
 const finishedRounds = new Map();
@@ -494,6 +584,12 @@ let agentClocks = [];
 // The open drawer: {id, selected, view, keys, seq}, or null when it is closed.
 let drawer = null;
 let drawerClock = null;
+// The rendered timeline content, the chosen Last N (not remembered across reloads), the width it
+// was drawn at and the observer that redraws it when that width changes.
+let timelineShown = null;
+let timelineLast = TIMELINE.default;
+let timelineWidth = 0;
+let timelineObserver = null;
 
 // FR-002: every string from a job file goes through here before reaching the DOM.
 function esc(value) {
@@ -1047,6 +1143,56 @@ async function mitigations(done) {
   return rows;
 }
 
+// The median of numbers, the mean of the two middle ones for an even count; null for none.
+function median(values) {
+  const sorted = values.slice().sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (!sorted.length) {
+    return null;
+  }
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+// US3.3: the timeline. Every finished job by ended_at, then job number, each with its cost, the median
+// of the numeric costs among it and the jobs before it in the median window, and its metric values
+// per group (null when absent or of the other kind); and a fix per Mitigations row in that order.
+function timeline(kinds, done, rows) {
+  const ordered = done.slice()
+    .sort((a, b) => parseTime(a[1].ended_at) - parseTime(b[1].ended_at) || sequence(a[0]) - sequence(b[0]));
+  const groups = groupOrder(kinds).filter((name) => ordered.some(([, r]) => groupsByName(r).has(name)))
+    .map((name) => ({name, keys: [...kinds.get(name)]}));
+  const costs = ordered.map(([, record]) => isNumber(record.cost_usd) ? record.cost_usd : null);
+  const jobs = ordered.map(([id, record], i) => {
+    const own = groupsByName(record);
+    const match = /^(\d+)-/.exec(id);
+    return {
+      id,
+      num: match ? match[1] : id,
+      title: typeof record.title === "string" ? record.title : "",
+      issue: Number.isInteger(record.issue) ? record.issue : null,
+      issueUrl: webUrl(record.issue_url),
+      stage: record.stage,
+      ended: record.ended_at,
+      day: record.ended_at.slice(0, 10),
+      cost: costs[i],
+      median: median(costs.slice(Math.max(0, i + 1 - TIMELINE.median_jobs), i + 1).filter(isNumber)),
+      values: groups.map((g) => g.keys.map(([key, kind]) => {
+        const group = own.get(g.name);
+        const value = group && has(group.metrics, key) ? group.metrics[key] : null;
+        return kindOf(value) === kind ? value : null;
+      })),
+    };
+  });
+  const fixes = [];
+  for (const job of jobs) {
+    for (const row of rows.filter((m) => m.id === job.id)) {
+      fixes.push({...row, tag: `F${fixes.length + 1}`, kind: row.pattern.slice(row.pattern.lastIndexOf(" ") + 1),
+                  day: job.day});
+    }
+  }
+  return {groups, jobs, fixes};
+}
+
 // US3.1. A window is valid under ADR 0033 item 3, with the snapshot's time format; else null.
 function limitWindow(value) {
   if (!isObject(value)) {
@@ -1091,7 +1237,7 @@ async function load() {
       board: {problem: "Cannot read the jobs/ folder listing.", unknown: [], cards: [],
               repo: null, running: 0, total: money(0), measurementOff: false},
       totals: [],
-      trends: {tables: [], mitigations: []},
+      trends: {tables: [], mitigations: [], timeline: {groups: [], jobs: [], fixes: []}},
     };
   }
   const ids = folders(listing);
@@ -1107,6 +1253,7 @@ async function load() {
   const ascending = entries.slice().reverse();
   const kinds = metricKinds(ascending.map(([, record]) => record));
   const done = ascending.filter(finished);
+  const rows = await mitigations(done);
   return {
     board: {
       problem: null,
@@ -1118,7 +1265,7 @@ async function load() {
       measurementOff,
     },
     totals: totals(kinds, ascending.map(([, record]) => record)),
-    trends: {tables: trendTables(kinds, done), mitigations: await mitigations(done)},
+    trends: {tables: trendTables(kinds, done), mitigations: rows, timeline: timeline(kinds, done, rows)},
   };
 }
 
@@ -1307,22 +1454,319 @@ function link(url, label, number) {
   return url ? `<a href="${esc(url)}" rel="noreferrer">${esc(label)}${number === null ? "" : " #" + number}</a>` : NONE;
 }
 
-// US3.3: a table per group by week, newest first, then the Mitigations table.
+// US3.3: the timeline card's fixed parts; drawTimeline() fills the chart and the fix list.
+function timelineCard() {
+  const buttons = TIMELINE.last.map((n) => `<button type="button" data-last="${esc(n)}" aria-pressed="false">`
+    + `${n === "all" ? "All" : esc(n)}</button>`).join("");
+  const mark = (inner) => `<svg width="16" height="12" aria-hidden="true">${inner}</svg>`;
+  const legend = [
+    [mark('<rect class="tl-bar" x="3" y="1" width="10" height="10"></rect>'), "job cost"],
+    [mark('<rect class="tl-bar rejected" x="3" y="1" width="10" height="10"></rect>'), "rejected job"],
+    [mark('<line class="tl-median" x1="0" y1="6" x2="16" y2="6"></line><circle class="tl-point" cx="8" cy="6" r="3"></circle>'), "median"],
+    [mark('<line class="tl-rule" x1="8" y1="0" x2="8" y2="12"></line>'), "fix rule"],
+  ];
+  return '<h2>Job timeline</h2><div class="timeline" id="timeline">'
+    + `<div class="tl-switch" role="group" aria-label="Last N jobs"><span>Last</span>${buttons}<span>jobs</span></div>`
+    + '<ul class="tl-legend">' + legend.map(([icon, label]) => `<li>${icon}${esc(label)}</li>`).join("") + "</ul>"
+    + '<div class="tl-scroll"></div><h3 class="sr">Health fixes</h3><div class="tl-list"></div></div>';
+}
+
+// A job's tooltip text, then a value.
+function jobTip(job, value) {
+  return `job ${job.num} · ${job.title} · issue ${job.issue === null ? NONE : "#" + job.issue} · `
+    + `${job.stage} · ${job.day} · ${value}`;
+}
+
+function metricText(kind, value) {
+  return kind === "count" ? String(value) : `${value[0]}/${value[1]}`;
+}
+
+// A heat cell: its step (0 for a zero value, null for the whole-0 outline) and its label, or none.
+function heatCell(kind, value, max) {
+  if (kind === "ratio") {
+    const [part, whole] = value;
+    const fraction = whole === 0 ? null : part / whole;
+    return {fraction, label: part > 0 ? metricText(kind, value) : null};
+  }
+  return {fraction: max > 0 ? value / max : 0, label: value > 0 ? metricText(kind, value) : null};
+}
+
+function heatStep(fraction) {
+  return fraction <= 0 ? 0 : Math.min(TL.steps, Math.ceil(fraction * TL.steps));
+}
+
+// A group's rows over the shown jobs. A key with no value there has no row; one whose every value is
+// zero (a count of 0, a ratio with part 0) goes into the zero list instead, in key order.
+function stripRows(group, index, jobs) {
+  const rows = [];
+  const zero = [];
+  group.keys.forEach(([key, kind], k) => {
+    const values = jobs.map((job) => job.values[index][k]);
+    const present = values.filter((value) => value !== null);
+    if (!present.length) {
+      return;
+    }
+    if (present.every((value) => (kind === "count" ? value : value[0]) === 0)) {
+      zero.push(key);
+      return;
+    }
+    const sum = kind === "count" ? present.reduce((s, v) => s + v, 0)
+      : present.reduce((s, v) => [s[0] + v[0], s[1] + v[1]], [0, 0]);
+    rows.push({key, kind, values, max: kind === "count" ? Math.max(...present) : 0, total: sumText(kind, sum)});
+  });
+  return {rows, zero};
+}
+
+// The USD axis step: the smallest listed step that splits top into at most five.
+function axisStep(top) {
+  for (let scale = 1; scale <= 1e6; scale *= 10) {
+    for (const base of [0.05, 0.1, 0.2, 0.25, 0.5]) {
+      if (top / (base * scale) <= 5) {
+        return base * scale;
+      }
+    }
+  }
+  return top;
+}
+
+// Tag positions: each centred on its rule, moved sideways so no two overlap, within [low, high].
+function tagPositions(wanted, low, high) {
+  const gap = TL.tag + 4;
+  const places = [];
+  wanted.forEach((x, i) => places.push(Math.max(x, low, i ? places[i - 1] + gap : low)));
+  for (let i = places.length - 1; i >= 0; i--) {
+    places[i] = Math.min(places[i], i === places.length - 1 ? high : places[i + 1] - gap);
+  }
+  return places;
+}
+
+function label(text, width) {
+  const fit = Math.max(1, Math.floor(width / TL.char));
+  return text.length <= fit ? esc(text) : esc(text.slice(0, fit - 1)) + "…";
+}
+
+// The timeline's SVG for the shown jobs at a width.
+function timelineSvg(content, jobs, fixes, width) {
+  const strips = content.groups.map((group, i) => ({name: group.name, ...stripRows(group, i, jobs)}))
+    .filter((strip) => strip.rows.length || strip.zero.length);
+  const shownCosts = jobs.map((job) => job.cost).concat(jobs.map((job) => job.median)).filter(isNumber);
+  const peak = Math.max(0, ...shownCosts);
+  const step = axisStep(peak || 1);
+  const top = Math.max(step, Math.ceil(peak / step - 1e-9) * step);
+  const ticks = [];
+  for (let n = 0; n * step <= top + 1e-9; n++) {
+    ticks.push(n * step);
+  }
+  const names = strips.flatMap((strip) => strip.rows.map((row) => row.key)).concat(ticks.map(money));
+  const gutter = Math.min(260, Math.max(72, Math.round(Math.max(...names.map((n) => n.length)) * TL.char) + 16));
+  const col = Math.max(TL.minCol, (width - gutter - TL.total) / jobs.length);
+  const right = gutter + col * jobs.length;
+  const svgWidth = Math.ceil(right + TL.total);
+  const x = (i) => gutter + col * i;
+  const chartTop = TL.lane + 8;
+  const chartBottom = chartTop + TL.chart;
+  const y = (value) => chartBottom - value / top * TL.chart;
+  const out = [];
+  for (const value of ticks) {
+    out.push(`<line class="tl-grid" x1="${gutter}" x2="${right}" y1="${y(value)}" y2="${y(value)}"></line>`
+      + `<text class="tl-muted" x="${gutter - 6}" y="${y(value) + 4}" text-anchor="end">${money(value)}</text>`);
+  }
+  // Cost columns: a bar per numeric cost; a null cost keeps a focusable, unpainted slot for its n/a tooltip.
+  jobs.forEach((job, i) => {
+    const barWidth = Math.min(col * 0.6, 40);
+    if (job.cost === null) {
+      out.push(`<rect class="tl-none tl-target" tabindex="0" aria-label="${esc(jobTip(job, "cost " + NOT_MEASURED))}" `
+        + `x="${x(i) + (col - barWidth) / 2}" y="${chartTop}" width="${barWidth}" height="${TL.chart}"></rect>`);
+      return;
+    }
+    const height = Math.max(job.cost > 0 ? 1 : 0, chartBottom - y(job.cost));
+    out.push(`<rect class="tl-bar${job.stage === "rejected" ? " rejected" : ""} tl-target" tabindex="0" `
+      + `aria-label="${esc(jobTip(job, "cost " + money(job.cost)))}" x="${x(i) + (col - barWidth) / 2}" `
+      + `y="${chartBottom - height}" width="${barWidth}" height="${height}"></rect>`);
+  });
+  // The rolling median: a line through each point, broken where a job has none.
+  let path = "";
+  let latest = null;
+  jobs.forEach((job, i) => {
+    if (job.median === null) {
+      latest = latest && {...latest, broken: true};
+      return;
+    }
+    const point = {x: x(i) + col / 2, y: y(job.median), job};
+    path += `${latest === null || latest.broken ? "M" : "L"}${point.x} ${point.y} `;
+    latest = point;
+  });
+  if (path) {
+    out.push(`<path class="tl-median" d="${path.trim()}"></path>`);
+  }
+  jobs.forEach((job, i) => {
+    if (job.median !== null) {
+      out.push(`<circle class="tl-point tl-target" tabindex="0" r="3.5" cx="${x(i) + col / 2}" cy="${y(job.median)}" `
+        + `aria-label="${esc(jobTip(job, `median of the last ${TIMELINE.median_jobs} jobs ${money(job.median)}`))}">`
+        + "</circle>");
+    }
+  });
+  if (latest !== null) {
+    out.push(`<text class="tl-heading" x="${latest.x + 8}" y="${latest.y - 6}">${money(latest.job.median)}</text>`);
+  }
+  // Days over the job numbers, with a hairline between days.
+  const daysTop = chartBottom + 4;
+  const numbersTop = daysTop + TL.days;
+  const stripsTop = numbersTop + TL.numbers + 4;
+  const days = [];
+  jobs.forEach((job, i) => {
+    if (days.length && days[days.length - 1].day === job.day) {
+      days[days.length - 1].end = i + 1;
+    } else {
+      days.push({day: job.day, start: i, end: i + 1});
+    }
+  });
+  for (const {day, start, end} of days) {
+    const span = col * (end - start);
+    const text = span >= 10 * TL.char + 4 ? day : span >= 5 * TL.char + 4 ? day.slice(5) : "";
+    out.push(`<text class="tl-muted" x="${x(start) + span / 2}" y="${daysTop + 12}" text-anchor="middle">`
+      + `${esc(text)}<title>${esc(day)}</title></text>`);
+  }
+  jobs.forEach((job, i) => {
+    out.push(`<text x="${x(i) + col / 2}" y="${numbersTop + 14}" text-anchor="middle">${esc(job.num)}</text>`);
+  });
+  // Heat strips, one per group, with a totals column and the zero line.
+  let row = stripsTop;
+  const targets = new Map();
+  for (const strip of strips) {
+    out.push(`<text class="tl-heading" x="4" y="${row + 18}">${esc(strip.name)}</text>`
+      + `<text class="tl-muted" x="${right + 8}" y="${row + 18}">total</text>`);
+    row += TL.heading;
+    for (const metric of strip.rows) {
+      if (strip.name === FACTORY_GROUP) {
+        targets.set(metric.key, row);
+      }
+      out.push(`<text x="${gutter - 6}" y="${row + 15}" text-anchor="end">${label(metric.key, gutter - 12)}`
+        + `<title>${esc(metric.key)}</title></text>`);
+      metric.values.forEach((value, i) => {
+        if (value === null) {
+          return;
+        }
+        const cell = heatCell(metric.kind, value, metric.max);
+        const kind = cell.fraction === null ? "tl-outline" : `tl-h${heatStep(cell.fraction)}`;
+        const fits = cell.label !== null && cell.label.length * TL.char <= col - 6;
+        out.push(`<g class="${kind} tl-target" tabindex="0" `
+          + `aria-label="${esc(jobTip(jobs[i], `${strip.name} ${metric.key}: ${metricText(metric.kind, value)}`))}">`
+          + `<rect x="${x(i) + 2}" y="${row + 2}" width="${col - 4}" height="${TL.row - 4}" rx="2"></rect>`
+          + (fits ? `<text x="${x(i) + col / 2}" y="${row + 15}" text-anchor="middle">${esc(cell.label)}</text>` : "")
+          + "</g>");
+      });
+      out.push(`<text x="${right + 8}" y="${row + 15}">${esc(metric.total)}</text>`);
+      row += TL.row;
+    }
+    if (strip.zero.length) {
+      out.push(`<text class="tl-muted" x="4" y="${row + 14}">${esc("All zero: " + strip.zero.join(", "))}</text>`);
+      row += TL.zero;
+    }
+  }
+  const bottom = row + 4;
+  for (const {start} of days.slice(1)) {
+    out.push(`<line class="tl-day-line" x1="${x(start)}" x2="${x(start)}" y1="${chartTop}" y2="${bottom}"></line>`);
+  }
+  // Fix rules just after their job's column, darker on the Factory row their kind names, and tags above.
+  const after = jobs.map(() => []);
+  for (const fix of fixes) {
+    after[jobs.findIndex((job) => job.id === fix.id)].push(fix);
+  }
+  const rules = after.flatMap((list, i) => list.map((fix, k) => ({fix, x: x(i + 1) + (k - (list.length - 1) / 2) * 5})));
+  const places = tagPositions(rules.map((r) => r.x), TL.tag / 2 + 2, svgWidth - TL.tag / 2 - 2);
+  const tags = [];
+  rules.forEach(({fix, x: at}, i) => {
+    out.push(`<line class="tl-rule" x1="${at}" x2="${at}" y1="${chartTop}" y2="${bottom}"></line>`);
+    const target = targets.get(TIMELINE.pattern_metrics[fix.kind]);
+    if (target !== undefined) {
+      out.push(`<line class="tl-rule-hit" x1="${at}" x2="${at}" y1="${target + 1}" y2="${target + TL.row - 1}"></line>`);
+    }
+    out.push(`<line class="tl-leader" x1="${places[i]}" y1="${TL.lane - 6}" x2="${at}" y2="${chartTop}"></line>`);
+    tags.push(`<g class="tl-tag tl-target" tabindex="0" aria-label="${esc(`${fix.tag} · ${fix.pattern} · job ${fix.id} · merged ${fix.day}`)}">`
+      + `<rect x="${places[i] - TL.tag / 2}" y="4" width="${TL.tag}" height="${TL.lane - 10}" rx="3"></rect>`
+      + `<text x="${places[i]}" y="${TL.lane - 10}" text-anchor="middle">${esc(fix.tag)}</text></g>`);
+  });
+  // The tags come first, so the tab order follows the page from the top.
+  return `<svg class="tl-svg" width="${svgWidth}" height="${bottom}" viewBox="0 0 ${svgWidth} ${bottom}" `
+    + `role="group" aria-label="Job timeline: cost, median and metrics per job">${tags.join("")}${out.join("")}</svg>`;
+}
+
+// US3.3: draws the timeline for the chosen Last N at its card's width, from the content already loaded.
+function drawTimeline() {
+  const card = document.getElementById("timeline");
+  if (card === null || timelineShown === null) {
+    return;
+  }
+  hideTip();
+  const scroller = card.querySelector(".tl-scroll");
+  timelineWidth = scroller.clientWidth;
+  for (const button of card.querySelectorAll("[data-last]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.last === String(timelineLast)));
+  }
+  const jobs = timelineLast === "all" ? timelineShown.jobs : timelineShown.jobs.slice(-timelineLast);
+  const ids = new Set(jobs.map((job) => job.id));
+  const fixes = timelineShown.fixes.filter((fix) => ids.has(fix.id));
+  scroller.innerHTML = timelineSvg(timelineShown, jobs, fixes, timelineWidth);
+  card.querySelector(".tl-list").innerHTML = fixes.length ? '<ol class="tl-fixes">' + fixes.map((fix) =>
+    `<li><strong>${esc(fix.tag)}</strong> <span class="pattern">${esc(fix.pattern)}</span> · job ${esc(fix.id)} · `
+    + `${link(fix.issueUrl, "issue", fix.issue)} · ${link(fix.prUrl, "PR", fix.pr)} · merged ${esc(fix.day)}</li>`).join("")
+    + "</ol>" : '<p class="empty">No health fixes among these jobs.</p>';
+}
+
+// Redraws the timeline whenever its card's width changes, the first draw included.
+function watchTimeline() {
+  if (timelineObserver !== null) {
+    timelineObserver.disconnect();
+    timelineObserver = null;
+  }
+  const card = document.getElementById("timeline");
+  timelineWidth = 0;
+  if (card === null) {
+    return;
+  }
+  timelineObserver = new ResizeObserver(() => {
+    const width = card.querySelector(".tl-scroll").clientWidth;
+    if (width && width !== timelineWidth) {
+      drawTimeline();
+    }
+  });
+  timelineObserver.observe(card);
+}
+
+function showTip(target) {
+  const tip = document.getElementById("tl-tip");
+  tip.textContent = target.getAttribute("aria-label");
+  tip.hidden = false;
+  const box = target.getBoundingClientRect();
+  const left = Math.min(Math.max(4, box.left + box.width / 2 - tip.offsetWidth / 2), innerWidth - tip.offsetWidth - 4);
+  const above = box.top - tip.offsetHeight - 6;
+  tip.style.left = `${Math.max(4, left)}px`;
+  tip.style.top = `${above >= 4 ? above : box.bottom + 6}px`;
+}
+
+function hideTip() {
+  document.getElementById("tl-tip").hidden = true;
+}
+
+// US3.3: the timeline, then a table per group by week, newest first, then the Mitigations table.
 function renderTrends(trends) {
-  const parts = trends.tables.map((t) => `<h2>${esc(t.name)}</h2>` + table(
+  timelineShown = trends.timeline.jobs.length ? trends.timeline : null;
+  const parts = timelineShown === null ? [] : [timelineCard()];
+  const tables = trends.tables.map((t) => `<h2>${esc(t.name)}</h2>` + table(
     ["week", "jobs", ...t.columns, "total cost", "average cost"],
     t.rows.map((row) => `<tr><th scope="row">${esc(row.week)}</th><td>${row.jobs}</td>`
       + row.metrics.map((value) => `<td>${esc(value)}</td>`).join("")
       + `<td>${esc(row.total)}</td><td>${esc(row.average)}</td></tr>`)));
-  if (!parts.length) {
-    parts.push('<p class="empty">No finished jobs with metrics yet.</p>');
-  }
+  parts.push(...(tables.length ? tables : ['<p class="empty">No finished jobs with metrics yet.</p>']));
   parts.push("<h2>Mitigations</h2>");
   parts.push(trends.mitigations.length ? table(["week", "pattern", "job", "issue", "PR"],
     trends.mitigations.map((m) => `<tr><td>${esc(m.week)}</td><td class="pattern">${esc(m.pattern)}</td>`
       + `<td>${esc(m.id)}</td><td>${link(m.issueUrl, "issue", m.issue)}</td><td>${link(m.prUrl, "PR", m.pr)}</td></tr>`))
     : '<p class="empty">No merged health-proposal fixes.</p>');
+  hideTip();
   document.getElementById("trends").innerHTML = parts.join("");
+  watchTimeline();
 }
 
 // The view the URL fragment names: Trends at #trends, else the board. The drawer opens only from the board.
@@ -1774,6 +2218,31 @@ document.addEventListener("keydown", (event) => {
   }
 });
 window.addEventListener("hashchange", showView);
+// The timeline's Last N switch redraws only the timeline, with no fetch; its marks show their tooltip
+// on hover and on focus.
+const trendsView = document.getElementById("trends");
+trendsView.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-last]");
+  if (button) {
+    timelineLast = TIMELINE.last.find((n) => String(n) === button.dataset.last);
+    drawTimeline();
+  }
+});
+for (const type of ["mouseover", "focusin"]) {
+  trendsView.addEventListener(type, (event) => {
+    const target = event.target.closest(".tl-target");
+    if (target) {
+      showTip(target);
+    }
+  });
+}
+for (const type of ["mouseout", "focusout"]) {
+  trendsView.addEventListener(type, (event) => {
+    if (event.target.closest(".tl-target")) {
+      hideTip();
+    }
+  });
+}
 
 // Elapsed times and the limits panel's clock-bound text move with the clock;
 // only their text is updated, not the board.
