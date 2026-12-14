@@ -1,14 +1,17 @@
-"""The browser tool the UI and UX reviewers look at pages through (spec 014 US5).
+"""The browser tool the builder and the UI and UX reviewers look at pages through
+(spec 014 US5).
 
-A reviewer runs the main checkout's copy, never the workspace's:
+An agent runs the main checkout's copy, never the workspace's:
 
     python3 -B factory_browse.py <job id> <lens> <command> [<args>]
 
-The lens is ui or ux. The tool names the session `<job id>-reviewer-<lens>`
-and computes the reviewer's port itself, as the next-action tool does (spec
-025 FR-004): ports.base + ports.step * <job number> + the reviewer's offset,
-from the merged configuration. So the session and the localhost URL on that
-port (spec 010 FR-008) hold in code, not only in the reviewer's instructions.
+The lens is builder, ui or ux. The tool names the session `<job id>-builder`
+for the builder and `<job id>-reviewer-<lens>` for a reviewer, and computes the
+agent's port itself, as the next-action tool does (spec 025 FR-004):
+ports.base + ports.step * <job number> + the lens's offset (`builder`,
+`reviewer-ui` or `reviewer-ux` in factory_next.PORT_OFFSETS), from the merged
+configuration. So the session and the localhost URL on that port (spec 010
+FR-008) hold in code, not only in the agent's instructions.
 
 Commands, each one call (open two) to the browser backend BROWSER_CLI, always
 `[BROWSER_CLI, "--session", <session>, ...]` as an argument list, no shell:
@@ -16,16 +19,21 @@ Commands, each one call (open two) to the browser backend BROWSER_CLI, always
     open <path> <width> <height>   set viewport, then open http://localhost:<port><path>
     wait <ms>                      wait 1 to 60000 milliseconds
     screenshot <name>              save <temp>/factory-browse/<session>/<name>.png, print its path
-    eval <expression>              print the backend's output unchanged
-    click <selector>
+    eval <expression>              run "{\\n" + expression + "\\n}", print the backend's output unchanged
+    click <selector>               print CLICKED <selector>
+    focus <selector>               print FOCUSED <selector>
+    press <key>                    print PRESSED <key>
     close
 
-The path is non-empty and has no whitespace or control character; a path
-without a leading `/` is taken as `/<path>`, and a drive path (`C:...`, the
-form Git Bash makes of `/dashboard.html`) is refused with a hint to drop the
-`/`. Width and height are integers from 100 to 4000; a name is letters,
-digits, `_` and `-`, starting with a letter or digit; an expression or a
-selector is one non-empty argument that does not start with `-`. The backend
+The eval block gives each call its own scope, so a top-level `const` or `let`
+never clashes with a later call on the same page. The path is non-empty and
+has no whitespace or control character; a path without a leading `/` is taken
+as `/<path>`, and a drive path (`C:...`, the form Git Bash makes of
+`/dashboard.html`) is refused with a hint to drop the `/`. Width and height
+are integers from 100 to 4000; a name is letters, digits, `_` and `-`,
+starting with a letter or digit; an expression or a selector is one non-empty
+argument that does not start with `-`; a key is letters and digits, or such
+words joined by `+` (for example `Enter` or `Shift+Tab`). The backend
 runs through one command runner, which tests replace. The default runner never
 lets the command interpreter act on an argument. When the backend resolves to
 a batch file that is an npm shim, it runs the shim's target instead, as an
@@ -34,7 +42,8 @@ shim's `%*` line, an existing `.js` file (run through the shim's `node.exe`,
 else `node` on PATH) or `.exe` file. When a batch file would still run (a shim
 with no such target, or a `node` that is a batch file), an argument holding
 any of `" & | < > ^ % !` or a line break is a usage error, refused before any
-backend call.
+backend call; the wrapped eval argument holds line breaks, so such a backend
+refuses every eval.
 
 Exit codes: 0 done; 1 the backend can't be run or exits non-zero (a failing
 `set viewport` makes no `open` call); 2 a usage or configuration error, with no
@@ -57,12 +66,15 @@ import factory_next
 
 TOOL = "factory_browse"
 BROWSER_CLI = "agent-browser"
-USAGE = f"usage: {TOOL}.py <job id> <ui|ux> <open|wait|screenshot|eval|click|close> [<args>]"
+USAGE = (f"usage: {TOOL}.py <job id> <builder|ui|ux> "
+         f"<open|wait|screenshot|eval|click|focus|press|close> [<args>]")
 JOB_ID = re.compile(r"[0-9]{3}-[a-z0-9]+(-[a-z0-9]+)*")
-LENSES = ("ui", "ux")
+LENSES = ("builder", "ui", "ux")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+KEY = re.compile(r"[A-Za-z0-9]+(\+[A-Za-z0-9]+)*")
 DIGITS = re.compile(r"[0-9]+")
-ARGUMENTS = {"open": 3, "wait": 1, "screenshot": 1, "eval": 1, "click": 1, "close": 0}
+ARGUMENTS = {"open": 3, "wait": 1, "screenshot": 1, "eval": 1, "click": 1, "focus": 1,
+             "press": 1, "close": 0}
 SIZE = (100, 4000)
 WAIT_MS = (1, 60000)
 SCREENSHOT_DIR = "factory-browse"
@@ -195,7 +207,7 @@ def parse(argv):
     if not JOB_ID.fullmatch(job_id):
         raise UsageError(f"bad job id {job_id!r}")
     if lens not in LENSES:
-        raise UsageError(f"the lens must be ui or ux, found {lens!r}")
+        raise UsageError(f"the lens must be builder, ui or ux, found {lens!r}")
     if command not in ARGUMENTS:
         raise UsageError(f"unknown command {command!r}; {USAGE}")
     if len(args) != ARGUMENTS[command]:
@@ -212,13 +224,21 @@ def parse(argv):
                              f"starting with a letter or digit, found {args[0]!r}")
     elif command == "eval":
         plain_argument(args[0], "expression")
-    elif command == "click":
+    elif command in ("click", "focus"):
         plain_argument(args[0], "selector")
+    elif command == "press":
+        if not KEY.fullmatch(args[0]):
+            raise UsageError(f"the key must be letters and digits, or such words joined "
+                             f"by +, found {args[0]!r}")
     return job_id, lens, command, args
 
 
+def session_name(job_id, lens):
+    return f"{job_id}-builder" if lens == "builder" else f"{job_id}-reviewer-{lens}"
+
+
 def port(config, job_id, lens):
-    """FR-004 of spec 025 for the reviewer of this lens."""
+    """FR-004 of spec 025 for the agent of this lens."""
     ports = config.get("ports")
     values = []
     for key in ("base", "step"):
@@ -226,11 +246,12 @@ def port(config, job_id, lens):
         if not isinstance(value, int) or isinstance(value, bool):
             raise UsageError(f"configuration ports.{key} must be an integer, found {value!r}")
         values.append(value)
-    return values[0] + values[1] * int(job_id[:3]) + factory_next.PORT_OFFSETS[f"reviewer-{lens}"]
+    offset = factory_next.PORT_OFFSETS["builder" if lens == "builder" else f"reviewer-{lens}"]
+    return values[0] + values[1] * int(job_id[:3]) + offset
 
 
 class Browser:
-    """One reviewer's session. runner(args) -> (code, stdout, stderr)."""
+    """One agent's session. runner(args) -> (code, stdout, stderr)."""
 
     def __init__(self, session, runner):
         self.session = session
@@ -256,7 +277,7 @@ class Browser:
 
 def browse(parsed, config, runner, temp_root, out):
     job_id, lens, command, args = parsed
-    session = f"{job_id}-reviewer-{lens}"
+    session = session_name(job_id, lens)
     url_base = f"http://localhost:{port(config, job_id, lens)}"
     browser = Browser(session, runner)
     if command == "open":
@@ -281,12 +302,14 @@ def browse(parsed, config, runner, temp_root, out):
         browser.call("screenshot", str(target))
         print(target, file=out)
     elif command == "eval":
-        browser.check(("eval", args[0]))
-        out.write(browser.call("eval", args[0]))
-    elif command == "click":
-        browser.check(("click", args[0]))
-        browser.call("click", args[0])
-        print(f"CLICKED {args[0]}", file=out)
+        block = "{\n" + args[0] + "\n}"
+        browser.check(("eval", block))
+        out.write(browser.call("eval", block))
+    elif command in ("click", "focus", "press"):
+        browser.check((command, args[0]))
+        browser.call(command, args[0])
+        done = {"click": "CLICKED", "focus": "FOCUSED", "press": "PRESSED"}[command]
+        print(f"{done} {args[0]}", file=out)
     else:
         browser.check(("close",))
         browser.call("close")
