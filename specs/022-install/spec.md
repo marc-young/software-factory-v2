@@ -25,7 +25,8 @@ manifest, including paths with spaces and unsafe paths.
    default branch exists on `origin`; the host has a shipped adapter (024), and
    the host and the language runtime meet the minimum versions; and, when the
    project's changes show up on a page, the browser backend (`agent-browser`,
-   014 US5) is on `PATH`. No shipped path, checks script or upstream pin
+   014 US5, which the builder and the UI and UX reviewers look through) is on
+   `PATH`. No shipped path, checks script or upstream pin
    already exists. If one does, the agent shows the clash and asks. An existing
    permission settings file has the factory's allowlist entries merged in, not
    overwritten.
@@ -59,9 +60,10 @@ manifest, including paths with spaces and unsafe paths.
    unchanged from the source; the ignore rules work as intended;
    every shipped file is committable; the pin is a 40-character hex SHA; and,
    when the project's changes show up on a page, the browser backend runs
-   (`agent-browser --version`). Without it the UI and UX reviewers can't look
-   at pages: they write `LOOKED AT: nothing (<reason>)` and ask for CHANGES on
-   every page-facing change (014 US4.3).
+   (`agent-browser --version`). Without it the builder can't check a criterion
+   on a page (013 US2.3), and the UI and UX reviewers can't look at pages:
+   they write `LOOKED AT: nothing (<reason>)` and ask for CHANGES on every
+   page-facing change (014 US4.3).
 5. **Hand over**: commit on the user's current branch, show the diff, and ask
    before pushing (jobs branch from the remote base, so the install must be
    there first). Tell the user how to start, how approval works, to start with
