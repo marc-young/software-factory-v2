@@ -15,14 +15,32 @@ dashboard page. It polls the job folders every 2 seconds and shows each job as
 a card in its stage's column. It needs no build step and no backend.
 
 **Independent Test**: serve the page from a temp folder with fixture jobs in
-every stage, and check the columns and cards.
+every stage, and check the columns and cards. The Done fixtures end in two
+years, two months, a week that crosses a month boundary, two weeks and two
+days of one week, with rejected jobs among them: fixture `023` ends in 2025,
+and fixture `024` has no parsable `ended_at`, so it goes in `No end date`.
 
 **Acceptance Scenarios**:
 
 1. **Given** jobs, **Then** the columns are: Intake (intake, needs-info), Spec,
    Build (build, gate), Review, Approve (approve, merging), Needs human, Done
    (merged, rejected). Each column header says who works there and how many
-   cards it holds. Newest cards come first.
+   cards it holds. Newest cards come first. The Done column groups its cards
+   in nested, collapsible groups by the UTC date of `ended_at`: year (`2026`),
+   month (`December 2026`), week (`Week of 30 Nov`, the Monday 00:00 UTC; a
+   week that crosses a month boundary is one group under each month, holding
+   only that month's days) and day (`Sat 12 Dec`). Groups come newest first at
+   every level, and the cards in a day keep the board order. Done cards whose
+   `ended_at` does not parse go in one last group, `No end date`, after the
+   oldest year. Each group header gives its name and card count (`1 job`,
+   `<n> jobs`), plus `, <k> rejected` when it holds rejected jobs. With no
+   stored state, only the groups that hold the newest Done day are open. The
+   browser remembers each group's open state (local storage key
+   `factory-dashboard-done-groups`); a redraw keeps every group's state, the
+   focused group header and the scroll position, and only a new group gets its
+   default. `Expand all` and `Collapse all` at the top of the column open or
+   close every Done group. The column's count still counts every Done card,
+   and with no Done cards the column shows `No jobs`, with no buttons.
 2. **Given** a card, **Then** it shows the job number and slug, a pulse when
    running, a flag (`your call` for needs-human, `asked author`, `rejected`),
    the title, links to the issue and PR, one row per round (gate chip, then a
@@ -86,8 +104,10 @@ two fixes on one day, beside `016`'s two fixes after one column. The finished
 fixtures end in three weeks (2026-11-09, 2026-11-23 and 2026-11-30) with an
 empty week (2026-11-16) between them, and `015`'s Factory `recovered` is
 `[0, 0]`, so the Weekly section shows gap weeks, dashed segments and a weekly
-ratio with a whole of 0. Serving only unfinished jobs shows the note and no
-timeline or Weekly section.
+ratio with a whole of 0. Fixture `023` (2025) is the timeline's oldest
+column; it has no cost and no metrics, so the three weeks above still hold
+every finished job with a metric group. Serving only unfinished jobs shows the
+note and no timeline or Weekly section.
 
 **Acceptance Scenarios**:
 

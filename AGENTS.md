@@ -128,7 +128,9 @@ the board with the fixture jobs, copy `factory/dashboard.html`,
 `python3 -m http.server <port> --directory <that folder>` and open
 `/dashboard.html`. A click on a card (or Enter or Space on a focused card)
 opens the job's drawer; the fixture jobs include job and round files for
-checking it. The limits panel and the totals strip are on the board; the
+checking it. The Done column groups its cards by year, month, week and day,
+in groups that open and close, and the browser remembers which groups are
+open. The limits panel and the totals strip are on the board; the
 Trends view is at `/dashboard.html#trends`. The header's Theme control picks
 System (the default, which follows the browser's light or dark preference),
 Light or Dark, and the browser remembers the choice.
