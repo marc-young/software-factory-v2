@@ -5,7 +5,7 @@ Changes that installed projects must act on, newest first. Head each entry
 and ignore lines, which the updater makes) and `### Manual steps` (anything
 else). The updater reads the entries newer than a project's pin.
 
-## #PRNUM: Browser tool: a builder lens, one scope per eval, and focus and press
+## #198: Browser tool: a builder lens, one scope per eval, and focus and press
 
 ### Manual steps
 - Render the host-loaded files again after updating: `python3 -B factory/bin/factory_render.py`.
