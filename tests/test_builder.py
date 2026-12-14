@@ -138,9 +138,11 @@ class BuilderTest(unittest.TestCase):
             "`<job folder>/round-<k>/checks.md` and `<job folder>/round-<k>/checks.log`",
             "every review whose first line is `VERDICT: CHANGES` in the last round's folder",
             "the named `<job folder>/feedback-<k>.md`",
-            "the last round's results and the newest feedback file, if any",
+            "the last round's results and the newest feedback file, if any; find the "
+            "feedback files with the file-search tool.",
             "For history, also read `<job folder>/decision.md`, every "
-            "`<job folder>/decision-<k>.md` and every round folder.",
+            "`<job folder>/decision-<k>.md` and every round folder that exists; find them "
+            "with the file-search tool.",
             "Address every finding",
             "Feedback wins over reviews and the spec where they disagree.",
         )
@@ -264,6 +266,15 @@ class BuilderTest(unittest.TestCase):
 
     def test_fr006_local_additions_only_through_the_contract(self):
         self.assertEqual(self.text.count("factory/local/builder.md"), 1)
+
+    def test_fr007_optional_paths(self):
+        self.assert_in_order(
+            self.text,
+            "Never probe for it from the shell; when it is missing, go on without it.",
+            "Check whether any file or folder that may be missing exists with the "
+            "file-search tool, never from the shell. A shell command that lists a missing "
+            "path fails the call, even with its error output hidden.",
+        )
 
 
 if __name__ == "__main__":

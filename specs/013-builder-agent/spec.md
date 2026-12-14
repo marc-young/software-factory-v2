@@ -39,7 +39,9 @@ with a fake forge, and check the branch, the PR call and the report.
 5. **Given** a later round, **Then** it reads the round's failing gate record
    and log, or every `VERDICT: CHANGES` review, or the named feedback file
    (with `decision.md`, every `decision-<k>.md` and every round folder for
-   history). It addresses each
+   history). It finds the optional files (the newest feedback file,
+   `decision.md`, every `decision-<k>.md`, the round folders) with the
+   file-search tool and reads those that exist. It addresses each
    finding. Feedback beats reviews and spec where they disagree.
 6. **Given** the spec can't be met (it contradicts itself, it needs a human
    decision, the environment fails, or it would need a protected file),
@@ -112,6 +114,8 @@ with a fake forge, and check the branch, the PR call and the report.
   hook (024 FR-002), which runs the Gate's nudge (005 US3) before it finishes.
 - **FR-006**: The builder MUST read the project's local builder additions when
   they exist.
+- **FR-007**: The builder MUST check whether a file or folder that may be
+  missing exists with the file-search tool, never from the shell.
 
 ## Success Criteria *(mandatory)*
 
