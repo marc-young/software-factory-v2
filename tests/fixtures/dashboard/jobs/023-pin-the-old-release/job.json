@@ -1,0 +1,13 @@
+{
+  "id": "023-pin-the-old-release",
+  "issue": 23,
+  "title": "Pin the old release",
+  "issue_url": "https://forge.example/acme/widgets/issues/23",
+  "stage": "merged",
+  "round": 1,
+  "round_limit": 3,
+  "cost_usd": null,
+  "started_at": "2025-06-18T09:00:00Z",
+  "ended_at": "2025-06-18T14:00:00Z",
+  "next": {"running": [], "live": [], "resumed": [], "cause": ""}
+}
