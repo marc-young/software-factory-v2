@@ -166,11 +166,24 @@ For a criterion visible on a page:
 2. Start every server as a background task the host tracks, holding only the
    server command after the `cd <worktree> && ` that starts every shell
    command. Never use `&`, `nohup`, subshells or chained commands for it.
-3. Look at the page with the browser CLI in your own session, named
-   `<job id>-builder`. Name that session on every browser CLI call.
-4. When you are done, close your session and stop only the server on your own
-   port, by its PID. Never stop a process by its name: other jobs run servers
-   too.
+3. Look at the page only through the factory's browser tool, run from the main
+   checkout as the Ledger is:
+   `cd <worktree> && python3 -B <main checkout>/factory/bin/factory_browse.py <job id> builder <command>`.
+   The tool names your session `<job id>-builder` and opens only `localhost`
+   on your port. Never call a browser program yourself. The commands are:
+   - `open <path> <width> <height>`: opens `http://localhost:<port>/<path>` at
+     that window size. Write the page path without the leading `/`, for
+     example `open dashboard.html <width> <height>`;
+   - `wait <ms>`;
+   - `screenshot <name>`: prints the file path to read;
+   - `eval <expression>`;
+   - `click <selector>`;
+   - `focus <selector>`;
+   - `press <key>`;
+   - `close`.
+4. When you are done, close your session with the tool's `close` command and
+   stop only the server on your own port, by its PID. Never stop a process by
+   its name: other jobs run servers too.
 
 Put any fixture data you make in your own temp folder, never in the main
 checkout or the workspace.
