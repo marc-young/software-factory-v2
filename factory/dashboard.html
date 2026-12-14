@@ -404,8 +404,20 @@
     pointer-events: none;
   }
   .tl-tip[hidden] { display: none; }
+  .weekly h3 { margin: 10px 0 6px; font-size: 14px; }
+  .wk-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .wk-card { min-width: 0; padding: 6px 8px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+  .wk-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .wk-head h4 { margin: 0; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+  .wk-latest { font-size: 20px; font-weight: 600; white-space: nowrap; }
+  .wk-plot { overflow: hidden; }
+  .wk-zero p { margin: 0; font-size: 13px; color: var(--muted); }
+  .wk-gap { stroke-dasharray: 4 3; }
   @media (max-width: 1400px) { .board { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-  @media (max-width: 900px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 900px) {
+    .board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .wk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   @media (max-width: 600px) {
     .board { grid-template-columns: minmax(0, 1fr); padding: 8px; }
     .top, .bottom { padding: 10px 8px; }
@@ -416,6 +428,7 @@
     .trends { padding: 8px; }
     .trends th, .trends td { padding: 4px 6px; }
     .trends .timeline { padding: 8px 6px; }
+    .wk-grid { grid-template-columns: minmax(0, 1fr); }
     .drawer { width: 100%; }
     .drawer-top { padding: 10px 8px; }
     .drawer-body { flex-direction: column; }
@@ -567,6 +580,8 @@ const TL = {
   minCol: 44, total: 110, lane: 30, chart: 180, days: 18, numbers: 20,
   heading: 28, row: 22, zero: 20, char: 6.6, tag: 26, steps: 5,
 };
+// The Weekly charts' geometry in pixels: the SVG height, the fix tag lane and the week label row.
+const WK = {height: 150, lane: 24, axis: 18};
 
 // Finished rounds never change, so their verdicts are read once (FR-007).
 const finishedRounds = new Map();
@@ -590,6 +605,10 @@ let timelineShown = null;
 let timelineLast = TIMELINE.default;
 let timelineWidth = 0;
 let timelineObserver = null;
+// The same for the Weekly section: its rendered content, the width it was drawn at and its observer.
+let weeklyShown = null;
+let weeklyWidth = 0;
+let weeklyObserver = null;
 
 // FR-002: every string from a job file goes through here before reaching the DOM.
 function esc(value) {
@@ -1193,6 +1212,81 @@ function timeline(kinds, done, rows) {
   return {groups, jobs, fixes};
 }
 
+// The Monday 00:00 UTC of a week() label, in milliseconds.
+function weekStart(label) {
+  return Date.parse(`${label}T00:00:00Z`);
+}
+
+// One key summed over records, as sumGroup() sums it: null when no record has a value of the key's kind.
+function keySum(name, key, kind, records) {
+  let sum = null;
+  for (const record of records) {
+    const group = groupsByName(record).get(name);
+    const value = group && has(group.metrics, key) ? group.metrics[key] : null;
+    if (kindOf(value) === kind) {
+      sum = kind === "count" ? (sum || 0) + value : [(sum ? sum[0] : 0) + value[0], (sum ? sum[1] : 0) + value[1]];
+    }
+  }
+  return sum;
+}
+
+// US3.3: the Weekly section. One axis of every week from the oldest to the newest finished job that
+// carries a metric group; per group with finished jobs, each week's merged and rejected counts (null
+// for a gap), its charts (jobs, total and average cost, then a chart per key that isn't all zero) and
+// its All zero keys; each fix lands as a rule in the Factory chart of the key its kind names.
+function weekly(kinds, done, fixes) {
+  const ends = done.filter(([, r]) => groupsByName(r).size).map(([, r]) => parseTime(r.ended_at));
+  if (!ends.length) {
+    return {weeks: [], groups: []};
+  }
+  const weeks = [];
+  for (let at = weekStart(week(Math.min(...ends))); at <= weekStart(week(Math.max(...ends))); at += 7 * DAY_MS) {
+    weeks.push(week(at));
+  }
+  const groups = groupOrder(kinds).map((name) => {
+    const records = weeks.map(() => []);
+    for (const [, record] of done.filter(([, r]) => groupsByName(r).has(name))) {
+      records[weeks.indexOf(week(parseTime(record.ended_at)))].push(record);
+    }
+    const jobs = records.map((list) => list.length ? ["merged", "rejected"]
+      .map((stage) => list.filter((r) => r.stage === stage).length) : null);
+    const costs = records.map((list) => list.map((r) => r.cost_usd).filter(isNumber));
+    const total = costs.map((list, i) => jobs[i] === null ? null
+      : list.length ? list.reduce((sum, value) => sum + value, 0) : NOT_MEASURED);
+    const charts = [
+      {title: "jobs finished", kind: "jobs", values: jobs, fixes: []},
+      {title: "total cost", kind: "cost", values: total, fixes: []},
+      {title: "average cost", kind: "cost", values: total.map((t, i) => isNumber(t) ? t / costs[i].length : t), fixes: []},
+    ];
+    const zero = [];
+    for (const [key, kind] of kinds.get(name)) {
+      const values = records.map((list) => keySum(name, key, kind, list));
+      const present = values.filter((value) => value !== null);
+      if (!present.length) {
+        continue;
+      }
+      if (present.every((value) => (kind === "count" ? value : value[0]) === 0)) {
+        zero.push(key);
+        continue;
+      }
+      charts.push({title: key, kind, values, fixes: []});
+    }
+    return {name, jobs, charts, zero};
+  }).filter((group) => group.jobs.some((split) => split !== null));
+  const factory = groups.find((group) => group.name === FACTORY_GROUP);
+  for (const fix of factory ? fixes : []) {
+    const chart = factory.charts.find((c) => ["count", "ratio"].includes(c.kind)
+      && c.title === TIMELINE.pattern_metrics[fix.kind]);
+    const ended = parseTime(done.find(([id]) => id === fix.id)[1].ended_at);
+    const index = weeks.indexOf(week(ended));
+    if (chart && index >= 0) {
+      chart.fixes.push({tag: fix.tag, pattern: fix.pattern, id: fix.id, day: fix.day,
+                        at: index + (ended - weekStart(weeks[index])) / (7 * DAY_MS)});
+    }
+  }
+  return {weeks, groups};
+}
+
 // US3.1. A window is valid under ADR 0033 item 3, with the snapshot's time format; else null.
 function limitWindow(value) {
   if (!isObject(value)) {
@@ -1237,7 +1331,7 @@ async function load() {
       board: {problem: "Cannot read the jobs/ folder listing.", unknown: [], cards: [],
               repo: null, running: 0, total: money(0), measurementOff: false},
       totals: [],
-      trends: {tables: [], mitigations: [], timeline: {groups: [], jobs: [], fixes: []}},
+      trends: {tables: [], mitigations: [], timeline: {groups: [], jobs: [], fixes: []}, weekly: {weeks: [], groups: []}},
     };
   }
   const ids = folders(listing);
@@ -1254,6 +1348,7 @@ async function load() {
   const kinds = metricKinds(ascending.map(([, record]) => record));
   const done = ascending.filter(finished);
   const rows = await mitigations(done);
+  const line = timeline(kinds, done, rows);
   return {
     board: {
       problem: null,
@@ -1265,7 +1360,8 @@ async function load() {
       measurementOff,
     },
     totals: totals(kinds, ascending.map(([, record]) => record)),
-    trends: {tables: trendTables(kinds, done), mitigations: rows, timeline: timeline(kinds, done, rows)},
+    trends: {tables: trendTables(kinds, done), mitigations: rows, timeline: line,
+             weekly: weekly(kinds, done, line.fixes)},
   };
 }
 
@@ -1734,6 +1830,164 @@ function watchTimeline() {
   timelineObserver.observe(card);
 }
 
+// A weekly value as text: merged and rejected jobs, a cost, a count or part/whole.
+function weekText(kind, value, full) {
+  if (kind === "jobs") {
+    return full ? `${value[0]} merged, ${value[1]} rejected` : String(value[0] + value[1]);
+  }
+  if (kind === "cost") {
+    return isNumber(value) ? money(value) : NOT_MEASURED;
+  }
+  if (value === null) {
+    return NONE;
+  }
+  return full ? sumText(kind, value) : kind === "count" ? amount(value) : `${amount(value[0])}/${amount(value[1])}`;
+}
+
+// US3.3: the Weekly section's fixed parts: the legend, then per group its name and a card per chart with
+// its latest figure (the group's newest week with jobs), then the All zero card; drawWeekly() fills the plots.
+function weeklySection(content) {
+  const mark = (inner) => `<svg width="16" height="12" aria-hidden="true">${inner}</svg>`;
+  const legend = [
+    [mark('<rect class="tl-bar" x="3" y="1" width="10" height="10"></rect>'), "merged"],
+    [mark('<rect class="tl-bar rejected" x="3" y="1" width="10" height="10"></rect>'), "rejected"],
+    [mark('<line class="tl-rule" x1="8" y1="0" x2="8" y2="12"></line>'), "fix rule"],
+  ];
+  const grids = content.groups.map((group, g) => {
+    const latest = group.jobs.map((split) => split !== null).lastIndexOf(true);
+    const cards = group.charts.map((chart, c) => '<div class="wk-card"><div class="wk-head">'
+      + `<h4>${esc(chart.title)}</h4><span class="wk-latest" title="${esc(`week ${content.weeks[latest]}`)}">`
+      + `${esc(weekText(chart.kind, chart.values[latest], false))}</span></div>`
+      + `<div class="wk-plot" data-group="${g}" data-chart="${c}"></div></div>`);
+    if (group.zero.length) {
+      cards.push(`<div class="wk-card wk-zero"><p>${esc("All zero: " + group.zero.join(", "))}</p></div>`);
+    }
+    return `<h3>${esc(group.name)}</h3><div class="wk-grid">${cards.join("")}</div>`;
+  });
+  return '<h2>Weekly</h2><div class="weekly" id="weekly"><ul class="tl-legend">'
+    + legend.map(([icon, label]) => `<li>${icon}${esc(label)}</li>`).join("") + "</ul>" + grids.join("") + "</div>";
+}
+
+// One weekly chart's SVG at a width: columns (stacked for jobs) or a ratio line on a 0-100% axis, a slot
+// per week, and the chart's fix rules with their tags in a lane above.
+function weeklySvg(weeks, group, chart, width) {
+  const ratio = chart.kind === "ratio";
+  const heights = chart.values.map((v) => chart.kind === "jobs" ? (v ? v[0] + v[1] : 0) : isNumber(v) ? v : 0);
+  const peak = ratio ? 1 : Math.max(0, ...heights);
+  const step = axisStep(peak || 1);
+  const top = ratio ? 1 : Math.max(step, Math.ceil(peak / step - 1e-9) * step);
+  const ends = ratio ? ["0%", "100%"] : chart.kind === "cost" ? [money(0), money(top)] : ["0", amount(top)];
+  const gutter = Math.ceil(Math.max(...ends.map((text) => text.length)) * TL.char) + 8;
+  const right = width - 4;
+  const slot = Math.max(1, (right - gutter) / weeks.length);
+  const x = (i) => gutter + slot * i;
+  const plotTop = (chart.fixes.length ? WK.lane : 0) + 8;
+  const plotBottom = WK.height - WK.axis;
+  const y = (value) => Math.max(plotTop, Math.min(plotBottom, plotBottom - value / top * (plotBottom - plotTop)));
+  const out = [];
+  [0, top].forEach((value, i) => {
+    out.push(`<line class="tl-grid" x1="${gutter}" x2="${right}" y1="${y(value)}" y2="${y(value)}"></line>`
+      + `<text class="tl-muted" x="${gutter - 4}" y="${y(value) + 4}" text-anchor="end">${ends[i]}</text>`);
+  });
+  // Week labels under the slots, or only the first and the last when they don't fit.
+  const fits = slot >= 5 * TL.char + 4;
+  weeks.forEach((day, i) => {
+    if (fits) {
+      out.push(`<text class="tl-muted" x="${x(i) + slot / 2}" y="${WK.height - 4}" text-anchor="middle">`
+        + `${day.slice(5)}<title>${day}</title></text>`);
+    } else if (i === 0 || i === weeks.length - 1) {
+      out.push(`<text class="tl-muted" x="${i ? right : gutter}" y="${WK.height - 4}" `
+        + `text-anchor="${i ? "end" : "start"}">${day}</text>`);
+    }
+  });
+  const tip = (i, value) => `week ${weeks[i]} · ${chart.title}: ${weekText(chart.kind, value, true)} · `
+    + `${group.jobs[i][0] + group.jobs[i][1]} jobs finished`;
+  const barWidth = Math.min(slot * 0.6, 40);
+  if (ratio) {
+    // A point per week with a whole above 0: solid to the next point a week later, dashed across gap
+    // weeks only, and no segment across a week that has jobs but no point.
+    const points = [];
+    chart.values.forEach((value, i) => {
+      if (value !== null && value[1] !== 0) {
+        points.push({i, value, x: x(i) + slot / 2, y: y(value[0] / value[1])});
+      }
+    });
+    points.slice(1).forEach((point, k) => {
+      const from = points[k];
+      const between = group.jobs.slice(from.i + 1, point.i);
+      if (between.every((split) => split === null)) {
+        out.push(`<line class="tl-median${between.length ? " wk-gap" : ""}" x1="${from.x}" y1="${from.y}" `
+          + `x2="${point.x}" y2="${point.y}"></line>`);
+      }
+    });
+    for (const point of points) {
+      out.push(`<circle class="tl-point tl-target" tabindex="0" r="3.5" cx="${point.x}" cy="${point.y}" `
+        + `aria-label="${esc(tip(point.i, point.value))}"></circle>`);
+    }
+  } else {
+    // A column per week with a value; a week with jobs but no numeric cost keeps an unpainted n/a slot.
+    chart.values.forEach((value, i) => {
+      if (value === null) {
+        return;
+      }
+      const left = x(i) + (slot - barWidth) / 2;
+      const bar = (from, to, kind) => `<rect class="${kind}" x="${left}" y="${y(to)}" width="${barWidth}" `
+        + `height="${Math.max(to > from ? 1 : 0, y(from) - y(to))}"></rect>`;
+      const bars = chart.kind === "jobs" ? bar(0, value[0], "tl-bar") + bar(value[0], value[0] + value[1], "tl-bar rejected")
+        : isNumber(value) ? bar(0, value, "tl-bar") : "";
+      out.push(`<g class="tl-target" tabindex="0" aria-label="${esc(tip(i, value))}">`
+        + `<rect class="tl-none" x="${left}" y="${plotTop}" width="${barWidth}" height="${plotBottom - plotTop}"></rect>`
+        + `${bars}</g>`);
+    });
+  }
+  // Fix rules at their job's end within its week's slot, tags above with a leader line.
+  const rules = chart.fixes.map((fix) => ({fix, x: gutter + slot * fix.at}));
+  const places = tagPositions(rules.map((r) => r.x), TL.tag / 2 + 2, width - TL.tag / 2 - 2);
+  const tags = [];
+  rules.forEach(({fix, x: at}, i) => {
+    out.push(`<line class="tl-rule" x1="${at}" x2="${at}" y1="${plotTop}" y2="${plotBottom}"></line>`
+      + `<line class="tl-leader" x1="${places[i]}" y1="${WK.lane - 4}" x2="${at}" y2="${plotTop}"></line>`);
+    tags.push(`<g class="tl-tag tl-target" tabindex="0" aria-label="${esc(`${fix.tag} · ${fix.pattern} · job ${fix.id} · merged ${fix.day}`)}">`
+      + `<rect x="${places[i] - TL.tag / 2}" y="2" width="${TL.tag}" height="${WK.lane - 6}" rx="3"></rect>`
+      + `<text x="${places[i]}" y="${WK.lane - 9}" text-anchor="middle">${esc(fix.tag)}</text></g>`);
+  });
+  return `<svg class="tl-svg" width="${width}" height="${WK.height}" viewBox="0 0 ${width} ${WK.height}" `
+    + `role="group" aria-label="${esc(`${group.name} · ${chart.title}`)}">${tags.join("")}${out.join("")}</svg>`;
+}
+
+// US3.3: draws every weekly chart at its card's width, from the content already loaded.
+function drawWeekly() {
+  const section = document.getElementById("weekly");
+  if (section === null || weeklyShown === null) {
+    return;
+  }
+  hideTip();
+  weeklyWidth = section.clientWidth;
+  for (const plot of section.querySelectorAll(".wk-plot")) {
+    const group = weeklyShown.groups[Number(plot.dataset.group)];
+    plot.innerHTML = weeklySvg(weeklyShown.weeks, group, group.charts[Number(plot.dataset.chart)], plot.clientWidth);
+  }
+}
+
+// Redraws the Weekly section whenever its width changes, the first draw included.
+function watchWeekly() {
+  if (weeklyObserver !== null) {
+    weeklyObserver.disconnect();
+    weeklyObserver = null;
+  }
+  const section = document.getElementById("weekly");
+  weeklyWidth = 0;
+  if (section === null) {
+    return;
+  }
+  weeklyObserver = new ResizeObserver(() => {
+    if (section.clientWidth && section.clientWidth !== weeklyWidth) {
+      drawWeekly();
+    }
+  });
+  weeklyObserver.observe(section);
+}
+
 function showTip(target) {
   const tip = document.getElementById("tl-tip");
   tip.textContent = target.getAttribute("aria-label");
@@ -1749,10 +2003,15 @@ function hideTip() {
   document.getElementById("tl-tip").hidden = true;
 }
 
-// US3.3: the timeline, then a table per group by week, newest first, then the Mitigations table.
+// US3.3: the timeline, the Weekly charts, then a table per group by week, newest first, then the
+// Mitigations table.
 function renderTrends(trends) {
   timelineShown = trends.timeline.jobs.length ? trends.timeline : null;
+  weeklyShown = trends.weekly.groups.length ? trends.weekly : null;
   const parts = timelineShown === null ? [] : [timelineCard()];
+  if (weeklyShown !== null) {
+    parts.push(weeklySection(weeklyShown));
+  }
   const tables = trends.tables.map((t) => `<h2>${esc(t.name)}</h2>` + table(
     ["week", "jobs", ...t.columns, "total cost", "average cost"],
     t.rows.map((row) => `<tr><th scope="row">${esc(row.week)}</th><td>${row.jobs}</td>`
@@ -1767,6 +2026,7 @@ function renderTrends(trends) {
   hideTip();
   document.getElementById("trends").innerHTML = parts.join("");
   watchTimeline();
+  watchWeekly();
 }
 
 // The view the URL fragment names: Trends at #trends, else the board. The drawer opens only from the board.

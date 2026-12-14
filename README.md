@@ -77,7 +77,7 @@ A job's trip, as the forge sees it:
    question (`factory:needs-human`).
 
 <details>
-<summary>The Trends view: a job-by-job timeline of cost and metrics with the health fixes marked, above weekly tables and the Mitigations table</summary>
+<summary>The Trends view: a job-by-job timeline of cost and metrics with the health fixes marked, then weekly charts per metric group, above weekly tables and the Mitigations table</summary>
 
 ![The Trends view: a job-by-job timeline of cost and metrics with the factory's health fixes marked, above weekly tables of tests, docs and factory health metrics and a Mitigations table that links each repeated failure pattern to the issue and PR that fixed it.](docs/images/dashboard-trends.png)
 
