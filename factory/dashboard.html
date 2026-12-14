@@ -336,7 +336,7 @@
     background: var(--waiting-bg);
     color: var(--waiting);
   }
-  .limits, .totals {
+  .limits {
     margin: 12px 16px 0;
     padding: 8px 12px;
     border: 1px solid var(--line);
@@ -344,7 +344,7 @@
     background: var(--card);
     overflow-wrap: anywhere;
   }
-  .limits h2, .totals h2 { margin: 0 0 6px; font-size: 15px; }
+  .limits h2 { margin: 0 0 6px; font-size: 15px; }
   .limits p { margin: 4px 0; }
   .limit-blocked { font-weight: 600; }
   .limit-blocked.st-fail { padding: 2px 6px; border-radius: 4px; }
@@ -360,10 +360,6 @@
   .fill { display: block; height: 100%; background: var(--pending); }
   .fill.full { background: var(--fail); }
   .limit-note, .limit-age { color: var(--muted); }
-  .total { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin: 4px 0; }
-  .total h3 { margin: 0; font-size: 13px; }
-  .total .metrics { margin: 0; }
-  .total-top { margin: 0; color: var(--muted); font-size: 12px; }
   .trends { padding: 12px 16px; overflow-wrap: anywhere; }
   .trends h2 { margin: 16px 0 6px; font-size: 16px; }
   .trends h2:first-child { margin-top: 0; }
@@ -454,7 +450,7 @@
     .group .group { margin-left: 6px; }
     .top, .bottom { padding: 10px 8px; }
     .banner, .notice { margin: 8px 8px 0; }
-    .limits, .totals { margin: 8px 8px 0; padding: 8px; }
+    .limits { margin: 8px 8px 0; padding: 8px; }
     .limit { grid-template-columns: 3em minmax(0, 1fr) auto; }
     .limit-reset { grid-column: 1 / -1; }
     .trends { padding: 8px; }
@@ -490,7 +486,6 @@
 <div id="board-view">
   <div id="notice"></div>
   <section class="limits" id="limits" aria-label="Usage limits"></section>
-  <section class="totals" id="totals" aria-label="Totals across all jobs"></section>
   <main class="board" id="board" aria-live="polite" tabindex="-1"></main>
 </div>
 <section class="trends" id="trends" aria-label="Trends" hidden></section>
@@ -590,9 +585,9 @@ const DRAWER = JSON.parse(document.getElementById("drawer-files").textContent);
 const TONE_CLASS = {good: "st-pass", warning: "st-changes", stop: "st-fail"};
 const METRICS = "metrics";
 const KINDS = JSON.parse(document.getElementById("pattern-kinds").textContent);
-// US3.4: the ledger's cost when the host adapter provides no run records (024 H8).
+// US3.3: the ledger's cost when the host adapter provides no run records (024 H8).
 const NOT_MEASURED = "n/a";
-// US3.3: a quoted pattern marker line, as health writes and finds it (019 US1.6): who and kind
+// US3.2: a quoted pattern marker line, as health writes and finds it (019 US1.6): who and kind
 // are single tokens, as in factory_health.MARKER_LINE. "\x3C" is "<", so this script never opens
 // an HTML comment for the HTML parser or an editor to trip on.
 const MARKER = /^> \x3C!-- factory-pattern: (\S+) (\S+) -->$/;
@@ -605,7 +600,7 @@ const NO_LIMITS = "No usage-limit data. Turn on the host adapter's limits record
   + "periodically, as the host's status-line command or its equivalent (see the install guide). "
   + "If the host reports no usage limits, this panel stays empty.";
 const VIEW_PARTS = ["top", "banner", "board-view", "trends", "footer"];
-// US3.3: the timeline's Last N choices, its default, the median window and each health kind's Factory row.
+// US3.2: the timeline's Last N choices, its default, the median window and each health kind's Factory row.
 const TIMELINE = JSON.parse(document.getElementById("trend-timeline").textContent);
 // The timeline's geometry in pixels, and its number of shaded heat steps.
 const TL = {
@@ -1015,7 +1010,7 @@ function repository(entries) {
   return null;
 }
 
-// US3.2 and US3.3. A metric value's kind: a count, a [part, whole] ratio, or null for any other shape.
+// US3.2. A metric value's kind: a count, a [part, whole] ratio, or null for any other shape.
 function kindOf(value) {
   if (isNumber(value)) {
     return "count";
@@ -1106,13 +1101,6 @@ function sumGroup(name, kinds, records) {
   const top = [...breakdown].sort((a, b) => b[1] - a[1] || byKey(a[0], b[0])).slice(0, 3)
     .map(([key, value]) => [key, amount(value)]);
   return {metrics, top};
-}
-
-function totals(kinds, records) {
-  return groupOrder(kinds).map((name) => {
-    const sum = sumGroup(name, kinds.get(name), records);
-    return {name, metrics: [...sum.metrics], top: sum.top};
-  });
 }
 
 // The Monday 00:00 UTC at or before a time, as YYYY-MM-DD.
@@ -1213,7 +1201,7 @@ function median(values) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-// US3.3: the timeline. Every finished job by ended_at, then job number, each with its cost, the median
+// US3.2: the timeline. Every finished job by ended_at, then job number, each with its cost, the median
 // of the numeric costs among it and the jobs before it in the median window, and its metric values
 // per group (null when absent or of the other kind); and a fix per Mitigations row in that order.
 function timeline(kinds, done, rows) {
@@ -1271,7 +1259,7 @@ function keySum(name, key, kind, records) {
   return sum;
 }
 
-// US3.3: the Weekly section. One axis of every week from the oldest to the newest finished job that
+// US3.2: the Weekly section. One axis of every week from the oldest to the newest finished job that
 // carries a metric group; per group with finished jobs, each week's merged and rejected counts (null
 // for a gap), its charts (jobs, total and average cost, then a chart per key that isn't all zero) and
 // its All zero keys; each fix lands as a rule in the Factory chart of the key its kind names.
@@ -1371,7 +1359,6 @@ async function load() {
     return {
       board: {problem: "Cannot read the jobs/ folder listing.", unknown: [], cards: [],
               repo: null, running: 0, total: money(0), measurementOff: false},
-      totals: [],
       trends: {tables: [], mitigations: [], timeline: {groups: [], jobs: [], fixes: []}, weekly: {weeks: [], groups: []}},
     };
   }
@@ -1400,7 +1387,6 @@ async function load() {
       total: measurementOff && !costs.length ? NOT_MEASURED : money(total),
       measurementOff,
     },
-    totals: totals(kinds, ascending.map(([, record]) => record)),
     trends: {tables: trendTables(kinds, done), mitigations: rows, timeline: line,
              weekly: weekly(kinds, done, line.fixes)},
   };
@@ -1704,17 +1690,6 @@ function setText(element, text) {
   }
 }
 
-// US3.2: one line per group, its summed metrics, then its top 3 breakdown keys.
-function renderTotals(groups) {
-  const rows = groups.map((g) => `<div class="total"><h3>${esc(g.name)}</h3>`
-    + (g.metrics.length ? '<ul class="metrics">' + g.metrics.map(([key, value]) =>
-      `<li class="chip metric">${esc(key)}: ${esc(value)}</li>`).join("") + "</ul>" : "")
-    + (g.top.length ? '<p class="total-top">top: ' + g.top.map(([key, value]) =>
-      `${esc(key)} ${esc(value)}`).join(", ") + "</p>" : "") + "</div>");
-  document.getElementById("totals").innerHTML = "<h2>Totals across all jobs</h2>"
-    + (rows.length ? rows.join("") : '<p class="empty">No metrics yet.</p>');
-}
-
 function table(head, rows) {
   return '<div class="table-wrap" tabindex="0"><table><thead><tr>'
     + head.map((cell) => `<th scope="col">${esc(cell)}</th>`).join("") + "</tr></thead><tbody>"
@@ -1725,7 +1700,7 @@ function link(url, label, number) {
   return url ? `<a href="${esc(url)}" rel="noreferrer">${esc(label)}${number === null ? "" : " #" + number}</a>` : NONE;
 }
 
-// US3.3: the timeline card's fixed parts; drawTimeline() fills the chart and the fix list.
+// US3.2: the timeline card's fixed parts; drawTimeline() fills the chart and the fix list.
 function timelineCard() {
   const buttons = TIMELINE.last.map((n) => `<button type="button" data-last="${esc(n)}" aria-pressed="false">`
     + `${n === "all" ? "All" : esc(n)}</button>`).join("");
@@ -1963,7 +1938,7 @@ function timelineSvg(content, jobs, fixes, width) {
     + `role="group" aria-label="Job timeline: cost, median and metrics per job">${tags.join("")}${out.join("")}</svg>`;
 }
 
-// US3.3: draws the timeline for the chosen Last N at its card's width, from the content already loaded.
+// US3.2: draws the timeline for the chosen Last N at its card's width, from the content already loaded.
 function drawTimeline() {
   const card = document.getElementById("timeline");
   if (card === null || timelineShown === null) {
@@ -2019,7 +1994,7 @@ function weekText(kind, value, full) {
   return full ? sumText(kind, value) : kind === "count" ? amount(value) : `${amount(value[0])}/${amount(value[1])}`;
 }
 
-// US3.3: the Weekly section's fixed parts: the legend, then per group its name and a card per chart with
+// US3.2: the Weekly section's fixed parts: the legend, then per group its name and a card per chart with
 // its latest figure (the group's newest week with jobs), then the All zero card; drawWeekly() fills the plots.
 function weeklySection(content) {
   const mark = (inner) => `<svg width="16" height="12" aria-hidden="true">${inner}</svg>`;
@@ -2130,7 +2105,7 @@ function weeklySvg(weeks, group, chart, width) {
     + `role="group" aria-label="${esc(`${group.name} · ${chart.title}`)}">${tags.join("")}${out.join("")}</svg>`;
 }
 
-// US3.3: draws every weekly chart at its card's width, from the content already loaded.
+// US3.2: draws every weekly chart at its card's width, from the content already loaded.
 function drawWeekly() {
   const section = document.getElementById("weekly");
   if (section === null || weeklyShown === null) {
@@ -2178,7 +2153,7 @@ function hideTip() {
   document.getElementById("tl-tip").hidden = true;
 }
 
-// US3.3: the timeline, the Weekly charts, then a table per group by week, newest first, then the
+// US3.2: the timeline, the Weekly charts, then a table per group by week, newest first, then the
 // Mitigations table.
 function renderTrends(trends) {
   timelineShown = trends.timeline.jobs.length ? trends.timeline : null;
@@ -2721,7 +2696,6 @@ async function poll() {
     const [view, limits] = await Promise.all([load(), readLimits()]);
     show("board", view.board, render);
     show("limits", limits, renderLimits);
-    show("totals", view.totals, renderTotals);
     show("trends", view.trends, renderTrends);
     if (drawer) {
       await refreshDrawer();
