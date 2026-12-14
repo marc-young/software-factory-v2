@@ -79,6 +79,12 @@ every stage, and check the columns and cards.
 
 ### User Story 3 - Limits, totals and trends (Priority: P2)
 
+**Independent Test**: serve the page with the fixture jobs and open
+`#trends`. Fixture `022` ends at the same moment as `016`, on the same UTC
+day, and carries a second health fix: it covers the job-number tie-break and
+two fixes on one day, beside `016`'s two fixes after one column. Serving only
+unfinished jobs shows the note and no timeline.
+
 **Acceptance Scenarios**:
 
 1. **Given** a limits snapshot (018), **Then** a panel shows the 5-hour and
@@ -91,11 +97,57 @@ every stage, and check the columns and cards.
    all jobs: summed counts, ratios summed part by part with percentages, and
    the top 3 breakdown keys. The Factory group's `flaky passes` (008) shows
    like any count, and its `flaky <test>` keys like any breakdown key.
-3. **Given** the Trends view (a separate URL fragment), **Then** it shows one
-   table per metric group, with one row per week (Monday 00:00 UTC) of
-   finished jobs, newest first: jobs, each metric, total and average cost. A
-   Mitigations table follows: merged jobs whose issue was a health proposal
-   (019), with the week, the pattern, the job and its links.
+3. **Given** the Trends view (a separate URL fragment), **Then** it shows a
+   job-by-job timeline at the top, drawn as inline SVG by the page's own
+   script:
+   - **Order.** One column per finished job (a terminal stage and a parsable
+     `ended_at`), oldest on the left, by `ended_at` and then job number, at
+     equal widths that fill the card down to a minimum width, below which the
+     card scrolls sideways (at phone width too). Columns are grouped by the
+     UTC day of `ended_at`: the day sits over its jobs, a hairline between
+     days, and a row gives each job's number.
+   - **Last N switch.** A labelled group of buttons `10`, `30` (chosen on
+     load, not remembered), `100` and `All`, with `aria-pressed` on the chosen
+     one, shows the last N jobs. Changing it redraws only the timeline from the
+     content already loaded. The page's `trend-timeline` settings block holds
+     the choices, the default, the median window (5 jobs) and each health
+     kind's Factory row.
+   - **Cost chart.** A USD axis from 0. A merged job's column is in the series
+     colour and a rejected job's in a neutral gray; a job whose cost is not a
+     number has no column, and its tooltip says `n/a`. A line joins one point
+     per job: the median of the numeric costs among that job and the 4 before
+     it, over all finished jobs, so a point doesn't change with N; a job with
+     no numeric cost in its window has no point and breaks the line. The
+     latest point's value is labelled at the line's end.
+   - **Heat strips.** One per metric group (project groups first, Factory
+     last), one row per key and one cell per job. A ratio shades by part ÷
+     whole and shows `part/whole` when the part is above 0; a whole of 0 is an
+     empty outline. A count shades by its share of the row's largest value
+     over the shown jobs and shows the count when above 0. A missing value, or
+     one of the other kind (FR-004), leaves the slot blank. One single-hue
+     scale from the palette's own tokens serves every row, each labelled step
+     at 4.5:1 or more against its label in both themes. A totals column sums
+     each row over the shown jobs. A key whose every shown value is 0 gets no
+     row: the strip ends with `All zero: <names>`.
+   - **Fix rules.** Each Mitigations row is a fix, numbered `F1`, `F2`, … over
+     all rows in timeline order (then body order), so a tag keeps its number
+     whatever N is. A shown fix is a dashed rule just after its job's column,
+     through the chart and every strip, drawn darker on the Factory row its
+     kind names; its tag sits in a lane above the chart, moved sideways from
+     overlapping tags with a leader line. A list under the chart gives each
+     shown fix's tag, pattern, job, issue and PR links and merge date.
+   - **Tooltips and legend.** Every cost column, median point, heat cell and
+     fix tag is focusable and labelled, and one tooltip shows its text on hover
+     and focus: the job number, title, issue, stage, date and value, or the
+     fix's tag, pattern, job and merge date. A legend names `job cost`,
+     `rejected job`, `median` and `fix rule`. The timeline redraws when its
+     card's width changes, and with no finished job it isn't shown.
+
+   Below it, unchanged, come one table per metric group, with one row per week
+   (Monday 00:00 UTC) of finished jobs, newest first: jobs, each metric, total
+   and average cost (or `No finished jobs with metrics yet.`); then a
+   Mitigations table: merged jobs whose issue was a health proposal (019),
+   with the week, the pattern, the job and its links.
 4. **Given** a host adapter without run records (024 H8), **Then** the board
    says once that measurement is off, and cost shows `n/a`.
 
