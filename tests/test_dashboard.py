@@ -22,7 +22,7 @@ import tempfile
 import threading
 import unittest
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -350,6 +350,100 @@ def fixes(jobs):
     return found
 
 
+# A Python reference of the Weekly section (spec 017 US3.3), run on the fixtures.
+
+def weekly_axis(jobs):
+    """Every Monday from the oldest to the newest week of a finished job carrying a metric group."""
+    found = sorted(week_of(r["ended_at"]) for _, r in jobs if groups_of(r))
+    if not found:
+        return []
+    first, last = date.fromisoformat(found[0]), date.fromisoformat(found[-1])
+    return [(first + timedelta(weeks=n)).isoformat() for n in range((last - first).days // 7 + 1)]
+
+
+def weekly_records(jobs, group):
+    """{week: [record]} of the finished jobs that carry a group; a week without one is a gap."""
+    weeks = {}
+    for _, record in jobs:
+        if group in groups_of(record):
+            weeks.setdefault(week_of(record["ended_at"]), []).append(record)
+    return weeks
+
+
+def weekly_split(jobs, group):
+    """{week: (merged, rejected)} of a group's weeks with jobs."""
+    return {week: (sum(r["stage"] == "merged" for r in records), sum(r["stage"] == "rejected" for r in records))
+            for week, records in weekly_records(jobs, group).items()}
+
+
+def weekly_costs(jobs, group):
+    """{week: (total, average)} as the page's money() writes them, n/a for a week with no numeric cost."""
+    found = {}
+    for week, records in weekly_records(jobs, group).items():
+        costs = [r["cost_usd"] for r in records if kind_of(r.get("cost_usd")) == "count"]
+        found[week] = (f"${sum(costs):.2f}", f"${sum(costs) / len(costs):.2f}") if costs else ("n/a", "n/a")
+    return found
+
+
+def weekly_values(jobs, group, key, kind):
+    """{week: sum} of a key over the group's weeks that have a value of its kind (FR-004)."""
+    found = {}
+    for week, records in weekly_records(jobs, group).items():
+        values = [v for v in (groups_of(r)[group].get(key) for r in records) if kind_of(v) == kind]
+        if values:
+            found[week] = sum(values) if kind == "count" else [sum(v[0] for v in values), sum(v[1] for v in values)]
+    return found
+
+
+def weekly_points(values):
+    """{week: part / whole} of a ratio chart's points: the weeks whose summed whole is above 0."""
+    return {week: part / whole for week, (part, whole) in values.items() if whole != 0}
+
+
+def weekly_segments(axis, jobs, group, points):
+    """[(from week, to week, "solid" | "dashed")] between consecutive points: solid for adjacent weeks,
+    dashed across gap weeks only, none across a week that has jobs but no point."""
+    with_jobs = set(weekly_records(jobs, group))
+    ordered = [week for week in axis if week in points]
+    segments = []
+    for first, second in zip(ordered, ordered[1:]):
+        between = axis[axis.index(first) + 1:axis.index(second)]
+        if not any(week in with_jobs for week in between):
+            segments.append((first, second, "dashed" if between else "solid"))
+    return segments
+
+
+def weekly_zero(jobs, group, kinds):
+    """The group's zero card, or None: keys with a value whose every weekly sum is 0, in key order."""
+    names = []
+    for key, kind in kinds[group].items():
+        sums = weekly_values(jobs, group, key, kind).values()
+        if sums and all((s if kind == "count" else s[0]) == 0 for s in sums):
+            names.append(key)
+    return "All zero: " + ", ".join(names) if names else None
+
+
+def weekly_keys(jobs, group, kinds):
+    """The keys that get a chart: a value in some week and not every weekly sum 0, in key order."""
+    keys = []
+    for key, kind in kinds[group].items():
+        sums = weekly_values(jobs, group, key, kind).values()
+        if any((s if kind == "count" else s[0]) != 0 for s in sums):
+            keys.append(key)
+    return keys
+
+
+def weekly_rules(jobs, kinds, pattern_metrics):
+    """[(tag, Factory key, week)] of the fix rules: each fix whose kind names a Factory key with a chart."""
+    keys = weekly_keys(jobs, "Factory", kinds)
+    found = []
+    for tag, number, kind in fixes(jobs):
+        record = next(r for job_id, r in jobs if job_id.startswith(number + "-"))
+        if pattern_metrics.get(kind) in keys:
+            found.append((tag, pattern_metrics[kind], week_of(record["ended_at"])))
+    return found
+
+
 class DashboardTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -627,10 +721,13 @@ class DashboardTest(unittest.TestCase):
                 if r.get("stage") in ("merged", "rejected")
                 and LIMITS_TIME.match(str(r.get("ended_at")))}
 
-    def test_fixtures_have_finished_jobs_in_two_weeks(self):
+    def test_fixtures_have_finished_jobs_in_three_weeks_with_an_empty_week_between(self):
         finished = self.finished().values()
         self.assertEqual({r["stage"] for r in finished}, {"merged", "rejected"})
-        self.assertGreaterEqual(len({week_of(r["ended_at"]) for r in finished}), 2)
+        weeks = sorted({date.fromisoformat(week_of(r["ended_at"])) for r in finished})
+        self.assertGreaterEqual(len(weeks), 3)
+        mondays = {weeks[0] + timedelta(weeks=n) for n in range((weeks[-1] - weeks[0]).days // 7 + 1)}
+        self.assertTrue(mondays - set(weeks), "no empty week between the oldest and the newest")
 
     def test_fixtures_have_a_known_and_an_unknown_kind_marker(self):
         markers = fixture_markers()
@@ -878,6 +975,73 @@ class DashboardTest(unittest.TestCase):
         for text in ("trend-timeline", "All zero: ", "aria-pressed"):
             self.assertIn(text, script)
         self.assertTrue("ResizeObserver" in script or '"resize"' in script)
+
+    # The Trends Weekly section (spec 017 US3.3, issue #190).
+
+    def test_weekly_reference_axis(self):
+        jobs = timeline_order(fixture_records())
+        self.assertEqual(weekly_axis(jobs), ["2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"])
+
+    def test_weekly_reference_jobs_split(self):
+        jobs = timeline_order(fixture_records())
+        self.assertEqual(weekly_split(jobs, "Tests"), {"2026-11-09": (1, 0), "2026-11-30": (0, 1)})
+        self.assertEqual(weekly_split(jobs, "Factory"), {"2026-11-09": (1, 0), "2026-11-30": (3, 0)})
+
+    def test_weekly_reference_costs(self):
+        jobs = timeline_order(fixture_records())
+        self.assertEqual(weekly_costs(jobs, "Tests"), {"2026-11-09": ("$3.40", "$3.40"), "2026-11-30": ("n/a", "n/a")})
+        self.assertEqual(weekly_costs(jobs, "Factory")["2026-11-30"], ("$5.60", "$1.87"))
+
+    def test_weekly_reference_ratio_with_a_whole_of_zero(self):
+        jobs = timeline_order(fixture_records())
+        recovered = weekly_values(jobs, "Factory", "recovered", "ratio")
+        self.assertEqual(recovered, {"2026-11-09": [0, 0], "2026-11-30": [1, 1]})
+        self.assertEqual(weekly_points(recovered), {"2026-11-30": 1.0})
+        no_result = weekly_values(jobs, "Factory", "no-result", "ratio")
+        latest = no_result[max(weekly_records(jobs, "Factory"))]
+        self.assertEqual(f"{latest[0]}/{latest[1]}", "1/11")
+
+    def test_weekly_reference_segments(self):
+        jobs = timeline_order(fixture_records())
+        axis = weekly_axis(jobs)
+        for group, key, first, second in (("Factory", "no-result", 0.2, 1 / 11), ("Tests", "coverage", 0.7, 0.625)):
+            points = weekly_points(weekly_values(jobs, group, key, "ratio"))
+            self.assertEqual(points, {"2026-11-09": first, "2026-11-30": second}, key)
+            self.assertEqual(weekly_segments(axis, jobs, group, points),
+                             [("2026-11-09", "2026-11-30", "dashed")], key)
+        points = weekly_points(weekly_values(jobs, "Factory", "recovered", "ratio"))
+        self.assertEqual(weekly_segments(axis, jobs, "Factory", points), [])
+
+    def test_weekly_reference_zero_card(self):
+        records = fixture_records()
+        jobs = timeline_order(records)
+        kinds = metric_kinds(records)
+        self.assertEqual(weekly_zero(jobs, "Factory", kinds),
+                         "All zero: escapes, abnormal ends, verdict mismatch, looked at nothing")
+        self.assertEqual(weekly_keys(jobs, "Factory", kinds),
+                         ["no-result", "gate fails", "recovered", "changes asked", "denials", "tool errors",
+                          "flaky passes"])
+
+    def test_weekly_reference_fix_rules(self):
+        records = fixture_records()
+        jobs = timeline_order(records)
+        rules = weekly_rules(jobs, metric_kinds(records), self.timeline_settings()["pattern_metrics"])
+        self.assertEqual(rules, [("F1", "gate fails", "2026-11-23"), ("F2", "tool errors", "2026-11-30"),
+                                 ("F4", "no-result", "2026-11-30")])
+
+    def test_main_script_holds_the_weekly_text(self):
+        script = MAIN_SCRIPT.search(self.page).group(1)
+        for text in ("<h2>Weekly</h2>", "pattern_metrics", "wk-gap", "All zero: ", "jobs finished",
+                     "total cost", "average cost"):
+            self.assertIn(text, script)
+        self.assertRegex(self.style(), r"\.wk-gap\s*\{[^}]*stroke-dasharray")
+
+    def test_weekly_grid_has_rules_at_tablet_and_phone_width(self):
+        self.assertRegex(self.page, r"\.wk-grid\s*\{[^}]*repeat\(4,")
+        for query, columns in ((r"max-width:\s*900px", r"repeat\(2,"), (r"max-width:\s*600px", r"minmax\(0, 1fr\);")):
+            block = media_block(self.page, query)
+            self.assertIsNotNone(block, query)
+            self.assertRegex(block, r"\.wk-grid\s*\{[^}]*grid-template-columns:\s*" + columns, query)
 
 
 if __name__ == "__main__":
