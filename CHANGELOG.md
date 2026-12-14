@@ -7,6 +7,8 @@ else). The updater reads the entries newer than a project's pin.
 
 ## #187: Browser tool runs npm shim targets directly and takes page paths without `/`
 
+## #186: Builder: check optional paths with the file-search tool
+
 ### Manual steps
 - Render the host-loaded files again after updating: `python3 -B factory/bin/factory_render.py`.
 
