@@ -50,7 +50,7 @@ a spec is meant to be one issue, built as one pull request.
 | 011 | [intake-agent](011-intake-agent/spec.md) | ACCEPT / NEEDS-INFO / REJECT, scope, risk, surfaces | 010 |
 | 012 | [spec-writer-agent](012-spec-writer-agent/spec.md) | The job's spec with testable acceptance criteria | 010 |
 | 013 | [builder-agent](013-builder-agent/spec.md) | Code, commits, the draft PR, build report | 010, 005 |
-| 014 | [reviewer-agents](014-reviewer-agents/spec.md) | Code, security, UX and UI review lenses, and the browser tool the UX and UI lenses look through | 010 |
+| 014 | [reviewer-agents](014-reviewer-agents/spec.md) | Code, security, UX and UI review lenses, and the browser tool the UX and UI lenses and the builder look through | 010 |
 | 015 | [approver-agent](015-approver-agent/spec.md) | APPROVE or ESCALATE, and clean updates | 010 |
 | 025 | [next-action](025-next-action/spec.md) | Makes a job's deterministic moves and prints the orchestrator's next action | 002–007, 024 |
 | 016 | [orchestrator](016-orchestrator/spec.md) | The `/factory` command: starts jobs and carries out the next actions | 002–015, 025 |

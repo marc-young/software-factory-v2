@@ -22,8 +22,8 @@ user what is missing and stop.
 - The host and the language runtime meet the minimum versions: Python 3.10 or
   later, and the host version the adapter's install notes give.
 - When the project's changes show up on a page: the browser backend
-  `agent-browser` is on `PATH`. The UI and UX reviewers look at pages through
-  it.
+  `agent-browser` is on `PATH`. The builder and the UI and UX reviewers look
+  at pages through it.
 
 None of these may exist in the project yet: a shipped path (a path listed in
 `factory/manifest.txt`), the checks script `factory/checks.sh` or the upstream
@@ -141,9 +141,10 @@ Run each check and fix what fails before you hand over.
   `git check-ignore` on each path in `factory/manifest.txt` prints nothing.
 - The pin `factory/UPSTREAM` is a 40-character hex SHA and a newline.
 - When the project's changes show up on a page, the browser backend runs:
-  `agent-browser --version`. Without it the UI and UX reviewers can't look at
-  pages: they write `LOOKED AT: nothing (<reason>)` and ask for CHANGES on
-  every page-facing change.
+  `agent-browser --version`. Without it the builder can't check a criterion
+  on a page, and the UI and UX reviewers can't look at pages: they write
+  `LOOKED AT: nothing (<reason>)` and ask for CHANGES on every page-facing
+  change.
 
 ## Hand over
 

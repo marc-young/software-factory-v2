@@ -72,8 +72,10 @@ with a fake forge, and check the branch, the PR call and the report.
    run, only on lines the builder changed. It never reformats a whole file and
    never runs a repo-wide auto-fix.
 3. **Given** a criterion visible on a page, **Then** the builder starts the dev
-   server on its port, looks with the browser CLI in its own session, closes
-   the session and stops only its own server by PID.
+   server on its port, looks at the page only through the factory's browser
+   tool (014 US5) with the lens `builder` (session `<job id>-builder`), never
+   calling a browser program itself, closes the session with the tool's
+   `close` and stops only its own server by PID.
 4. **Given** a check that fails, **Then** the builder fixes the cause. It never
    makes a check pass by silencing it: no inline suppression (such as a
    lint-disable comment, a type-ignore comment or a warning pragma) and no
