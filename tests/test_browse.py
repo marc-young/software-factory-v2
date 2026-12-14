@@ -143,9 +143,41 @@ class BrowseTest(unittest.TestCase):
     # ---- refusals: exit 2, one line, no backend call ------------------------
 
     def test_bad_paths_are_refused(self):
-        for path in ("@evil.com/", "http://x", "/a b", "/a\tb", "/a\x01b", ""):
+        for path in ("/a b", "/a\tb", "/a\x01b", "a b", ""):
             with self.subTest(path=path):
                 self.assert_refused(JOB, "ui", "open", path, "1280", "900")
+
+    def test_path_without_a_leading_slash_is_taken_from_the_root(self):
+        code, out, err = self.run_main(JOB, "ui", "open", "dashboard.html", "1280", "900")
+        self.assertEqual((code, err), (0, ""))
+        calls = self.runner.calls
+        self.runner = FakeRunner()
+        code, out2, err = self.run_main(JOB, "ui", "open", "/dashboard.html", "1280", "900")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(calls, self.runner.calls)
+        self.assertEqual(calls, [
+            self.session() + ["set", "viewport", "1280", "900"],
+            self.session() + ["open", "http://localhost:5142/dashboard.html"],
+        ])
+        self.assertEqual(out, out2)
+
+    def test_scheme_and_at_paths_stay_on_localhost(self):
+        for path, url in (("http://x", "http://localhost:5142/http://x"),
+                          ("@evil.com/", "http://localhost:5142/@evil.com/")):
+            with self.subTest(path=path):
+                self.runner = FakeRunner()
+                code, out, err = self.run_main(JOB, "ui", "open", path, "1280", "900")
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(self.runner.calls[1], self.session() + ["open", url])
+
+    def test_drive_path_is_refused_with_a_hint(self):
+        for path in ("C:/Program Files/Git/dashboard.html", "c:dashboard.html"):
+            with self.subTest(path=path):
+                code, out, err = self.run_main(JOB, "ui", "open", path, "1280", "900")
+                self.assert_one_line_error(code, out, err, 2)
+                self.assertIn("without the leading /", err)
+                self.assertIn("open dashboard.html <width> <height>", err)
+                self.assertEqual(self.runner.calls, [])
 
     def test_bad_lens_is_refused(self):
         self.assert_refused(JOB, "code", "close")
@@ -234,16 +266,138 @@ class BrowseTest(unittest.TestCase):
 
     # ---- the default runner and a batch-file backend -------------------------
 
-    def run_default_runner(self, resolved, *argv):
-        """Run main with the default runner, the backend resolving to resolved."""
+    def run_default_runner(self, resolved, *argv, node=None):
+        """Run main with the default runner, the backend resolving to resolved
+        and node to node."""
         done = mock.Mock(returncode=0, stdout=b"ok\n", stderr=b"")
-        with mock.patch.object(factory_browse.shutil, "which", return_value=resolved), \
+        which = {CLI: resolved, "node": node}.get
+        with mock.patch.object(factory_browse.shutil, "which", side_effect=which), \
                 mock.patch.object(factory_browse.subprocess, "run", return_value=done) as run:
             code, out, err = self.run_main(*argv, runner=factory_browse.run_command)
         return code, out, err, run
 
+    def write_shim(self, target, node_exe=False, create=True):
+        """An npm cmd-shim in a new folder that runs target (relative, with \\),
+        creating the target file unless not create; return the shim's path and
+        its folder."""
+        folder = Path(tempfile.mkdtemp(dir=self.dir))
+        shim = folder / "agent-browser.cmd"
+        shim.write_text(
+            "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n"
+            ":start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\n"
+            "IF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n"
+            ") ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\n"
+            "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  "
+            f"\"%dp0%\\{target}\" %*\r\n", encoding="utf-8", newline="")
+        if create:
+            path = folder / target.replace("\\", "/")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("", encoding="utf-8")
+        if node_exe:
+            (folder / "node.exe").write_text("", encoding="utf-8")
+        return str(shim), folder
+
+    def unparsable_shim(self):
+        folder = Path(tempfile.mkdtemp(dir=self.dir))
+        shim = folder / "agent-browser.CMD"
+        shim.write_text("@ECHO off\r\n\"C:\\tools\\run.exe\" %*\r\n", encoding="utf-8",
+                        newline="")
+        return str(shim)
+
+    def test_tilde_dp0_shim_runs_its_target_directly(self):
+        folder = Path(tempfile.mkdtemp(dir=self.dir))
+        shim = folder / "agent-browser.CMD"
+        shim.write_text("@ECHO off\r\n\"%~dp0\\node_modules\\agent-browser\\bin\\ab.exe\" %*\r\n",
+                        encoding="utf-8", newline="")
+        exe = folder / "node_modules" / "agent-browser" / "bin" / "ab.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("", encoding="utf-8")
+        code, out, err, run = self.run_default_runner(str(shim), JOB, "ui", "eval", self.UNSAFE)
+        self.assertEqual((code, out, err), (0, "ok\n", ""))
+        self.assertEqual(run.call_args.args[0], [
+            str(exe), "--session", "004-x-reviewer-ui", "eval", self.UNSAFE])
+
+    UNSAFE = 'a" & b | c < d > e ^ f % g ! h'
+
+    def test_js_shim_runs_through_node_on_path_with_arguments_unchanged(self):
+        shim, folder = self.write_shim("node_modules\\agent-browser\\bin\\agent-browser.js")
+        node = str(self.dir / "bin" / "node")
+        code, out, err, run = self.run_default_runner(
+            shim, JOB, "ui", "eval", self.UNSAFE, node=node)
+        self.assertEqual((code, out, err), (0, "ok\n", ""))
+        script = folder / "node_modules" / "agent-browser" / "bin" / "agent-browser.js"
+        self.assertEqual(run.call_args.args[0], [
+            node, str(script), "--session", "004-x-reviewer-ui", "eval", self.UNSAFE])
+
+    def test_js_shim_prefers_the_node_exe_beside_it(self):
+        shim, folder = self.write_shim("node_modules\\agent-browser\\bin\\agent-browser.js",
+                                       node_exe=True)
+        code, out, err, run = self.run_default_runner(
+            shim, JOB, "ui", "eval", self.UNSAFE, node=str(self.dir / "bin" / "node"))
+        self.assertEqual((code, out, err), (0, "ok\n", ""))
+        script = folder / "node_modules" / "agent-browser" / "bin" / "agent-browser.js"
+        self.assertEqual(run.call_args.args[0], [
+            str(folder / "node.exe"), str(script), "--session", "004-x-reviewer-ui",
+            "eval", self.UNSAFE])
+
+    def test_exe_shim_runs_its_target_directly(self):
+        shim, folder = self.write_shim("node_modules\\agent-browser\\bin\\agent-browser.EXE")
+        code, out, err, run = self.run_default_runner(shim, JOB, "ux", "eval", self.UNSAFE)
+        self.assertEqual((code, out, err), (0, "ok\n", ""))
+        exe = folder / "node_modules" / "agent-browser" / "bin" / "agent-browser.EXE"
+        self.assertEqual(run.call_args.args[0], [
+            str(exe), "--session", "004-x-reviewer-ux", "eval", self.UNSAFE])
+
+    def test_shim_target_may_climb_out_of_its_folder(self):
+        shim, folder = self.write_shim("..\\pkg\\cli.js")
+        node = str(self.dir / "bin" / "node")
+        code, out, err, run = self.run_default_runner(shim, JOB, "ui", "close", node=node)
+        self.assertEqual((code, out, err), (0, "CLOSED 004-x-reviewer-ui\n", ""))
+        self.assertEqual(run.call_args.args[0][:2], [node, str(folder / ".." / "pkg" / "cli.js")])
+
+    def test_shim_whose_target_is_missing_or_unsuitable_falls_back(self):
+        for target, create in (("node_modules\\x\\cli.js", False),
+                               ("node_modules\\x\\cli.sh", True),
+                               ("node_modules\\%X%\\cli.js", True)):
+            with self.subTest(target=target):
+                shim, folder = self.write_shim(target, create=create)
+                code, out, err, run = self.run_default_runner(
+                    shim, JOB, "ui", "eval", "a&b", node="/usr/bin/node")
+                self.assert_one_line_error(code, out, err, 2)
+                self.assertIn("batch file", err)
+                run.assert_not_called()
+
+    def test_unparsable_shim_refuses_metacharacters_before_any_call(self):
+        shim = self.unparsable_shim()
+        code, out, err, run = self.run_default_runner(
+            shim, JOB, "ui", "eval", "a & b", node="/usr/bin/node")
+        self.assert_one_line_error(code, out, err, 2)
+        self.assertIn("batch file", err)
+        run.assert_not_called()
+
+    def test_js_shim_with_no_node_cannot_run(self):
+        shim, folder = self.write_shim("node_modules\\agent-browser\\bin\\agent-browser.js")
+        code, out, err, run = self.run_default_runner(shim, JOB, "ui", "close", node=None)
+        self.assert_one_line_error(code, out, err, 1)
+        self.assertIn("cannot run", err)
+        run.assert_not_called()
+
+    def test_js_shim_whose_node_is_a_batch_file_refuses_metacharacters(self):
+        shim, folder = self.write_shim("node_modules\\agent-browser\\bin\\agent-browser.js")
+        node = str(self.dir / "nodejs" / "node.cmd")
+        code, out, err, run = self.run_default_runner(
+            shim, JOB, "ui", "eval", "a & b", node=node)
+        self.assert_one_line_error(code, out, err, 2)
+        self.assertIn("batch file", err)
+        run.assert_not_called()
+        code, out, err, run = self.run_default_runner(
+            shim, JOB, "ui", "eval", "a b", node=node)
+        self.assertEqual((code, out, err), (0, "ok\n", ""))
+        self.assertEqual(run.call_args.args[0][:2], [node, str(
+            folder / "node_modules" / "agent-browser" / "bin" / "agent-browser.js")])
+
     def test_batch_backend_refuses_interpreter_metacharacters_before_any_call(self):
-        shim = "C:\\npm\\agent-browser.CMD"
+        shim = self.unparsable_shim()
         for argv in ([JOB, "ui", "eval", 'a" & echo INJECTED & "b'],
                      [JOB, "ui", "eval", "a && b"],
                      [JOB, "ui", "click", "a|b"],
@@ -260,7 +414,7 @@ class BrowseTest(unittest.TestCase):
                 run.assert_not_called()
 
     def test_batch_backend_runs_arguments_without_metacharacters(self):
-        shim = "C:\\npm\\agent-browser.bat"
+        shim = self.unparsable_shim()
         code, out, err, run = self.run_default_runner(
             shim, JOB, "ui", "eval", "document.querySelector('#x b').textContent")
         self.assertEqual((code, out, err), (0, "ok\n", ""))
@@ -276,7 +430,8 @@ class BrowseTest(unittest.TestCase):
                          [program, "--session", "004-x-reviewer-ux", "eval", "a && b"])
 
     def test_run_command_itself_refuses_a_batch_metacharacter(self):
-        with mock.patch.object(factory_browse.shutil, "which", return_value="C:\\x\\b.cmd"), \
+        with mock.patch.object(factory_browse.shutil, "which",
+                               return_value=self.unparsable_shim()), \
                 mock.patch.object(factory_browse.subprocess, "run") as run:
             with self.assertRaises(factory_browse.UsageError):
                 factory_browse.run_command(["b", "eval", "a&b"])
