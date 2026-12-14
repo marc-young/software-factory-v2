@@ -82,8 +82,12 @@ every stage, and check the columns and cards.
 **Independent Test**: serve the page with the fixture jobs and open
 `#trends`. Fixture `022` ends at the same moment as `016`, on the same UTC
 day, and carries a second health fix: it covers the job-number tie-break and
-two fixes on one day, beside `016`'s two fixes after one column. Serving only
-unfinished jobs shows the note and no timeline.
+two fixes on one day, beside `016`'s two fixes after one column. The finished
+fixtures end in three weeks (2026-11-09, 2026-11-23 and 2026-11-30) with an
+empty week (2026-11-16) between them, and `015`'s Factory `recovered` is
+`[0, 0]`, so the Weekly section shows gap weeks, dashed segments and a weekly
+ratio with a whole of 0. Serving only unfinished jobs shows the note and no
+timeline or Weekly section.
 
 **Acceptance Scenarios**:
 
@@ -142,6 +146,45 @@ unfinished jobs shows the note and no timeline.
      fix's tag, pattern, job and merge date. A legend names `job cost`,
      `rejected job`, `median` and `fix rule`. The timeline redraws when its
      card's width changes, and with no finished job it isn't shown.
+
+   Below it, a `Weekly` section draws the weekly figures as small inline-SVG
+   charts (ADR 0190):
+   - **Axis.** One axis of weeks (Monday 00:00 UTC) serves the whole section:
+     every week from the oldest to the newest finished job that carries a
+     metric group, oldest on the left, none skipped. A group's week holds the
+     finished jobs that carry the group, as in its table; a week without one
+     is a gap in all of that group's charts.
+   - **Grids.** One grid per group with a finished job (project groups first,
+     Factory last), under the group's name: `jobs finished` (stacked columns,
+     merged in the series colour, rejected in the neutral gray), `total cost`
+     and `average cost` (separate charts over the numeric costs; a week with
+     jobs but no numeric cost keeps an unpainted, focusable `n/a` slot), then
+     one chart per key in key order, counting only values of the key's kind
+     (FR-004). A count is drawn as columns. A ratio is a line of summed part ÷
+     summed whole on a 0–100% axis: a week with a whole of 0 or no value has
+     no point; points in adjacent weeks are joined solid, points with only gap
+     weeks between them dashed, and points with a week between them that has
+     jobs but no point are not joined. No chart has a second y axis.
+   - **Axis and figure.** Every y axis starts at 0 and labels its top value
+     (the timeline's USD step rule for counts and costs). Each chart shows, as
+     a large figure in its corner, its value in the group's newest week with
+     jobs: the jobs count, the cost (or `n/a`), the count, `part/whole`, or
+     `-` when that week has no value of the key's kind.
+   - **Zero card.** A key whose every weekly value is 0 (a count of 0, a ratio
+     with part 0) gets no chart; such keys are listed in one card at the end of
+     the grid, `All zero: <names>`. A key with no value gets no chart.
+   - **Fix rules.** Every fix keeps its `F<n>` tag, whatever N is. It is a
+     dashed rule only in the Factory chart of the key that its kind names in
+     `trend-timeline`, at its job's `ended_at` within that week's slot, with a
+     focusable tag. A fix whose key has no chart isn't drawn.
+   - **Tooltips, legend and layout.** Every column, `n/a` slot, line point and
+     fix tag is focusable and labelled, and the shared tooltip shows `week
+     <date> · <chart>: <value> · <n> jobs finished` (merged and rejected
+     counts for the jobs chart), or the fix's tag, pattern, job and merge
+     date. A legend names `merged`, `rejected` and `fix rule`. The charts sit
+     four a row, two at tablet width and one at phone width, each drawn at its
+     cell's width, so the section never scrolls sideways; it redraws when its
+     width changes. With no group that has a finished job, it isn't shown.
 
    Below it, unchanged, come one table per metric group, with one row per week
    (Monday 00:00 UTC) of finished jobs, newest first: jobs, each metric, total
