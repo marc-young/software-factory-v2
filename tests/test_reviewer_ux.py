@@ -139,6 +139,8 @@ class LensTests:
             "- `screenshot <name>`: prints the file path to read",
             "- `eval <expression>`",
             "- `click <selector>`",
+            "- `focus <selector>`",
+            "- `press <key>`",
             "- `close`.",
         )
         self.assertNotIn("browser CLI", self.definition.read_text(encoding="utf-8"))

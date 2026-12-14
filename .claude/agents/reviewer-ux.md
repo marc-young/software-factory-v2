@@ -109,6 +109,8 @@ When the change shows up on a page, look at it:
    - `screenshot <name>`: prints the file path to read;
    - `eval <expression>`;
    - `click <selector>`;
+   - `focus <selector>`;
+   - `press <key>`;
    - `close`.
 5. When you are done, close your session with the tool's `close` command and
    stop only the server on your own port, by its PID. Never stop a process by

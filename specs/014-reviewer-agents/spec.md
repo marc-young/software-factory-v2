@@ -123,7 +123,8 @@ suite, which already passed.
 
 ### User Story 5 - The browser tool keeps the lenses on their own session and port (Priority: P1)
 
-The UX and UI lenses look at pages through one factory tool,
+The UX and UI lenses, and the builder (013 US2), look at pages through one
+factory tool,
 `python3 -B factory/bin/factory_browse.py <job id> <lens> <command> [<args>]`,
 which builds the session name and the URL itself, so 010 FR-008 holds in code.
 
@@ -133,9 +134,11 @@ config files and a temporary temp root; no test starts a browser.
 **Acceptance Scenarios**:
 
 1. **Given** a job id matching `^[0-9]{3}-[a-z0-9]+(-[a-z0-9]+)*$` and the lens
-   `ui` or `ux`, **Then** the session is `<job id>-reviewer-<lens>` and the
-   port is `ports.base + ports.step * <job number>` plus the reviewer's offset
-   (025 FR-004), from the merged configuration. Every backend call is
+   `builder`, `ui` or `ux`, **Then** the session is `<job id>-builder` for the
+   lens `builder` and `<job id>-reviewer-<lens>` for `ui` and `ux`, and the
+   port is `ports.base + ports.step * <job number>` plus the lens's offset
+   (025 FR-004: `builder` for the builder, `reviewer-<lens>` for a reviewer),
+   from the merged configuration. Every backend call is
    `[<backend>, "--session", <session>, ...]`, an argument list with no shell.
    The backend is the module constant `agent-browser`; there is no setting for
    it.
@@ -156,14 +159,22 @@ config files and a temporary temp root; no test starts a browser.
    - `screenshot <name>`: the name matches `^[A-Za-z0-9][A-Za-z0-9_-]*$`; the
      tool creates `<system temp>/factory-browse/<session>/`, calls
      `screenshot <that folder>/<name>.png` and prints the file's absolute path.
-   - `eval <expression>`: prints the backend's output unchanged.
+   - `eval <expression>`: `eval` with the one argument `{`, a line break, the
+     expression, a line break, `}`, so each call runs in its own block and a
+     top-level `const` or `let` never clashes with a later call on the same
+     page; prints the backend's output unchanged.
    - `click <selector>`: prints `CLICKED <selector>`.
+   - `focus <selector>`: `focus <selector>`; prints `FOCUSED <selector>`.
+   - `press <key>`: `press <key>`, the key matching
+     `^[A-Za-z0-9]+(\+[A-Za-z0-9]+)*$` (for example `Enter` or `Shift+Tab`);
+     prints `PRESSED <key>`.
    - `close`: prints `CLOSED <session>`.
    An expression or a selector is one non-empty argument that does not start
    with `-`.
 3. **Given** a wrong argument count, a bad job id, lens, command, number,
-   path, name, expression or selector, or a missing or invalid configuration,
-   **Then** the tool exits 2 with one line on stderr and makes no backend call.
+   path, name, expression, selector or key, or a missing or invalid
+   configuration, **Then** the tool exits 2 with one line on stderr and makes
+   no backend call. The line for a bad lens names `builder`, `ui` and `ux`.
 4. **Given** a backend that can't be run, **Then** it exits 1 with
    `factory_browse: cannot run agent-browser: <reason>`. **Given** a backend
    that exits non-zero, **Then** it exits 1 with
@@ -185,7 +196,8 @@ config files and a temporary temp root; no test starts a browser.
    that way, or a `node` that is itself a batch file), **Then** an argument
    holding any of `" & | < > ^ % !` or a line break is a usage error (exit 2),
    refused before any backend call, so the interpreter never acts on an
-   argument.
+   argument. The check runs on the wrapped `eval` argument, which holds line
+   breaks, so such a backend refuses every `eval`.
 6. **Given** a failure line from the tool, **Then** the lens could not look:
    `LOOKED AT: nothing (<reason>)` and CHANGES (US4.3).
 

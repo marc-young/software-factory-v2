@@ -196,11 +196,25 @@ class BuilderTest(unittest.TestCase):
             self.text,
             "Start the dev server that the agent guide documents, on the port from "
             "`Port: <port>.` in your step text.",
-            "Look at the page with the browser CLI in your own session, named "
-            "`<job id>-builder`.",
-            "close your session and stop only the server on your own port, by its PID.",
+            "Look at the page only through the factory's browser tool, run from the main "
+            "checkout as the Ledger is: "
+            "`cd <worktree> && python3 -B <main checkout>/factory/bin/factory_browse.py "
+            "<job id> builder <command>`.",
+            "The tool names your session `<job id>-builder` and opens only `localhost` on "
+            "your port. Never call a browser program yourself. The commands are:",
+            "- `open <path> <width> <height>`",
+            "- `wait <ms>`",
+            "- `screenshot <name>`: prints the file path to read",
+            "- `eval <expression>`",
+            "- `click <selector>`",
+            "- `focus <selector>`",
+            "- `press <key>`",
+            "- `close`.",
+            "close your session with the tool's `close` command and stop only the server "
+            "on your own port, by its PID.",
             "Never stop a process by its name",
         )
+        self.assertNotIn("browser CLI", self.text)
 
     def test_us2_4_never_silences_a_check(self):
         self.assert_states(

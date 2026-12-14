@@ -1,4 +1,4 @@
-"""Tests for the reviewers' browser tool (spec 014 US5).
+"""Tests for the builder's and the reviewers' browser tool (spec 014 US5).
 
 Every backend call goes to a fake runner that records it; no test starts a
 browser. The configuration is a temporary file over the fixture adapter in
@@ -128,12 +128,45 @@ class BrowseTest(unittest.TestCase):
         runner = FakeRunner([(0, "\"Factory\"\n  two\n", "")])
         code, out, err = self.run_main(JOB, "ux", "eval", "document.title", runner=runner)
         self.assertEqual((code, out, err), (0, "\"Factory\"\n  two\n", ""))
-        self.assertEqual(runner.calls, [self.session("ux") + ["eval", "document.title"]])
+        self.assertEqual(runner.calls, [self.session("ux") + ["eval", "{\ndocument.title\n}"]])
+
+    def test_eval_runs_the_expression_in_its_own_block(self):
+        runner = FakeRunner([(0, "1\n", "")])
+        code, out, err = self.run_main(JOB, "ui", "eval", "const a=1; a", runner=runner)
+        self.assertEqual((code, out, err), (0, "1\n", ""))
+        self.assertEqual(runner.calls, [self.session() + ["eval", "{\nconst a=1; a\n}"]])
 
     def test_click(self):
         code, out, err = self.run_main(JOB, "ui", "click", ".card")
         self.assertEqual((code, out, err), (0, "CLICKED .card\n", ""))
         self.assertEqual(self.runner.calls, [self.session() + ["click", ".card"]])
+
+    def test_focus(self):
+        code, out, err = self.run_main(JOB, "ui", "focus", ".card")
+        self.assertEqual((code, out, err), (0, "FOCUSED .card\n", ""))
+        self.assertEqual(self.runner.calls, [self.session() + ["focus", ".card"]])
+
+    def test_press(self):
+        code, out, err = self.run_main(JOB, "ux", "press", "Shift+Tab")
+        self.assertEqual((code, out, err), (0, "PRESSED Shift+Tab\n", ""))
+        self.assertEqual(self.runner.calls, [self.session("ux") + ["press", "Shift+Tab"]])
+
+    def test_builder_lens_uses_its_own_session_and_port(self):
+        code, out, err = self.run_main(JOB, "builder", "open", "dashboard.html", "1280", "900")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.runner.calls, [
+            [CLI, "--session", "004-x-builder", "set", "viewport", "1280", "900"],
+            [CLI, "--session", "004-x-builder", "open", "http://localhost:5140/dashboard.html"],
+        ])
+        self.assertEqual(out, "OPENED http://localhost:5140/dashboard.html 1280x900\n")
+
+    def test_builder_screenshot_and_close_follow_its_session(self):
+        code, out, err = self.run_main(JOB, "builder", "screenshot", "home")
+        self.assertEqual((code, err), (0, ""))
+        expected = self.temp_root.resolve() / "factory-browse" / "004-x-builder" / "home.png"
+        self.assertEqual(Path(out.rstrip("\n")), expected)
+        code, out, err = self.run_main(JOB, "builder", "close")
+        self.assertEqual((code, out, err), (0, "CLOSED 004-x-builder\n", ""))
 
     def test_close(self):
         code, out, err = self.run_main(JOB, "ux", "close")
@@ -182,6 +215,13 @@ class BrowseTest(unittest.TestCase):
     def test_bad_lens_is_refused(self):
         self.assert_refused(JOB, "code", "close")
 
+    def test_bad_lens_message_names_every_lens(self):
+        code, out, err = self.run_main(JOB, "x", "close")
+        self.assert_one_line_error(code, out, err, 2)
+        for lens in ("builder", "ui", "ux"):
+            self.assertIn(lens, err)
+        self.assertEqual(self.runner.calls, [])
+
     def test_bad_job_ids_are_refused(self):
         for job in ("x", "04-x", "004", "004-X", "004-x-", "../004-x"):
             with self.subTest(job=job):
@@ -218,6 +258,13 @@ class BrowseTest(unittest.TestCase):
     def test_selector_starting_with_a_dash_is_refused(self):
         self.assert_refused(JOB, "ui", "click", "-x")
         self.assert_refused(JOB, "ui", "click", "")
+        self.assert_refused(JOB, "ui", "focus", "--x")
+        self.assert_refused(JOB, "ui", "focus", "")
+
+    def test_bad_keys_are_refused(self):
+        for key in ("", "-x", "a b", "Shift+", "+Tab", "a;b"):
+            with self.subTest(key=key):
+                self.assert_refused(JOB, "builder", "press", key)
 
     def test_missing_config_is_refused(self):
         self.shipped.unlink()
@@ -315,9 +362,10 @@ class BrowseTest(unittest.TestCase):
         code, out, err, run = self.run_default_runner(str(shim), JOB, "ui", "eval", self.UNSAFE)
         self.assertEqual((code, out, err), (0, "ok\n", ""))
         self.assertEqual(run.call_args.args[0], [
-            str(exe), "--session", "004-x-reviewer-ui", "eval", self.UNSAFE])
+            str(exe), "--session", "004-x-reviewer-ui", "eval", self.BLOCK])
 
     UNSAFE = 'a" & b | c < d > e ^ f % g ! h'
+    BLOCK = "{\n" + UNSAFE + "\n}"
 
     def test_js_shim_runs_through_node_on_path_with_arguments_unchanged(self):
         shim, folder = self.write_shim("node_modules\\agent-browser\\bin\\agent-browser.js")
@@ -327,7 +375,7 @@ class BrowseTest(unittest.TestCase):
         self.assertEqual((code, out, err), (0, "ok\n", ""))
         script = folder / "node_modules" / "agent-browser" / "bin" / "agent-browser.js"
         self.assertEqual(run.call_args.args[0], [
-            node, str(script), "--session", "004-x-reviewer-ui", "eval", self.UNSAFE])
+            node, str(script), "--session", "004-x-reviewer-ui", "eval", self.BLOCK])
 
     def test_js_shim_prefers_the_node_exe_beside_it(self):
         shim, folder = self.write_shim("node_modules\\agent-browser\\bin\\agent-browser.js",
@@ -338,7 +386,7 @@ class BrowseTest(unittest.TestCase):
         script = folder / "node_modules" / "agent-browser" / "bin" / "agent-browser.js"
         self.assertEqual(run.call_args.args[0], [
             str(folder / "node.exe"), str(script), "--session", "004-x-reviewer-ui",
-            "eval", self.UNSAFE])
+            "eval", self.BLOCK])
 
     def test_exe_shim_runs_its_target_directly(self):
         shim, folder = self.write_shim("node_modules\\agent-browser\\bin\\agent-browser.EXE")
@@ -346,7 +394,7 @@ class BrowseTest(unittest.TestCase):
         self.assertEqual((code, out, err), (0, "ok\n", ""))
         exe = folder / "node_modules" / "agent-browser" / "bin" / "agent-browser.EXE"
         self.assertEqual(run.call_args.args[0], [
-            str(exe), "--session", "004-x-reviewer-ux", "eval", self.UNSAFE])
+            str(exe), "--session", "004-x-reviewer-ux", "eval", self.BLOCK])
 
     def test_shim_target_may_climb_out_of_its_folder(self):
         shim, folder = self.write_shim("..\\pkg\\cli.js")
@@ -391,8 +439,8 @@ class BrowseTest(unittest.TestCase):
         self.assertIn("batch file", err)
         run.assert_not_called()
         code, out, err, run = self.run_default_runner(
-            shim, JOB, "ui", "eval", "a b", node=node)
-        self.assertEqual((code, out, err), (0, "ok\n", ""))
+            shim, JOB, "ui", "click", "a b", node=node)
+        self.assertEqual((code, out, err), (0, "CLICKED a b\n", ""))
         self.assertEqual(run.call_args.args[0][:2], [node, str(
             folder / "node_modules" / "agent-browser" / "bin" / "agent-browser.js")])
 
@@ -415,19 +463,24 @@ class BrowseTest(unittest.TestCase):
 
     def test_batch_backend_runs_arguments_without_metacharacters(self):
         shim = self.unparsable_shim()
-        code, out, err, run = self.run_default_runner(
-            shim, JOB, "ui", "eval", "document.querySelector('#x b').textContent")
-        self.assertEqual((code, out, err), (0, "ok\n", ""))
+        code, out, err, run = self.run_default_runner(shim, JOB, "ui", "click", "#x b")
+        self.assertEqual((code, out, err), (0, "CLICKED #x b\n", ""))
         self.assertEqual(run.call_args.args[0], [
-            shim, "--session", "004-x-reviewer-ui", "eval",
-            "document.querySelector('#x b').textContent"])
+            shim, "--session", "004-x-reviewer-ui", "click", "#x b"])
+
+    def test_batch_backend_refuses_every_eval(self):
+        shim = self.unparsable_shim()
+        code, out, err, run = self.run_default_runner(shim, JOB, "ui", "eval", "document.title")
+        self.assert_one_line_error(code, out, err, 2)
+        self.assertIn("batch file", err)
+        run.assert_not_called()
 
     def test_non_batch_backend_passes_metacharacters_as_data(self):
         program = "/usr/local/bin/agent-browser"
         code, out, err, run = self.run_default_runner(program, JOB, "ux", "eval", "a && b")
         self.assertEqual((code, out, err), (0, "ok\n", ""))
         self.assertEqual(run.call_args.args[0],
-                         [program, "--session", "004-x-reviewer-ux", "eval", "a && b"])
+                         [program, "--session", "004-x-reviewer-ux", "eval", "{\na && b\n}"])
 
     def test_run_command_itself_refuses_a_batch_metacharacter(self):
         with mock.patch.object(factory_browse.shutil, "which",
