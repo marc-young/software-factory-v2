@@ -77,7 +77,7 @@ every stage, and check the columns and cards.
 
 ---
 
-### User Story 3 - Limits, totals and trends (Priority: P2)
+### User Story 3 - Limits and trends (Priority: P2)
 
 **Independent Test**: serve the page with the fixture jobs and open
 `#trends`. Fixture `022` ends at the same moment as `016`, on the same UTC
@@ -97,11 +97,7 @@ timeline or Weekly section.
    the snapshot is. A window whose reset has passed is marked out of date.
    Without a snapshot, a note says how to turn on the host adapter's limits
    recorder, or that the host reports no limits (024 H9).
-2. **Given** metrics, **Then** a totals strip shows one line per group, across
-   all jobs: summed counts, ratios summed part by part with percentages, and
-   the top 3 breakdown keys. The Factory group's `flaky passes` (008) shows
-   like any count, and its `flaky <test>` keys like any breakdown key.
-3. **Given** the Trends view (a separate URL fragment), **Then** it shows a
+2. **Given** the Trends view (a separate URL fragment), **Then** it shows a
    job-by-job timeline at the top, drawn as inline SVG by the page's own
    script:
    - **Order.** One column per finished job (a terminal stage and a parsable
@@ -191,7 +187,7 @@ timeline or Weekly section.
    and average cost (or `No finished jobs with metrics yet.`); then a
    Mitigations table: merged jobs whose issue was a health proposal (019),
    with the week, the pattern, the job and its links.
-4. **Given** a host adapter without run records (024 H8), **Then** the board
+3. **Given** a host adapter without run records (024 H8), **Then** the board
    says once that measurement is off, and cost shows `n/a`.
 
 ## Requirements *(mandatory)*
