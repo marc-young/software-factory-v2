@@ -151,8 +151,39 @@
   }
   .card.human { border: 2px solid var(--fail); }
   .card[role="button"] { cursor: pointer; }
+  .group-tools { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0 0 8px; }
+  .group-tools button {
+    padding: 2px 8px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--card);
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .group { margin: 0 0 4px; min-width: 0; }
+  .group .group { margin-left: 8px; }
+  .group > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 6px;
+    padding: 2px 4px;
+    border-radius: 4px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    list-style: none;
+  }
+  .group > summary::-webkit-details-marker { display: none; }
+  .group > summary::before { content: "\25B8"; color: var(--muted); }
+  .group[open] > summary::before { content: "\25BE"; }
+  .group > summary:hover { background: var(--card); }
+  .group-count { color: var(--muted); font-size: 12px; font-weight: 400; }
+  .group-body { padding-top: 4px; }
   .card:focus-visible, .file:focus-visible, .doc:focus-visible, .close:focus-visible,
-  .theme select:focus-visible {
+  .theme select:focus-visible, .group > summary:focus-visible, .group-tools button:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
@@ -420,6 +451,7 @@
   }
   @media (max-width: 600px) {
     .board { grid-template-columns: minmax(0, 1fr); padding: 8px; }
+    .group .group { margin-left: 6px; }
     .top, .bottom { padding: 10px 8px; }
     .banner, .notice { margin: 8px 8px 0; }
     .limits, .totals { margin: 8px 8px 0; padding: 8px; }
@@ -582,6 +614,13 @@ const TL = {
 };
 // The Weekly charts' geometry in pixels: the SVG height, the fix tag lane and the week label row.
 const WK = {height: 150, lane: 24, axis: 18};
+// US1.1: the Done column's groups. The browser remembers which are open, as a JSON object
+// {group key: open}; the last group holds the Done cards whose ended_at does not parse.
+const DONE_GROUPS_KEY = "factory-dashboard-done-groups";
+const NO_END = {key: "none", name: "No end date"};
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+  "October", "November", "December"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 // Finished rounds never change, so their verdicts are read once (FR-007).
 const finishedRounds = new Map();
@@ -609,6 +648,8 @@ let timelineObserver = null;
 let weeklyShown = null;
 let weeklyWidth = 0;
 let weeklyObserver = null;
+// The Done groups' open state, by group key: read once, kept in memory, written back on each change.
+const doneOpen = storedGroups();
 
 // FR-002: every string from a job file goes through here before reaching the DOM.
 function esc(value) {
@@ -1422,6 +1463,117 @@ function cardHtml(c) {
     + `aria-label="Open the files of job ${esc(c.id)}" data-id="${esc(c.id)}">${parts.join("")}</article>`;
 }
 
+// US1.1: the Done cards as year, month, week part and day groups by the UTC date of ended_at,
+// newest first at every level, then the No end date group. A week that crosses a month boundary is
+// one week part under each month. Cards keep their board order inside a day.
+function doneGroups(cards) {
+  const years = [];
+  const undated = [];
+  const child = (list, key, name) => {
+    let group = list.find((g) => g.key === key);
+    if (!group) {
+      group = {key, name, cards: [], children: []};
+      list.push(group);
+    }
+    return group;
+  };
+  for (const c of cards) {
+    const time = parseTime(c.ended);
+    if (time === null) {
+      undated.push(c);
+      continue;
+    }
+    const date = new Date(time);
+    const day = date.toISOString().slice(0, 10);
+    const monday = week(time);
+    const short = (month) => MONTHS[month].slice(0, 3);
+    const year = child(years, day.slice(0, 4), day.slice(0, 4));
+    const month = child(year.children, day.slice(0, 7), `${MONTHS[date.getUTCMonth()]} ${day.slice(0, 4)}`);
+    const part = child(month.children, `${day.slice(0, 7)}/${monday}`,
+      `Week of ${Number(monday.slice(8))} ${short(Number(monday.slice(5, 7)) - 1)}`);
+    const leaf = child(part.children, day,
+      `${WEEKDAYS[date.getUTCDay()]} ${date.getUTCDate()} ${short(date.getUTCMonth())}`);
+    for (const group of [year, month, part, leaf]) {
+      group.cards.push(c);
+    }
+  }
+  const newestFirst = (list) => {
+    list.sort((a, b) => (a.key < b.key ? 1 : -1));
+    list.forEach((group) => newestFirst(group.children));
+  };
+  newestFirst(years);
+  return undated.length ? years.concat([{...NO_END, cards: undated, children: []}]) : years;
+}
+
+// The groups' cards in the order the page renders them.
+function groupCards(groups) {
+  return groups.flatMap((group) => (group.children.length ? groupCards(group.children) : group.cards));
+}
+
+// The keys of the groups that hold the newest Done day: open by default, every other group closed.
+function newestKeys(groups) {
+  const keys = [];
+  let level = groups.filter((group) => group.key !== NO_END.key);
+  while (level.length) {
+    keys.push(level[0].key);
+    level = level[0].children;
+  }
+  return keys;
+}
+
+function storedGroups() {
+  try {
+    const value = JSON.parse(localStorage.getItem(DONE_GROUPS_KEY));
+    return isObject(value) ? value : {};
+  } catch (error) {
+    return {};
+  }
+}
+
+function saveGroups() {
+  try {
+    localStorage.setItem(DONE_GROUPS_KEY, JSON.stringify(doneOpen));
+  } catch (error) {
+    // The in-memory state holds until the page reloads.
+  }
+}
+
+// Gives every group without a stored state its default, and stores the new ones.
+function settleGroups(groups) {
+  const open = newestKeys(groups);
+  let changed = false;
+  const visit = (group) => {
+    if (!has(doneOpen, group.key) || typeof doneOpen[group.key] !== "boolean") {
+      doneOpen[group.key] = open.includes(group.key);
+      changed = true;
+    }
+    group.children.forEach(visit);
+  };
+  groups.forEach(visit);
+  if (changed) {
+    saveGroups();
+  }
+}
+
+function groupHtml(group) {
+  const count = group.cards.length;
+  const rejected = group.cards.filter((c) => c.stage === "rejected").length;
+  const text = `${count} job${count === 1 ? "" : "s"}${rejected ? `, ${rejected} rejected` : ""}`;
+  const body = group.children.length ? group.children.map(groupHtml).join("") : group.cards.map(cardHtml).join("");
+  return `<details class="group" data-group="${esc(group.key)}"${doneOpen[group.key] ? " open" : ""}>`
+    + `<summary><span class="group-name">${esc(group.name)}</span> `
+    + `<span class="group-count">${esc(text)}</span></summary><div class="group-body">${body}</div></details>`;
+}
+
+// Opens or closes every Done group and stores the state.
+function setGroups(open) {
+  for (const details of document.querySelectorAll("#board details[data-group]")) {
+    doneOpen[details.dataset.group] = open;
+    details.open = open;
+  }
+  saveGroups();
+}
+
 function render(view) {
   document.getElementById("repo").innerHTML = view.repo
     ? `<a href="${esc(view.repo)}">${esc(view.repo)}</a>` : "";
@@ -1438,15 +1590,38 @@ function render(view) {
   document.getElementById("notice").innerHTML = view.measurementOff
     ? '<p class="notice" role="status">Measurement is off: the host adapter provides no run records, '
       + "so a job's cost shows n/a.</p>" : "";
+  // A redraw keeps the focused group header and the scroll position.
+  const element = document.getElementById("board");
+  const active = document.activeElement;
+  const focused = active && active.matches("#board details[data-group] > summary")
+    ? active.parentElement.dataset.group : null;
+  const [scrollX, scrollY] = [window.scrollX, window.scrollY];
   const placed = [];
-  document.getElementById("board").innerHTML = COLUMNS.map((column) => {
+  element.innerHTML = COLUMNS.map((column) => {
     const cards = view.cards.filter((c) => column.stages.includes(c.stage));
-    placed.push(...cards);
-    const body = cards.length ? cards.map(cardHtml).join("") : '<p class="empty">No jobs</p>';
+    let body;
+    if (!cards.length) {
+      body = '<p class="empty">No jobs</p>';
+    } else if (column.stages.join() === TERMINAL.join()) {
+      const groups = doneGroups(cards);
+      settleGroups(groups);
+      placed.push(...groupCards(groups));
+      body = '<div class="group-tools"><button type="button" data-groups="open">Expand all</button>'
+        + '<button type="button" data-groups="close">Collapse all</button></div>'
+        + groups.map(groupHtml).join("");
+    } else {
+      placed.push(...cards);
+      body = cards.map(cardHtml).join("");
+    }
     return `<section class="column"><h2>${esc(column.name)}`
       + `<span class="count" aria-label="${cards.length} cards">${cards.length}</span></h2>`
       + `<p class="worker">${esc(column.worker)}</p>${body}</section>`;
   }).join("");
+  const again = [...element.querySelectorAll("details[data-group]")].find((d) => d.dataset.group === focused);
+  if (again) {
+    again.querySelector("summary").focus({preventScroll: true});
+  }
+  window.scrollTo(scrollX, scrollY);
   const elements = document.querySelectorAll("#board .clock");
   clocks = placed.map((c, i) => ({element: elements[i], started: c.started, ended: c.ended}));
   const items = document.querySelectorAll("#board .agent-run");
@@ -2452,7 +2627,21 @@ board.addEventListener("click", (event) => {
   if (opener && !event.target.closest("a")) {
     openDrawer(opener.dataset.id);
   }
+  const button = event.target.closest("[data-groups]");
+  if (button) {
+    setGroups(button.dataset.groups === "open");
+  }
 });
+// A toggle does not bubble, so the board listens in the capture phase; a Done group's toggle,
+// by the user or by the page, updates the stored open state when it differs.
+board.addEventListener("toggle", (event) => {
+  const details = event.target;
+  if (details.matches && details.matches("details[data-group]")
+      && doneOpen[details.dataset.group] !== details.open) {
+    doneOpen[details.dataset.group] = details.open;
+    saveGroups();
+  }
+}, true);
 board.addEventListener("keydown", (event) => {
   if (event.target.classList.contains("card") && (event.key === "Enter" || event.key === " ")) {
     event.preventDefault();
