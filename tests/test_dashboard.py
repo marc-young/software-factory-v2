@@ -1,4 +1,4 @@
-"""Tests for the dashboard's board, job drawer, limits, totals and trends (spec
+"""Tests for the dashboard's board, job drawer, limits and trends (spec
 017 User Stories 1 to 3, FR-001 to FR-007).
 
 The page, the fixture jobs and the fixture limits snapshot are copied into a
@@ -55,7 +55,7 @@ KINDS_BLOCK = re.compile(
     r'<script type="application/json" id="pattern-kinds">(.*?)</script>', re.S)
 TIMELINE_BLOCK = re.compile(
     r'<script type="application/json" id="trend-timeline">(.*?)</script>', re.S)
-# US3.3 requirement 2: the timeline settings.
+# US3.2 requirement 2: the timeline settings.
 TIMELINE_SETTINGS = {
     "last": [10, 30, 100, "all"],
     "default": 30,
@@ -75,7 +75,7 @@ TIMELINE_SETTINGS = {
 HEAT_FILL = re.compile(
     r"\.tl-h(\d+) rect \{ fill: color-mix\(in srgb, var\(--accent\) (\d+)%, var\(--card\)\); \}")
 HEAT_LABEL = re.compile(r"\.tl-h(\d+) text \{ fill: var\(--(text|card)\); \}")
-# US3.3: a quoted pattern marker line, as factory_health.marker writes it.
+# US3.2: a quoted pattern marker line, as factory_health.marker writes it.
 MARKER_LINE = re.compile(r"^> <!-- factory-pattern: (\S+) (\S+) -->$")
 # The page's own marker pattern and its main script, to check them against health.
 PAGE_MARKER = re.compile(r"^const MARKER = /(.*)/;$", re.M)
@@ -241,7 +241,7 @@ def mix(first, second, percent):
     return "#" + "".join(f"{round(x * percent / 100 + y * (1 - percent / 100)):02x}" for x, y in zip(a, b))
 
 
-# A Python reference of the timeline (spec 017 US3.3), run on the fixtures.
+# A Python reference of the timeline (spec 017 US3.2), run on the fixtures.
 
 def kind_of(value):
     """A metric value's kind, as the page's kindOf: count, ratio or None."""
@@ -350,7 +350,7 @@ def fixes(jobs):
     return found
 
 
-# A Python reference of the Weekly section (spec 017 US3.3), run on the fixtures.
+# A Python reference of the Weekly section (spec 017 US3.2), run on the fixtures.
 
 def weekly_axis(jobs):
     """Every Monday from the oldest to the newest week of a finished job carrying a metric group."""
@@ -655,7 +655,7 @@ class DashboardTest(unittest.TestCase):
         for pattern in [r"^#{1,6} ", r"^- ", r"^\d+\. ", r"^> ", r"^```", r"\]\(https://"]:
             self.assertRegex(joined, re.compile(pattern, re.M))
 
-    # User Story 3: limits, totals and trends.
+    # User Story 3: limits and trends.
 
     def test_pattern_kinds_block_equals_health_kinds(self):
         match = KINDS_BLOCK.search(self.page)
@@ -694,9 +694,17 @@ class DashboardTest(unittest.TestCase):
     def test_phone_width_media_query_has_rules_for_the_new_panels(self):
         block = media_block(self.page, r"max-width:\s*600px")
         self.assertIsNotNone(block, "no 600px media query")
-        for name in ("limits", "totals", "trends"):
+        for name in ("limits", "trends"):
             self.assertRegex(block, r"\." + name + r"[\w-]*[^{]*\{", name)
         self.assertRegex(self.page, r"\.table-wrap\s*\{[^}]*overflow-x:\s*auto")
+
+    def test_board_has_no_totals_strip(self):
+        # Issue #192: the board shows no totals across all jobs; the Trends view keeps its sums.
+        for gone in ('id="totals"', "Totals across all jobs", "renderTotals",
+                     "function totals(", 'show("totals"'):
+            self.assertNotIn(gone, self.page)
+        for kept in ("function sumGroup(", 'id="limits"', 'id="trends"'):
+            self.assertIn(kept, self.page)
 
     def test_serves_the_fixture_limits_snapshot(self):
         self.assertEqual(json.loads(self.get("limits.json")),
@@ -880,7 +888,7 @@ class DashboardTest(unittest.TestCase):
                      "running_agents", "no tool call yet", "tool call"):
             self.assertIn(text, script)
 
-    # The Trends timeline (spec 017 US3.3, issue #188).
+    # The Trends timeline (spec 017 US3.2, issue #188).
 
     def timeline_settings(self):
         match = TIMELINE_BLOCK.search(self.page)
@@ -976,7 +984,7 @@ class DashboardTest(unittest.TestCase):
             self.assertIn(text, script)
         self.assertTrue("ResizeObserver" in script or '"resize"' in script)
 
-    # The Trends Weekly section (spec 017 US3.3, issue #190).
+    # The Trends Weekly section (spec 017 US3.2, issue #190).
 
     def test_weekly_reference_axis(self):
         jobs = timeline_order(fixture_records())
