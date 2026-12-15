@@ -1,13 +1,124 @@
 # Installing the software factory
 
 This guide is for the agent that installs the factory into a project. The user
-pastes one prompt that points at the factory's source, and the installing
-agent follows the five steps below in order: Check, Copy, Adapt, Verify and
-Hand over. Stop and ask the user whenever a step says so.
+pastes one prompt that points at the factory's source. When the project folder
+is empty or its repository has no commits, the installing agent first follows
+the New project path below. Then it follows the five steps below in order:
+Check, Copy, Adapt, Verify and Hand over. Stop and ask the user whenever a step
+says so.
 
 The steps that depend on the host are in the active host adapter's install
 notes, `factory/hosts/<host>/install.md`, where `<host>` is the `host`
 named in `factory/config.json`. Follow them alongside this guide.
+
+## New project
+
+Follow this path when the project folder is empty, or when it is a git
+repository with no commits. It adds to the five steps: Bootstrap comes before
+Check, the starter files are written in Adapt, and the After the push steps
+follow Hand over.
+
+### What to ask the user
+
+Ask the user only these questions:
+
+- a short description of the app;
+- the stack, or approval of a stack you propose from the description;
+- the repository name and visibility;
+- approval before the push;
+- agreement before filing the first issues.
+
+The stop-and-ask points of the other steps (a failed prerequisite, a clash)
+still apply.
+
+### Bootstrap
+
+1. Confirm that the forge CLI is signed in (the Check prerequisite) before you
+   create anything.
+2. Run `git init` when there is no repository.
+3. Name the first branch after `base_branch` in `factory/config.json`
+   (`main`): `git init -b main`, or `git symbolic-ref HEAD refs/heads/main` in
+   a repository that has no commits.
+4. After the user agrees to the name and visibility, create the repository on
+   the forge with the forge CLI and set `origin` to it.
+
+Check then goes on as for an existing project, except that the default branch
+does not exist on `origin` yet: the first push in Hand over creates it.
+
+### Starter files
+
+Add these in Adapt, never in a job. They are all project-owned.
+
+- **The checks script** `factory/checks.sh` for the chosen stack, replacing
+  the placeholder that Copy wrote. It follows the checks script's contract
+  below and passes on the starter project. It runs each step only when that
+  step's config file exists, so later jobs can add a linter or tests without
+  changing the protected script. Start from this stack-independent skeleton:
+  replace each `*_CONFIG` with the file that configures the step and each
+  `*_COMMAND` with the stack's command, and drop the steps the stack lacks.
+
+  ```sh
+  #!/usr/bin/env bash
+  # The project checks. The Gate runs this script in each job's workspace.
+  set -euo pipefail
+
+  mode="${FACTORY_CHECKS:-full}"            # fast or full; unset is full
+  failed_tests="${FACTORY_FAILED_TESTS:-}"  # failing test names go here
+  unset FACTORY_FAILED_TESTS                # before any project step
+
+  case "$mode" in
+    fast | full) ;;
+    *) echo "checks: FACTORY_CHECKS is $mode, not fast or full" >&2; exit 2 ;;
+  esac
+
+  # run_if <config file> <command...>: run a step only when its config file
+  # exists, so a job adds a step by adding its config.
+  run_if() {
+    local config="$1"
+    shift
+    if [ -e "$config" ]; then
+      echo "== $*"
+      "$@"
+    fi
+  }
+
+  run_if INSTALL_CONFIG INSTALL_COMMAND
+  run_if LINT_CONFIG LINT_COMMAND
+  run_if TYPECHECK_CONFIG TYPECHECK_COMMAND
+  if [ "$mode" = full ]; then
+    run_if BUILD_CONFIG BUILD_COMMAND   # the slowest steps run in full only
+  fi
+  # The test step comes last. When "$failed_tests" is set, it may list its
+  # failing tests there, one name per line.
+  run_if TEST_CONFIG TEST_COMMAND
+  ```
+
+- **A minimal scaffold** for the stack with one smoke test, so the checks pass
+  and test something from the first commit.
+- **The agent guide** `AGENTS.md`: the stack, the fresh-checkout setup, the
+  validation commands, the Software factory section that Adapt describes, and
+  the dev-server command when the app has pages. Also the host's guide file
+  that points at it, as the adapter's install notes say.
+- **The local intake additions** `factory/local/intake.md`, from the user's
+  description: what the app is for and what does not belong.
+- **The ignore and attributes lines**: the six ignore lines in `.gitignore`
+  and the line-ending line in `.gitattributes` that Adapt requires.
+
+### After the push
+
+Hand over commits and, once the user approves, pushes. That push creates the
+base branch on `origin`. Then:
+
+- Confirm that the pushed base branch is the commit you checked:
+  `git ls-remote origin refs/heads/main` prints the same SHA as
+  `git rev-parse HEAD`.
+- The checks pass on that commit, with a clean working tree:
+  `bash factory/checks.sh`.
+- The queue command runs: `python3 -B factory/bin/factory_ledger.py queue`.
+- **Seed the queue**: offer the user a first few issues cut from the
+  description. Each issue is one PR and useful on its own. File them only when
+  the user agrees, each with `python3 -B factory/bin/factory_ledger.py request`
+  (the title line and then the body on standard input).
 
 ## Check
 
@@ -16,7 +127,8 @@ user what is missing and stop.
 
 - The project is a git repository whose `origin` is on the forge.
 - The forge CLI is signed in as a user who can push and manage labels.
-- The default branch exists on `origin`.
+- The default branch exists on `origin`. For a new project it doesn't exist
+  yet: the Hand over push creates it.
 - The host has a shipped adapter: a folder under `factory/hosts/` in the
   factory's source.
 - The host and the language runtime meet the minimum versions: Python 3.10 or

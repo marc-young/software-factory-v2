@@ -22,7 +22,8 @@ manifest, including paths with spaces and unsafe paths.
 
 1. **Check**: the project is a git repository whose `origin` is on the forge;
    the forge CLI is signed in as a user who can push and manage labels; the
-   default branch exists on `origin`; the host has a shipped adapter (024), and
+   default branch exists on `origin` (for a new project, US3, the Hand over
+   push creates it); the host has a shipped adapter (024), and
    the host and the language runtime meet the minimum versions; and, when the
    project's changes show up on a page, the browser backend (`agent-browser`,
    014 US5, which the builder and the UI and UX reviewers look through) is on
@@ -92,6 +93,58 @@ manifest, including paths with spaces and unsafe paths.
    session in the repo, and that it is not a sandbox.
 4. **Given** a host without a permission allowlist (024 H11), **Then** the
    guide says that unattended runs will stop on permission prompts.
+
+---
+
+### User Story 3 - An agent sets up a new project from an empty folder (Priority: P2)
+
+The user starts from an empty folder, or a git repository with no commits. The
+install guide's New project section, which comes directly before Check, sets
+up git and the forge repository, asks the user a short fixed list of
+questions, adds the project-owned starter files in Adapt, and after the Hand
+over push checks the pushed base branch and offers to seed the queue.
+
+**Independent Test**: read the guide's New project section, and run its
+checks-script skeleton with bash in an empty temporary folder.
+
+**Acceptance Scenarios**:
+
+1. **Given** an empty folder or a repository with no commits, **Then** the
+   guide's opening says to follow the New project path first, and the agent
+   asks the user only: a short description of the app; the stack, or approval
+   of a stack it proposes from the description; the repository name and
+   visibility; approval before the push; and agreement before filing the first
+   issues. The stop-and-ask points of the other steps still apply.
+2. **Bootstrap**: the agent confirms that the forge CLI is signed in before it
+   creates anything, runs `git init` when there is no repository, names the
+   first branch after `base_branch` in the shipped config (`main`), and, after
+   the user agrees to the name and visibility, creates the repository on the
+   forge with the forge CLI and sets `origin` to it. Check then goes on as for
+   an existing project, except that the Hand over push creates the default
+   branch.
+3. **Starter files**, added in Adapt and never in a job, all project-owned:
+   the checks script for the chosen stack, replacing the placeholder, which
+   follows the checks script's contract, passes on the starter project and
+   runs each step only when that step's config file exists; a minimal scaffold
+   with one smoke test; the agent guide (the stack, fresh-checkout setup,
+   validation commands, the Software factory section, and the dev-server
+   command when the app has pages) and the host's guide file that points at
+   it; the local intake additions (what the app is for and what does not
+   belong); and the six ignore lines and the line-ending attributes line.
+4. **Given** the guide's checks-script skeleton (the New project section's one
+   fenced `sh` block), **Then** it starts with `#!/usr/bin/env bash` and
+   `set -euo pipefail`, reads the mode as `${FACTORY_CHECKS:-full}`, keeps the
+   `FACTORY_FAILED_TESTS` path in a variable and unsets the variable before
+   any project step, and has at least one step that runs only when its config
+   file exists. Run unchanged with bash in an empty folder, with or without
+   `FACTORY_CHECKS=fast` and a `FACTORY_FAILED_TESTS` file, it exits 0 and
+   leaves the folder empty, apart from that file, which is missing or empty.
+5. **After the push**: the agent confirms that the pushed base branch is the
+   checked commit (`git ls-remote origin refs/heads/main` prints the same SHA
+   as `git rev-parse HEAD`), that the checks pass on it with a clean working
+   tree, and that the queue command runs. It then offers the user a first few
+   issues cut from the description, each one PR and useful on its own, and
+   files them with the Ledger's `request` command only when the user agrees.
 
 ## Requirements *(mandatory)*
 
