@@ -1,8 +1,10 @@
-"""Tests for the install guide's required content (spec 022 US1, US2, FR-002 to FR-007).
+"""Tests for the install guide's required content (spec 022 US1, US2, US3, FR-002 to FR-007).
 
 The guide is factory/INSTALL.md, shipped at the same path. The
 tests read only the guide, the shipped config and the configured adapter's
-declarations: they write nothing.
+declarations. The one test that runs the New project path's checks-script
+skeleton (US3) writes only to a temporary folder, and skips when there is no
+bash on PATH.
 """
 
 import sys
@@ -10,12 +12,20 @@ import sys
 sys.dont_write_bytecode = True
 
 import json
+import os
 import re
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FACTORY_DIR = ROOT / "factory"
+sys.path.insert(0, str(FACTORY_DIR / "bin"))
+
+import factory_gate
+
 GUIDE = FACTORY_DIR / "INSTALL.md"
 CONFIG = json.loads((FACTORY_DIR / "config.json").read_text(encoding="utf-8"))
 ADAPTER = json.loads((FACTORY_DIR / "hosts" / CONFIG["host"] / "adapter.json")
@@ -23,6 +33,9 @@ ADAPTER = json.loads((FACTORY_DIR / "hosts" / CONFIG["host"] / "adapter.json")
 STEPS = ("Check", "Copy", "Adapt", "Verify", "Hand over")
 IGNORE_LINES = ("/factory/jobs/", "/.worktrees/", "/factory/limits.json", "/factory/resume.off",
                 "/factory/health/diagnoses/", "/factory/logs/")
+NEW_PROJECT = "New project"
+BASH = factory_gate.find_shell(os.environ.get("PATH", ""), os.name == "nt",
+                               os.environ.get("SystemRoot"))
 
 
 def sections(text):
@@ -43,12 +56,31 @@ def flat(text):
     return " ".join(text.split())
 
 
+def fenced_blocks(text):
+    """[(language, dedented body)] of every fenced code block in text."""
+    blocks = []
+    language = None
+    lines = []
+    for line in text.split("\n"):
+        fence = line.strip()
+        if language is None and fence.startswith("```"):
+            language = fence[3:].strip()
+            lines = []
+        elif language is not None and fence == "```":
+            blocks.append((language, textwrap.dedent("\n".join(lines)) + "\n"))
+            language = None
+        elif language is not None:
+            lines.append(line)
+    return blocks
+
+
 class InstallGuideTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.raw = GUIDE.read_text(encoding="utf-8")
         cls.text = flat(cls.raw)
-        cls.sections = {title: flat(body) for title, body in sections(cls.raw).items()}
+        cls.raw_sections = sections(cls.raw)
+        cls.sections = {title: flat(body) for title, body in cls.raw_sections.items()}
 
     def assert_names(self, section, *phrases):
         body = self.sections[section]
@@ -218,6 +250,100 @@ class InstallGuideTest(unittest.TestCase):
                        "direct commit to the base branch"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.text)
+
+    def test_us3_new_project_comes_directly_before_check(self):
+        titles = list(self.sections)
+        self.assertIn(NEW_PROJECT, titles)
+        self.assertEqual("Check", titles[titles.index(NEW_PROJECT) + 1])
+
+    def test_us3_opening_paragraph_says_when_to_follow_new_project(self):
+        opening = flat(self.raw.split("\n## ", 1)[0])
+        self.assertIn("When the project folder is empty or its repository has no commits", opening)
+        self.assertIn("first follows the New project path", opening)
+
+    def test_us3_names_each_question_to_the_user(self):
+        self.assert_names(
+            NEW_PROJECT,
+            "Ask the user only these questions",
+            "a short description of the app",
+            "the stack, or approval of a stack you propose from the description",
+            "the repository name and visibility",
+            "approval before the push",
+            "agreement before filing the first issues",
+            "stop-and-ask points of the other steps",
+        )
+
+    def test_us3_names_the_bootstrap_steps(self):
+        self.assert_names(
+            NEW_PROJECT,
+            "forge CLI is signed in", "before you create anything",
+            "`git init`", "git repository with no commits",
+            "`base_branch` in `factory/config.json`", f"`git init -b {CONFIG['base_branch']}`",
+            f"`git symbolic-ref HEAD refs/heads/{CONFIG['base_branch']}`",
+            "create the repository on the forge with the forge CLI", "set `origin` to it",
+            "the first push in Hand over creates it",
+        )
+
+    def test_us3_names_each_starter_file(self):
+        self.assert_names(
+            NEW_PROJECT,
+            "in Adapt, never in a job", "project-owned",
+            "`factory/checks.sh`", "replacing the placeholder that Copy wrote",
+            "only when that step's config file exists",
+            "one smoke test",
+            "`AGENTS.md`", "fresh-checkout setup", "validation commands",
+            "Software factory section", "dev-server command", "adapter's install notes",
+            "`factory/local/intake.md`", "what the app is for and what does not belong",
+            "`.gitignore`", "`.gitattributes`",
+        )
+
+    def test_us3_names_each_after_the_push_step(self):
+        self.assert_names(
+            NEW_PROJECT,
+            f"`git ls-remote origin refs/heads/{CONFIG['base_branch']}`", "`git rev-parse HEAD`",
+            "`bash factory/checks.sh`", "clean working tree",
+            "`python3 -B factory/bin/factory_ledger.py queue`",
+            "`python3 -B factory/bin/factory_ledger.py request`",
+            "Seed the queue", "one PR and useful on its own",
+            "File them only when the user agrees",
+        )
+
+    def test_us3_check_says_the_hand_over_push_creates_the_default_branch(self):
+        self.assert_names("Check", "For a new project it doesn't exist yet: the Hand over push "
+                                   "creates it.")
+
+    def test_us3_skeleton_has_the_contract_lines(self):
+        blocks = fenced_blocks(self.raw_sections[NEW_PROJECT])
+        self.assertEqual(["sh"], [language for language, _ in blocks])
+        skeleton = blocks[0][1]
+        self.assertTrue(skeleton.startswith("#!/usr/bin/env bash\n"))
+        for phrase in ("set -euo pipefail", "${FACTORY_CHECKS:-full}", "unset FACTORY_FAILED_TESTS"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, skeleton)
+
+    @unittest.skipUnless(BASH, "no bash on PATH to run the checks-script skeleton")
+    def test_us3_skeleton_runs_in_an_empty_folder(self):
+        skeleton = fenced_blocks(self.raw_sections[NEW_PROJECT])[0][1]
+        with tempfile.TemporaryDirectory() as temp:
+            script = Path(temp) / "checks.sh"
+            with open(script, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(skeleton)
+            project = Path(temp) / "project"
+            project.mkdir()
+            failed = project / "failed-tests.txt"
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("FACTORY_CHECKS", "FACTORY_FAILED_TESTS")}
+            runs = (("unset", env),
+                    ("fast", dict(env, FACTORY_CHECKS="fast", FACTORY_FAILED_TESTS=str(failed))))
+            for name, run_env in runs:
+                with self.subTest(run=name):
+                    done = subprocess.run([BASH, str(script)], cwd=project, env=run_env,
+                                          capture_output=True, text=True,
+                                          stdin=subprocess.DEVNULL, timeout=60)
+                    self.assertEqual(0, done.returncode, done.stderr)
+                    self.assertLessEqual({p.name for p in project.iterdir()}, {failed.name})
+                    if failed.exists():
+                        self.assertEqual("", failed.read_text(encoding="utf-8"))
 
     def test_names_no_host(self):
         render = ADAPTER["render"]
