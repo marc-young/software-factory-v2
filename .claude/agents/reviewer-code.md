@@ -176,6 +176,12 @@ cd <worktree> && python3 -B <main checkout>/factory/bin/factory_ledger.py review
 REVIEW
 ```
 
+Run the save block as one shell call on its own: the `cd`, the Ledger command
+and the heredoc, and nothing else before or after it in that call. Never test
+the Ledger, Python or heredocs first. The block works as written on every host
+the factory supports. The Ledger reads standard input until it ends, so a
+`review` call without the heredoc waits forever.
+
 The delimiter is quoted, so the shell expands nothing in the text. When a line
 of the review equals `REVIEW`, pick another delimiter that no line of the
 review equals, so the review reaches the Ledger unchanged.
