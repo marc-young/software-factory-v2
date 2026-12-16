@@ -289,12 +289,32 @@ files, so the dashboard and the orchestrator see the truth.
     `to` the requested stage (null for a merge refused before it picked one),
     and `reason` the one-line refusal as printed. Refusals of the other
     operations, and unknown jobs, append nothing.
-  A `created` or `move` event that can't be appended never fails the create
-  or move: the command still succeeds and prints one warning line naming
-  `events.jsonl`. A `refused` event that can't be appended adds no output.
+  - `snapshot` (no keys beyond the common ones): appended once by the
+    snapshot command (FR-017), after it rewrites `issue.md`; an unchanged
+    snapshot or a refused snapshot command appends nothing.
+  A `created`, `move` or `snapshot` event that can't be appended never fails
+  the create, move or snapshot command: the command still succeeds and prints
+  one warning line naming `events.jsonl`. A `refused` event that can't be
+  appended adds no output.
   The Ledger's reader of the log skips a line that isn't a UTF-8 JSON object,
   with one warning naming the file and the line number, and skips empty lines
   silently; a missing log reads as empty. Moves never read the log.
+- **FR-017**: The snapshot command,
+  `python3 -B factory/bin/factory_ledger.py snapshot <job>` (a job id or an
+  issue number), MUST refresh the issue snapshot (`issue.md`, 003 FR-007) of a
+  job in `merged` or `rejected` only. It refuses a job in any other stage
+  before any forge call, and an unknown job, with one stderr line and exit 1.
+  For a terminal job it reads the record's issue, the operator and the issue's
+  comments from the forge (a forge error is a refusal, exit 1), and builds the
+  new text with the same snapshot builder as create, so the same quoting and
+  comment rules apply; it doesn't check the issue's state, labels or
+  pull-request flag. Under the job's lock it compares the text with the
+  current `issue.md`, byte for byte as UTF-8: when they are the same it writes
+  nothing and prints `<id>: snapshot unchanged`; otherwise (a missing
+  `issue.md` included) it writes `issue.md` (UTF-8, LF), appends one
+  `snapshot` event (FR-016) and prints `<id>: snapshot refreshed`. It never
+  changes the job record, writes no other job file, makes no forge write and
+  runs no git command. A refusal writes nothing.
 
 ### Key Entities
 

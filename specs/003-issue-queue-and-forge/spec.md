@@ -66,6 +66,12 @@ issues, then check the rows and their order.
 3. **Given** an issue that is closed, unlabeled or already has a job, or no
    free slot, **When** creation is attempted, **Then** it is refused with one
    line and nothing is created.
+4. **Given** a merged job whose issue body gained a line after the merge (for
+   example a `<!-- factory-exposure: <condition> -->` marker) and whose issue
+   has a new comment from a stranger, **When** the Ledger's `snapshot` command
+   runs on the job, **Then** the refreshed `issue.md` quotes the new line in
+   its body, the stranger's comment stays out, and the Ledger prints
+   `<id>: snapshot refreshed` (002 FR-017).
 
 ---
 
@@ -154,7 +160,8 @@ issues, then check the rows and their order.
 ### Key Entities
 
 - **Issue snapshot**: the issue as quoted data, refreshed when a needs-info job
-  returns to intake.
+  returns to intake, and when the Ledger's `snapshot` command runs on a
+  terminal (merged or rejected) job (002 FR-017).
 - **Feedback file**, **rejection file**: the operator's words, verbatim, with
   attribution.
 

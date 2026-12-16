@@ -118,7 +118,10 @@ Check the PATTERN lines and the JSON.
    US1.7) count the exposed runs too, and its `before_runs` takes as many runs
    before the fix as there are exposed runs, so an untested row has
    `before_runs` 0. A fix without the marker counts as in scenario 7. Health
-   reads the snapshot as it is; nothing refreshes a merged job's snapshot.
+   reads the snapshot as it is. Only
+   `python3 -B factory/bin/factory_ledger.py snapshot <job>` (002 FR-017)
+   refreshes a merged job's snapshot: a human runs it after adding a marker
+   to a merged fix's issue, so that the marker counts.
 10. **Given** a fix whose exposure marker names an unknown condition, **Then**
    health counts the row as if there were no marker and prints one line per
    such fix job on stderr,
