@@ -110,7 +110,9 @@ Check the PATTERN lines and the JSON.
    are never exposed. `after-feedback`: the job's event log has a feedback
    move later than R and earlier than the run's start. `looked-at-page`: the
    row is a ux or ui review whose LOOKED AT is a string not starting with
-   `nothing`; builder runs are never exposed. With no exposed run, `rate` is
+   `nothing`, or a builder row whose `page_opens` (008 US2.13) is an integer
+   of 1 or more, a missing, null or non-integer `page_opens` counting as 0;
+   no other row is exposed (ADR 0208). With no exposed run, `rate` is
    null and the row is untested: never flagged, and listed by an `UNTESTED`
    line (scenario 1). A `tool-errors` row's per-call fields (scenario 4 and
    US1.7) count the exposed runs too, and its `before_runs` takes as many runs

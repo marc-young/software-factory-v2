@@ -7,8 +7,10 @@ PATTERN line for each row with at least `min_count` failures in at least
 pattern has a merged fix (a merged job whose issue body holds the pattern's
 marker) counts only the activity that started after that fix job ended; --all
 ignores fixes. When the fix's body also holds an exposure marker `<!-- factory-exposure:
-<condition> -->` (usage-limit, after-feedback or looked-at-page), the row's failures,
-rate, jobs and flag count only the post-fix runs that meet the condition (ADR 0203); a
+<condition> -->` (usage-limit, after-feedback or looked-at-page: a ux or ui review that
+looked at a page, or a builder run with page_opens of 1 or more), the row's failures,
+rate, jobs and flag count only the post-fix runs that meet the condition (ADR 0203,
+ADR 0208); a
 row with none is untested and prints an UNTESTED line after the PATTERN lines, and
 HEALTH: OK means no PATTERN line. An unknown condition counts as no marker, with one
 stderr line per fix job. A `tool-errors` row also gives its errors per 100 tool calls
@@ -314,7 +316,12 @@ def exposed(event, condition, reference):
             return False
         return any(reference < moment < event.time for moment in event.facts.feedback)
     if condition == "looked-at-page":
-        if row is None or row.get("agent") not in factory_ledger.LOOKS:
+        if row is None:
+            return False
+        if row.get("agent") == "builder":
+            opens = row.get("page_opens")
+            return isinstance(opens, int) and not isinstance(opens, bool) and opens >= 1
+        if row.get("agent") not in factory_ledger.LOOKS:
             return False
         seen = row.get("looked_at")
         return isinstance(seen, str) and not seen.startswith("nothing")

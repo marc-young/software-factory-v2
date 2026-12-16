@@ -213,7 +213,8 @@ line `<!-- factory-exposure: <condition> -->` with that condition:
   next run resumed the work.
 - `after-feedback`: the run started after a human's feedback sent the job
   back to build.
-- `looked-at-page`: the run was a UI or UX review that looked at a page.
+- `looked-at-page`: the run was a UI or UX review that looked at a page, or a
+  builder run that opened a page through the browser tool.
 
 For `SCOPE: factory`, the marker is the last line of the `## Issue` body. For
 `SCOPE: project`, the marker is a line of the `## Local change` section,
