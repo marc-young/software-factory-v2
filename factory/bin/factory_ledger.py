@@ -2505,6 +2505,28 @@ def review_command(job_id, reviewer):
                       rf"{re.escape(reviewer)}(?=\s|$)")
 
 
+def page_open_command(job_id):
+    return re.compile(rf"(?<![\w.-])factory_browse\.py\s+{re.escape(job_id)}\s+builder\s+"
+                      rf"open(?=\s|$)")
+
+
+def page_opens(messages, command):
+    """How many successful shell calls match the command; each call counts once (ADR 0208)."""
+    succeeded = {message.get("call_id") for message in messages
+                 if message.get("role") == "tool" and message.get("ok") is True}
+    seen = set()
+    for message in messages:
+        if message.get("role") != "agent":
+            continue
+        for call in message.get("tool_calls") or ():
+            if not isinstance(call, dict) or call.get("id") not in succeeded:
+                continue
+            if (call.get("class") == "shell" and isinstance(call.get("command"), str)
+                    and command.search(call["command"])):
+                seen.add(call["id"])
+    return len(seen)
+
+
 def handbacks(run, messages):
     """The indexes of the run's hand-back messages (ADR 0030 point 3), in order."""
     found = set()
@@ -2707,6 +2729,7 @@ def run_row(run, job_dir, phrases, categories, prices, workspace):
     if agent_type in LOOKS and required is not None:
         text = file_text(job_dir / required)
         seen = looked_at(text) if text is not None else None
+    opens = page_opens(messages, page_open_command(job_id)) if agent_type == "builder" else None
     failed = [m for m in tools if m.get("ok") is False]
     priced = [m for m in agents if m.get("model") is not None]
     usage, cost, ratio = run_usage(job_id, priced, categories, prices)
@@ -2729,6 +2752,7 @@ def run_row(run, job_dir, phrases, categories, prices, workspace):
         "denials": sum(1 for m in failed if is_denial(m, phrases)),
         "loop_repeats": loop_repeats(messages),
         "looked_at": seen,
+        "page_opens": opens,
         "usage": usage,
         "cost_usd": cost,
         "cache_read_ratio": ratio,
