@@ -106,16 +106,16 @@ class RulesTest(unittest.TestCase):
         if when is not None:
             self.commit(f"Local rule: {rule}", when, target)
 
-    def diagnosis(self, rule, line=None, pattern=f"{WHO} denials", fix="yes"):
+    def diagnosis(self, rule, line=None, pattern=f"{WHO} denials", fix="yes", local="x\n"):
         folder = self.root / "factory" / "health" / "diagnoses"
         folder.mkdir(parents=True, exist_ok=True)
         text = (f"PATTERN: {pattern}\nJOBS: 001,002\nFIX: {fix}\nSCOPE: project\n\n"
                 f"## Summary\n- Denials.\n\n## Prediction\n"
-                f"{prediction() if line is None else line}\n\n## Local change\nx\n")
+                f"{prediction() if line is None else line}\n\n## Local change\n{local}")
         (folder / f"{rule}.md").write_bytes(text.encode("utf-8"))
 
-    def rule(self, rule="r1", line=None, pattern=f"{WHO} denials", when=T):
-        self.diagnosis(rule, line, pattern)
+    def rule(self, rule="r1", line=None, pattern=f"{WHO} denials", when=T, local="x\n"):
+        self.diagnosis(rule, line, pattern, local=local)
         self.add_rule(rule, when)
 
     def job(self, rows=(), started_at=BEFORE, gates=None, feedback=False, name=None):
@@ -241,6 +241,47 @@ class RulesTest(unittest.TestCase):
         self.local.write_text(json.dumps({"health": {"loop_threshold": 0}}), encoding="utf-8")
         self.assertIn("health.loop_threshold must be a positive integer, found 0",
                       self.refused("rules"))
+
+    # ---- exposure markers (ADR 0203) ---------------------------------------
+
+    def limit_job(self, limit_start, limit_end, resumed_start, denied):
+        """A job with a limit-ended builder run and the builder run that resumes it."""
+        self.job([row(start=limit_start, end=limit_end, end_kind="limit", denials=1),
+                  row(start=resumed_start, denials=1 if denied else 0)])
+
+    EXPOSED = ("Fix the limit.\n\n<!-- factory-exposure: usage-limit -->\n\n"
+               "```factory/local/builder.md\nx\n```\n")
+
+    def test_exposure_marker_counts_only_exposed_runs(self):
+        self.rule("r1", prediction(n=2), local=self.EXPOSED)
+        self.rule("r2", prediction(n=2), when="2026-11-10T12:00:00+00:00")
+        self.limit_job(BEFORE, "2026-11-09T12:30:00Z", AFTER, True)
+        self.limit_job(AFTER, "2026-11-11T12:30:00Z", "2026-11-11T13:00:00Z", True)
+        self.denial_jobs((AFTER, False), (AFTER, False), (AFTER, False))
+        self.assertEqual(self.lines(), [
+            f"RULE  r1  {WHO} denials  0.400 -> 1.000 (1/1)  target 0.250  too-few-runs"
+            "  exposure usage-limit",
+            f"RULE  r2  {WHO} denials  0.400 -> 0.500 (3/6)  target 0.250  missed"])
+        self.limit_job("2026-11-12T12:00:00Z", "2026-11-12T12:30:00Z", "2026-11-12T13:00:00Z",
+                       False)
+        self.assertEqual(self.lines()[0],
+                         f"RULE  r1  {WHO} denials  0.400 -> 0.500 (1/2)  target 0.250  missed"
+                         "  exposure usage-limit")
+
+    def test_exposure_unknown_condition_counts_as_no_marker_with_one_stderr_line(self):
+        self.rule("r1", prediction(n=1), local="<!-- factory-exposure: sunspots -->\n")
+        self.denial_jobs((AFTER, True), (BEFORE, True))
+        code, out, err = self.run_tool("rules")
+        self.assertEqual((code, out), (0, f"RULE  r1  {WHO} denials  0.400 -> 1.000 (1/1)  "
+                                          f"target 0.250  missed\n"))
+        self.assertEqual(err, "factory_diagnosis: r1: unknown exposure condition 'sunspots'; "
+                              "counted without it\n")
+
+    def test_exposure_marker_outside_local_change_is_ignored(self):
+        self.rule("r1", prediction(n=1) + "\n<!-- factory-exposure: usage-limit -->")
+        self.denial_jobs((AFTER, True))
+        self.assertEqual(self.lines(), [
+            f"RULE  r1  {WHO} denials  0.400 -> 1.000 (1/1)  target 0.250  missed"])
 
     # ---- US1.4 -----------------------------------------------------------
 

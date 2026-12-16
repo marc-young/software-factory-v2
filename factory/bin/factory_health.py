@@ -6,7 +6,12 @@ PATTERN line for each row with at least `min_count` failures in at least
 `min_jobs` jobs (never a `usage-limit` row), or HEALTH: OK. A row whose
 pattern has a merged fix (a merged job whose issue body holds the pattern's
 marker) counts only the activity that started after that fix job ended; --all
-ignores fixes. Plain health and --json read files and, for the `reverts` kind,
+ignores fixes. When the fix's body also holds an exposure marker `<!-- factory-exposure:
+<condition> -->` (usage-limit, after-feedback or looked-at-page), the row's failures,
+rate, jobs and flag count only the post-fix runs that meet the condition (ADR 0203); a
+row with none is untested and prints an UNTESTED line after the PATTERN lines, and
+HEALTH: OK means no PATTERN line. An unknown condition counts as no marker, with one
+stderr line per fix job. Plain health and --json read files and, for the `reverts` kind,
 the local origin/<base_branch> git history (only when a merged window job has
 a PR; no fetch): never the forge or the host's run records. Health writes
 nothing.
@@ -51,6 +56,9 @@ DEFAULTS = {"window": 30, "min_count": 3, "min_jobs": 2, "max_open_proposals": 2
 # The one label a filed proposal carries (019 US3.1); only a human adds the queue label.
 PROPOSED_LABEL = "factory:proposed"
 MARKER_LINE = re.compile(r"<!-- factory-pattern: (\S+) (\S+) -->")
+# A fix's exposure marker and its known conditions (ADR 0203).
+EXPOSURE_LINE = re.compile(r"<!-- factory-exposure: (\S+) -->")
+EXPOSURES = ("usage-limit", "after-feedback", "looked-at-page")
 VERDICTS = ("PASS", "CHANGES")
 GATES = ("PASS", "FAIL")
 NO_BUILDER = "builder/?"
@@ -140,13 +148,24 @@ def settings(config):
 # ---- counting ----------------------------------------------------------------
 
 @dataclass
+class JobFacts:
+    """What the exposure conditions read from one job: its agent-run rows and the times of
+    its feedback moves."""
+    rows: list
+    feedback: list
+
+
+@dataclass
 class Event:
-    """One counted run of a (who, kind): its job, whether it failed and when it started."""
+    """One counted run of a (who, kind): its job, whether it failed and when it started, and
+    for the exposure conditions its agent-run row (None for none) and its job's facts."""
     who: str
     kind: str
     job: str
     failed: bool
     time: object
+    row: object = None
+    facts: object = None
 
 
 def who_of(row, adapter):
@@ -192,49 +211,113 @@ def has_feedback(job_dir):
         return False
 
 
+def feedback_times(job_dir):
+    """The times of the job's feedback moves in its event log; unreadable lines are ignored."""
+    events, _ = factory_ledger.read_events(job_dir)
+    times = []
+    for event in events:
+        if event.get("kind") == "move" and event.get("cause") == "feedback":
+            moment = parse_time(event.get("time"))
+            if moment is not None:
+                times.append(moment)
+    return times
+
+
 def job_events(job_dir, rows, adapter, loop_threshold):
     """Every counted run of one job, by the kinds of 019 US1.4."""
     job_id = job_dir.name
     record = job_record(job_dir)
     started = parse_time(record.get("started_at")) if record is not None else None
+    facts = JobFacts(rows, feedback_times(job_dir))
     events = []
 
-    def add(who, kind, failed, time):
-        events.append(Event(who, kind, job_id, bool(failed), time))
+    def add(who, kind, failed, time, source=None):
+        events.append(Event(who, kind, job_id, bool(failed), time, source, facts))
 
     for row in rows:
         who = who_of(row, adapter)
         start = parse_time(row.get("start"))
         required = row.get("required_file")
         if required is not None:
-            add(who, "no-result", row.get("file_first_try") is not True, start)
+            add(who, "no-result", row.get("file_first_try") is not True, start, row)
         end = row.get("end_kind")
         if end != "limit":
-            add(who, "abnormal-end", end != "handback", start)
-        add(who, "usage-limit", end == "limit", start)
+            add(who, "abnormal-end", end != "handback", start, row)
+        add(who, "usage-limit", end == "limit", start, row)
         reply = row.get("reply_verdict")
         if reply in VERDICTS and isinstance(required, str):
             saved = factory_ledger.saved_verdict(job_dir / required)
-            add(who, "verdict-mismatch", saved is not None and saved != reply, start)
-        add(who, "denials", factory_ledger.count(row.get("denials")) >= 1, start)
-        add(who, "tool-errors", factory_ledger.count(row.get("tool_errors")) >= 1, start)
+            add(who, "verdict-mismatch", saved is not None and saved != reply, start, row)
+        add(who, "denials", factory_ledger.count(row.get("denials")) >= 1, start, row)
+        add(who, "tool-errors", factory_ledger.count(row.get("tool_errors")) >= 1, start, row)
         if row.get("agent") in factory_ledger.LOOKS:
             seen = row.get("looked_at")
             add(who, "looked-at-nothing", isinstance(seen, str) and seen.startswith("nothing"),
-                start)
+                start, row)
         repeats = row.get("loop_repeats")
         if factory_ledger.is_int(repeats):
-            add(who, "loop", repeats >= loop_threshold, start)
+            add(who, "loop", repeats >= loop_threshold, start, row)
     for number, gate in gate_rounds(job_dir):
         builders = [r for r in rows if r.get("agent") == "builder" and r.get("round") == number]
         if builders:
             builder = latest(builders)
             add(who_of(builder, adapter), "gate-fail", gate == "FAIL",
-                parse_time(builder.get("start")))
+                parse_time(builder.get("start")), builder)
         else:
             add(NO_BUILDER, "gate-fail", gate == "FAIL", started)
     add(ESCAPE_WHO, "escapes", has_feedback(job_dir), started)
     return events
+
+
+# ---- exposure ----------------------------------------------------------------
+
+def resumed_rows(facts, agent, reference):
+    """The rows of agent that resume a limit-ended row of agent whose end is later than
+    reference: for each such limit row, the agent's first row by start that starts after it."""
+    timed = [(parse_time(r.get("start")), r) for r in facts.rows if r.get("agent") == agent]
+    timed = [(start, r) for start, r in timed if start is not None]
+    found = []
+    for limit_start, limit in timed:
+        end = parse_time(limit.get("end"))
+        if limit.get("end_kind") != "limit" or end is None or end <= reference:
+            continue
+        later = [(start, r) for start, r in timed if start > limit_start]
+        if later:
+            found.append(min(later, key=lambda pair: pair[0])[1])
+    return found
+
+
+def exposed(event, condition, reference):
+    """Whether the event meets the exposure condition (one of EXPOSURES), against the
+    reference time: a fix job's end in health, a rule's start in the rules report."""
+    row = event.row
+    if condition == "usage-limit":
+        if row is None or event.facts is None:
+            return False
+        return any(r is row for r in resumed_rows(event.facts, row.get("agent"), reference))
+    if condition == "after-feedback":
+        if event.facts is None or event.time is None:
+            return False
+        return any(reference < moment < event.time for moment in event.facts.feedback)
+    if condition == "looked-at-page":
+        if row is None or row.get("agent") not in factory_ledger.LOOKS:
+            return False
+        seen = row.get("looked_at")
+        return isinstance(seen, str) and not seen.startswith("nothing")
+    raise ValueError(f"unknown exposure condition {condition!r}")
+
+
+def exposure_of(lines):
+    """The condition of the first line that matches the exposure marker, or None."""
+    for line in lines:
+        match = EXPOSURE_LINE.fullmatch(line)
+        if match:
+            return match.group(1)
+    return None
+
+
+def unknown_exposure(tool, name, condition):
+    return f"{tool}: {name}: unknown exposure condition '{condition}'; counted without it"
 
 
 def log_jobs(jobs_dir):
@@ -342,20 +425,31 @@ class Fix:
     ended: object
     ended_at: str
     lines: frozenset
+    exposure: str = None
 
 
-def body_lines(text):
-    """The issue snapshot's ## Body section lines, trailing whitespace removed."""
+def body_list(text):
+    """The issue snapshot's ## Body section lines in order, trailing whitespace removed."""
     lines = text.lstrip("﻿").splitlines()
     stripped = [line.rstrip() for line in lines]
     if BODY not in stripped:
-        return frozenset()
+        return []
     body = []
     for line in stripped[stripped.index(BODY) + 1:]:
         if line == COMMENTS:
             break
         body.append(line)
-    return frozenset(body)
+    return body
+
+
+def body_lines(text):
+    """The issue snapshot's ## Body section lines, trailing whitespace removed."""
+    return frozenset(body_list(text))
+
+
+def quoted_exposure(body):
+    """The condition of the first quoted body line `> <exposure marker>`, or None."""
+    return exposure_of(line[2:] for line in body if line.startswith("> "))
 
 
 def merged_fixes(jobs_dir):
@@ -371,7 +465,9 @@ def merged_fixes(jobs_dir):
         text = factory_ledger.file_text(folder / factory_ledger.SNAPSHOT)
         if text is None:
             continue
-        fixes.append(Fix(folder.name, ended, record["ended_at"], body_lines(text)))
+        body = body_list(text)
+        fixes.append(Fix(folder.name, ended, record["ended_at"], frozenset(body),
+                         quoted_exposure(body)))
     return fixes
 
 
@@ -387,33 +483,56 @@ def fix_for(fixes, who, kind):
 
 # ---- report ------------------------------------------------------------------
 
-def health_rows(events, fixes, limits):
-    """Every (who, kind) row with a counted run, sorted by failures, then who, then kind."""
+def health_rows(events, fixes, limits, notes=None):
+    """Every (who, kind) row with a counted run, sorted by failures, then who, then kind.
+
+    A fix with a known exposure condition counts failures over the exposed runs only;
+    a fix with an unknown one counts as if it had no marker, with one line in notes per
+    fix job.
+    """
     groups = {}
     for event in events:
         groups.setdefault((event.who, event.kind), []).append(event)
     rows = []
+    unknown = {}
     for (who, kind), items in groups.items():
         fix = fix_for(fixes, who, kind)
+        exposure = count = None
+        status = "open"
         if fix is not None:
             items = [e for e in items if e.time is not None and e.time > fix.ended]
             if not items:
                 continue
+            status = "fixed"
+        runs = len(items)
+        if fix is not None and fix.exposure in EXPOSURES:
+            exposure = fix.exposure
+            items = [e for e in items if exposed(e, exposure, fix.ended)]
+            count = len(items)
+            if not items:
+                status = "untested"
+        elif fix is not None and fix.exposure is not None:
+            unknown.setdefault(fix.job, fix.exposure)
         failures = sum(1 for e in items if e.failed)
         jobs = sorted({e.job for e in items if e.failed})
         rows.append({
             "who": who,
             "kind": kind,
-            "runs": len(items),
+            "runs": runs,
             "failures": failures,
-            "rate": round(failures / len(items), 3),
+            "rate": round(failures / len(items), 3) if items else None,
             "jobs": jobs,
             "flagged": kind not in UNFLAGGED and failures >= limits["min_count"]
                        and len(jobs) >= limits["min_jobs"],
             "fixed_at": fix.ended_at if fix is not None else None,
             "fix_job": fix.job if fix is not None else None,
+            "exposure": exposure,
+            "exposed": count,
+            "status": status,
         })
     rows.sort(key=lambda row: (-row["failures"], row["who"], row["kind"]))
+    if notes is not None:
+        notes += [unknown_exposure(TOOL, job, condition) for job, condition in sorted(unknown.items())]
     return rows
 
 
@@ -427,9 +546,16 @@ def pattern_line(row):
             f"{len(row['jobs'])} jobs  {ids}")
 
 
+def untested_line(row):
+    return (f"UNTESTED  {row['who']}  {row['kind']}  0/{row['runs']} runs exposed  "
+            f"{row['exposure']}  fix {short_id(row['fix_job'])}")
+
+
 def text_lines(rows):
-    lines = [pattern_line(row) for row in rows if row["flagged"]]
-    return lines or ["HEALTH: OK"]
+    """The PATTERN lines, then the UNTESTED lines, then HEALTH: OK without a PATTERN line."""
+    patterns = [pattern_line(row) for row in rows if row["flagged"]]
+    untested = [untested_line(row) for row in rows if row["status"] == "untested"]
+    return patterns + untested + ([] if patterns else ["HEALTH: OK"])
 
 
 def diagnose_lines(result, root, host, today, proposals=(), free=None):
@@ -473,8 +599,8 @@ def diagnose_lines(result, root, host, today, proposals=(), free=None):
     return lines or ["HEALTH: OK"]
 
 
-def report(jobs_dir, config, adapter, last, use_fixes, env):
-    """The JSON report (019 US1.3) for the window."""
+def report(jobs_dir, config, adapter, last, use_fixes, env, notes=None):
+    """The JSON report (019 US1.3) for the window; unknown exposure conditions go to notes."""
     jobs_dir = Path(jobs_dir)
     limits = settings(config)
     if last is not None:
@@ -491,7 +617,7 @@ def report(jobs_dir, config, adapter, last, use_fixes, env):
         "thresholds": {"min_count": limits["min_count"], "min_jobs": limits["min_jobs"]},
         "job_ids": [folder.name for folder, _ in window],
         "run_records": location.as_posix() if location is not None else None,
-        "rows": health_rows(events, fixes, limits),
+        "rows": health_rows(events, fixes, limits, notes),
     }
 
 
@@ -542,7 +668,8 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
                                      factory_config.HostRegistry(hosts_dir))
         if adapter is None:
             adapter = factory_hosts.load_adapter(config["host"], hosts_dir)
-        result = report(jobs_dir, config, adapter, args.last, not args.all, env)
+        notes = []
+        result = report(jobs_dir, config, adapter, args.last, not args.all, env, notes)
         if args.diagnose:
             root = Path(os.path.abspath(jobs_dir)).parent.parent
             proposals = open_proposals(factory_forge.Forge() if forge is None else forge, root)
@@ -561,6 +688,8 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
     except Exception as e:  # constitution XII: one line, never a stack trace
         print(one_line(f"{TOOL}: internal error: {type(e).__name__}: {e}"), file=err)
         return 1
+    for note in notes:
+        print(one_line(note), file=err)
     if args.json:
         print(json.dumps(result, indent=2), file=out)
     else:
