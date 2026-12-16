@@ -24,13 +24,18 @@ diagnoses, and job folders whose runs fall before and after the commit.
    **When** the rules report runs, **Then** it counts that row over **every**
    job, but only activity later than T, and prints
    `RULE  <id>  <who> <kind>  <before> -> <now> (<failures>/<runs>)  target <t>  <status>`.
+   The rates in the prediction are decimals or percents (spec 019 FR-002); a
+   percent is scored as its decimal, so `(75%)` / `target 25%` prints and
+   scores exactly as `(0.75)` / `target 0.25`.
 2. **Status**: `ok` when the rate is at or below the target; `missed` when it is
    above; `too-few-runs` with fewer than n runs (`-` as the rate when there are
    no runs).
 3. **Activity times**: runs count from their start; a gate-fail round from its
    latest builder run's start; an escape from the job's start.
 4. **Given** a marker with no diagnosis file, a diagnosis with no valid
-   prediction line (or a prediction for another pattern, or n < 1), or a marker
+   prediction line (or a prediction for another pattern, n < 1, or a rate or
+   target that is neither a decimal from 0 to 1 nor a percent from 0% to
+   100%), or a marker
    that isn't committed, **Then** it prints `RULE  <id>  no-diagnosis`,
    `no-prediction` or `uncommitted`.
 5. **Given** no markers, **Then** it prints `RULES: none`.
