@@ -46,6 +46,24 @@ LISTING = f"{REPO}/issues?state=open&labels=factory%3Aproposed&per_page=100"
 LABELS = f"{REPO}/labels?per_page=100"
 URL = "https://forge.example/owner/repo/issues/100"
 PREDICTION = f"`{WHO} {KIND}`: 3/3 (1.0) now, target 0.1, over 10 runs."
+BAD_RATES = ("75 percent", "abc", "150%")
+
+
+def rated(rate, target):
+    """A Prediction line for the PATTERN with the given current rate and target."""
+    return f"`{WHO} {KIND}`: 3/4 ({rate}) now, target {target}, over 4 runs."
+
+
+def bad_predictions():
+    """Prediction lines whose current rate or target is not a rate, by case name."""
+    cases = {}
+    for bad in BAD_RATES:
+        cases[f"rate {bad}"] = rated(bad, "0.25")
+        cases[f"target {bad}"] = rated("0.75", bad)
+    return cases
+
+
+GOOD_PREDICTIONS = {"percent": rated("75%", "25%"), "decimal": rated("0.75", "0.25")}
 TITLE = "Make the builder's checks path absolute"
 ISSUE_BODY = ("The builder runs the checks from a relative path.\n\n"
               "## What to change\n\nResolve the path from the main checkout.")
@@ -330,6 +348,26 @@ class ProposeTest(DiagnosisTestCase):
                 path = self.write(text)
                 self.assertIn(f"{path}: {expected}", self.refused("propose", path))
 
+    def test_fr002_propose_refuses_a_rate_in_neither_form(self):
+        for case, line in bad_predictions().items():
+            with self.subTest(case=case):
+                self.runner = FakeRunner()
+                path = self.write(compose(sections={"Prediction": line}))
+                refusal = self.refused("propose", path)
+                self.assertIn(f"{path}: ## Prediction", refusal)
+                self.assertEqual(self.runner.writes(), [])
+        path = self.write(compose(sections={"Prediction": rated("150%", "0.25")}))
+        self.assertIn("## Prediction rate '150%' must be a decimal from 0 to 1 or a percent "
+                      "from 0% to 100%", self.refused("propose", path))
+
+    def test_fr002_propose_accepts_percent_and_decimal_rates(self):
+        for case, line in GOOD_PREDICTIONS.items():
+            with self.subTest(case=case):
+                self.runner = FakeRunner()
+                path = self.write(compose(sections={"Prediction": line}))
+                self.assertEqual(self.ok("propose", path), f"filed {URL}\n")
+                self.assertEqual(len(self.runner.creates()), 1)
+
     def test_us3_3_slots_full_refuses(self):
         path = self.write(compose())
         for local, open_count in ((None, 2), ({"health": {"max_open_proposals": 3}}, 3)):
@@ -597,6 +635,22 @@ class ApplyTest(DiagnosisTestCase):
         for name, (path, expected) in cases.items():
             with self.subTest(case=name):
                 self.assert_refused_unchanged(("apply", path, "--yes"), "", expected)
+
+    def test_fr002_apply_refuses_a_rate_in_neither_form(self):
+        for case, line in bad_predictions().items():
+            with self.subTest(case=case):
+                path = self.write(project({"Prediction": line}), folder=self.folder())
+                self.assertIn(f"{path}: ## Prediction", self.assert_refused_unchanged(
+                    ("apply", path, "--yes"), "", "## Prediction"))
+
+    def test_fr002_apply_accepts_percent_and_decimal_rates(self):
+        head = git(self.root, "rev-parse", "HEAD")
+        for case, line in GOOD_PREDICTIONS.items():
+            with self.subTest(case=case):
+                path = self.write(project({"Prediction": line}), folder=self.folder())
+                self.ok("apply", path, "--yes")
+                self.assertEqual(git(self.root, "rev-parse", "HEAD~1"), head)
+                git(self.root, "reset", "-q", "--hard", head)
 
     def test_us3_6_marker_already_present(self):
         put(self.root / "factory" / "local" / "builder.md", f"Existing rule.\n{RULE}\nOld text.\n")

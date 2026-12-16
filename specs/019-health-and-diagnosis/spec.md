@@ -192,6 +192,12 @@ The prompt holds only tool output, never issue text.
   one parseable line:
   `` `<who> <kind>`: <failures>/<runs> (<rate>) now, target <rate>, over <n> runs ``
   (optionally ending in `.`), where `<who> <kind>` equals PATTERN and n ≥ 1.
+  Each `<rate>` (the current rate and the target) MUST be a decimal from 0 to
+  1 (digits with an optional `.` and digits, such as `0.75`) or a percent from
+  0% to 100% (such as `75%` or `12.5%`, read as the number divided by 100).
+  `propose`, `propose-upstream`, `apply` and `mode` refuse any other form
+  (such as `75 percent`, `abc`, `150%`, `1.5`, `-0.1` or `1e-1`) with one line
+  that names the Prediction line.
 - **FR-003**: Everything after the last section's heading belongs to that
   section, so an issue body may have `##` headings of its own.
 - **FR-004**: Local-change blocks MUST be fenced code blocks whose info string
