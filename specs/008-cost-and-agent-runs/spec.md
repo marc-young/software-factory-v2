@@ -102,6 +102,14 @@ rows and the Factory group.
     **Then** its row says `loop_repeats: 3` (FR-023). Identical calls that all
     succeed give 0, different calls that each fail once give 1, and a clean
     run gives 0.
+13. **Given** a builder run, **Then** its row's `page_opens` is the number of
+    distinct `shell` calls whose command matches `factory_browse.py <job>
+    builder open` (the row's own job id, the `builder` lens and the `open`
+    command, with the same lookbehind as the review command) and whose tool
+    result has `ok: true`; 0 when there is none. One call counts at most once.
+    Another lens or job id, another browser command and a raw browser program
+    call don't count. Every other agent's row has `page_opens: null`, and a
+    row whose run record has expired keeps no `page_opens` value (ADR 0208).
 
 ---
 
@@ -261,7 +269,8 @@ then read `job.json`.
   prompt), start and end times, distinct tool calls, resumes, required file,
   `file_first_try`, `recovered`, end (`handback`, `limit`, `api-error` or
   `interrupted`), reviewer reply verdict, tool errors, denials,
-  `loop_repeats` (FR-023), `looked_at`, `machine_seconds` (FR-010), and
+  `loop_repeats` (FR-023), `looked_at`, `page_opens` (US2.13),
+  `machine_seconds` (FR-010), and
   `usage`, `cost_usd`, `cache_read_ratio`, `turns`, `definition` and
   `upstream` (FR-012).
 - **FR-004**: The required file MUST be: intake file for intake, spec for the

@@ -1006,6 +1006,27 @@ class HealthTest(unittest.TestCase):
         self.assertEqual((builder["runs"], builder["exposed"], builder["status"]),
                          (1, 0, "untested"))
 
+    def test_exposure_looked_at_page_counts_builder_runs_that_opened_a_page(self):
+        self.exposure_fix("looked-at-page", who="builder/large", kind="tool-errors")
+        self.make_job("010-job", started_at=t(10), rows=[
+            row(start=t(10, 0), page_opens=1, tool_errors=1),
+            row(start=t(10, 1), page_opens=0, tool_errors=1),
+            row(start=t(10, 2), tool_errors=1),
+            row(start=t(10, 3), page_opens=None, tool_errors=1),
+            row(start=t(10, 4), page_opens=True, tool_errors=1),
+            row(start=t(10, 5), page_opens="2", tool_errors=1)])
+        found = self.rows()[("builder/large", "tool-errors")]
+        self.assertEqual((found["runs"], found["exposed"], found["failures"]), (6, 1, 1))
+        self.assertNotEqual(found["status"], "untested")
+
+    def test_exposure_looked_at_page_leaves_builder_runs_without_opens_untested(self):
+        self.exposure_fix("looked-at-page", who="builder/large", kind="tool-errors")
+        self.make_job("010-job", started_at=t(10), rows=[
+            row(start=t(10, 0), page_opens=0, tool_errors=1),
+            row(start=t(10, 1), tool_errors=1)])
+        found = self.rows()[("builder/large", "tool-errors")]
+        self.assertEqual((found["runs"], found["exposed"], found["status"]), (2, 0, "untested"))
+
     def no_marker_fixture(self, body_extra=""):
         self.failing_jobs([1, 2, 3, 6, 7, 8])
         self.make_job("009-job", started_at=t(9), rows=[row(start=t(9))])

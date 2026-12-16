@@ -47,7 +47,8 @@ SPEC = "# A job\n\n## Summary\n- spec text\n"
 NO_RUN_RECORDS = "agent runs: the host provides no run records"
 ROW_KEYS = {"id", "agent", "model", "round", "start", "end", "tool_calls", "resumes",
             "required_file", "file_first_try", "recovered", "end_kind", "reply_verdict",
-            "tool_errors", "denials", "loop_repeats", "looked_at", "machine_seconds", "usage",
+            "tool_errors", "denials", "loop_repeats", "looked_at", "page_opens",
+            "machine_seconds", "usage",
             "cost_usd",
             "cache_read_ratio", "turns", "definition", "upstream"}
 PHASES = {"intake", "spec", "build", "gate", "review", "approve"}
@@ -369,6 +370,63 @@ class RunsTest(RunsFixture):
     def test_us2_7_other_rows_have_no_looked_at(self):
         self.make_job(files={"round-1/review-code.md": "VERDICT: PASS\nLOOKED AT: x\n\nx\n"})
         self.assertIsNone(self.row([self.reviewer()])["looked_at"])
+
+    # ---- US2.13: builder page opens -----------------------------------------
+
+    def browsing(self, commands_and_results):
+        """A builder run: one shell call per (command, ok) pair, each with its result."""
+        pairs = [(call(f"c{i}", "shell", command=command), ok)
+                 for i, (command, ok) in enumerate(commands_and_results)]
+        return self.looping("b1", pairs)
+
+    def test_us2_13_successful_builder_page_opens_count(self):
+        self.make_job()
+        tool = "python3 -B C:/repo/factory/bin/factory_browse.py"
+        records = [self.browsing([
+            (f"cd /w && {tool} {JOB} builder open dashboard.html 1280 900", True),
+            (f"cd /w && {tool} {JOB} builder open", True),
+            (f"cd /w && {tool} {JOB} builder open dashboard.html 390 800", False)])]
+        self.assertEqual(self.row(records)["page_opens"], 2)
+
+    def test_us2_13_other_lenses_jobs_commands_and_programs_do_not_count(self):
+        self.make_job()
+        tool = "python3 -B factory/bin/factory_browse.py"
+        records = [self.browsing([
+            (f"{tool} {JOB} ui open dashboard.html 1280 900", True),
+            (f"{tool} {OTHER} builder open dashboard.html 1280 900", True),
+            (f"{tool} {JOB} builder eval document.title", True),
+            (f"{tool} {JOB} builder click #card", True),
+            (f"{tool} {JOB} builder screenshot board", True),
+            (f"python3 -B xfactory_browse.py {JOB} builder open x 1 1", True),
+            ("agent-browser open http://localhost:8000/", True)])]
+        self.assertEqual(self.row(records)["page_opens"], 0)
+
+    def test_us2_13_a_builder_run_without_browser_calls_counts_zero(self):
+        self.make_job()
+        self.assertEqual(self.row([self.saving_builder()])["page_opens"], 0)
+
+    def test_us2_13_one_call_counts_once(self):
+        self.make_job()
+        opening = call("c1", "shell", command=f"factory_browse.py {JOB} builder open a 1 1 && "
+                                              f"factory_browse.py {JOB} builder open b 1 1")
+        records = [run("b1", "builder", [
+            self.spawn(), agent(1, calls=[opening]), agent(2, calls=[opening]),
+            result("c1", 2), result("c1", 2), agent(3, text="done")])]
+        self.assertEqual(self.row(records)["page_opens"], 1)
+
+    def test_us2_13_other_agents_have_no_page_opens(self):
+        self.make_job(files={
+            "round-1/review-ux.md": "VERDICT: PASS\nLOOKED AT: /home at 1280px\n\nx\n"})
+        command = f"factory_browse.py {JOB} builder open dashboard.html 1280 900"
+        records = [run("rv1", "reviewer-ux", [
+            self.spawn("Review round 1."),
+            agent(1, calls=[call("o1", "shell", command=command)]), result("o1", 1),
+            agent(2, calls=[call("s1", "shell",
+                                 command=f"factory_ledger.py review {JOB} ux")]),
+            result("s1", 2), agent(3, text="done")])]
+        row = self.row(records)
+        self.assertIsNone(row["page_opens"])
+        self.assertEqual(row["looked_at"], "/home at 1280px")
 
     # ---- US2.12: loop count (FR-023) ----------------------------------------
 
