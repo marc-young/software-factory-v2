@@ -60,8 +60,9 @@ create's save; move (from, to, cause: move, queue, feedback, reject or merge;
 gate on a move out of gate, reason on a move to a waiting stage, pr on a move
 to merged), after a move's save and before its forge writes; refused
 (operation, from, to, reason: the printed line) for a refused move, queue,
-feedback, reject or merge. A failed created or move append only adds a
-warning line; a failed refused append adds nothing. read_events() skips a
+feedback, reject or merge; snapshot (no keys of its own), after the
+snapshot command rewrites issue.md. A failed created, move or snapshot append
+only adds a warning line; a failed refused append adds nothing. read_events() skips a
 line that isn't a JSON object, with one warning naming the line. A job
 without a log is valid.
 
@@ -106,6 +107,9 @@ when its recorded PR is merged on the forge.
 needs-info -> intake needs a free slot. It reads the issue, its comments and
 the operator again, resets the workspace, renames intake.md to intake-<k>.md
 (one more than the highest kept k) and rewrites issue.md from what it read.
+The snapshot command (002 FR-017) rewrites a merged or rejected job's
+issue.md the same way, from the forge's issue, comments and operator, when
+the text changed; it refuses any other stage and an unknown job with exit 1.
 
 Moves talk to the issue and the PR (spec 003 User Story 3). A move checks the
 labels it uses (labels.queue, labels.needs_info, labels.needs_human) before
@@ -2136,6 +2140,58 @@ def create(jobs_dir, number, config, forge, project_root=None):
         warning = one_line(f"{job_id}: created, but couldn't append to {EVENTS}: "
                            f"{e.strerror or e}")
     return job_id, record, warning
+
+
+def refresh_snapshot(jobs_dir, job, forge, project_root=None):
+    """The snapshot command (spec 002 FR-017): rewrite a terminal job's issue.md.
+
+    The job must be in merged or rejected; an unknown job is a refusal too.
+    issue.md is rebuilt with snapshot() from the forge's issue, comments and
+    operator, and rewritten only when its text changed; then the event log gets
+    a snapshot event. job.json never changes. Return (id, changed, warning),
+    the warning None unless the append failed, or raise Refusal.
+    """
+    jobs_dir = Path(jobs_dir)
+    project_root = jobs_dir.parent.parent if project_root is None else project_root
+    try:
+        job_dir = find_job(jobs_dir, job)
+    except UsageError as e:
+        raise Refusal(str(e)) from None
+    prefix = f"{job_dir.name}: "
+    record = read_record(job_dir)
+    stage = record.get("stage")
+    if stage not in TERMINAL:
+        raise Refusal(one_line(f"{prefix}the job is in {stage}; snapshot needs the job in "
+                               f"{' or '.join(TERMINAL)}"))
+    number = record.get("issue")
+    if not is_int(number):
+        raise Refusal(one_line(f"{prefix}the record has no issue number (found "
+                               f"{json.dumps(number)})"))
+    try:
+        issue = forge.issue(project_root, number)
+        operator = forge.operator(project_root)
+        comments = forge.issue_comments(project_root, number)
+    except factory_forge.ForgeError as e:
+        raise Refusal(one_line(f"{prefix}{e}")) from None
+    text = snapshot(issue, comments, operator)
+    path = job_dir / SNAPSHOT
+    warning = None
+    with job_lock(job_dir):
+        try:
+            current = path.read_bytes()
+        except FileNotFoundError:
+            current = None
+        except OSError as e:
+            raise Refusal(one_line(f"{path}: cannot read: {e.strerror or e}")) from None
+        if current == text.encode("utf-8"):
+            return job_dir.name, False, None
+        write_text(path, text)
+        try:
+            append_event(job_dir, "snapshot", record, {})
+        except OSError as e:
+            warning = one_line(f"{job_dir.name}: snapshot refreshed, but couldn't append to "
+                               f"{EVENTS}: {e.strerror or e}")
+    return job_dir.name, True, warning
 
 
 # ---- queue -----------------------------------------------------------------
@@ -4176,6 +4232,14 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         out=out, err=err,
     )
     answer_parser.add_argument("job", help="a job id or an issue number")
+    snapshot_parser = commands.add_parser(
+        "snapshot", help="refresh a merged or rejected job's issue snapshot from the forge",
+        description="Rewrite the merged or rejected job's issue.md from the forge's issue and "
+                    "comments, with the same quoting and comment rules as create, and append "
+                    "a snapshot event when it changed. Changes no other job file.",
+        out=out, err=err,
+    )
+    snapshot_parser.add_argument("job", help="a job id or an issue number")
     commands.add_parser(
         "request", help="file a new queue-labeled issue, read from standard input",
         description="Create an issue from standard input: the first line is its title, "
@@ -4303,6 +4367,9 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
             data = (sys.stdin.buffer if inp is None else inp).read()
             job_id, issue = answer(JOBS_DIR if jobs_dir is None else jobs_dir, args.job, data,
                                    forge)
+        elif args.command == "snapshot":
+            job_id, changed, warning = refresh_snapshot(
+                JOBS_DIR if jobs_dir is None else jobs_dir, args.job, forge)
         elif args.command == "request":
             data = (sys.stdin.buffer if inp is None else inp).read()
             issue = request(JOBS_DIR if jobs_dir is None else jobs_dir, data, config, forge)
@@ -4324,6 +4391,11 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         return 0
     if args.command == "answer":
         print(f"{job_id}: answered issue #{issue}", file=out)
+        return 0
+    if args.command == "snapshot":
+        print(f"{job_id}: snapshot {'refreshed' if changed else 'unchanged'}", file=out)
+        if warning:
+            print(one_line(f"{TOOL}: {warning}"), file=err)
         return 0
     if args.command == "request":
         print(issue, file=out)
