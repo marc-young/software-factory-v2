@@ -151,6 +151,16 @@ class ReviewerCodeTest(unittest.TestCase):
             "an out-of-date spec is a spec gap to fix (CHANGES), like a missing doc update"
         )
 
+    def test_us2_6_save_block_runs_alone(self):
+        self.assert_states(
+            "Run the save block as one shell call on its own: the `cd`, the Ledger command "
+            "and the heredoc, and nothing else before or after it in that call.",
+            "Never test the Ledger, Python or heredocs first.",
+            "The block works as written on every host the factory supports.",
+            "The Ledger reads standard input until it ends, so a `review` call without "
+            "the heredoc waits forever.",
+        )
+
     def test_fr001_review_format(self):
         self.assert_states(
             "The first line is exactly `VERDICT: PASS` or `VERDICT: CHANGES`.",

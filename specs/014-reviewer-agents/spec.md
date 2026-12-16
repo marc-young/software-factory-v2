@@ -68,6 +68,11 @@ suite, which already passed.
 5. **Given** a change that leaves a spec named by the agent guide out of date,
    **Then** the code lens asks for CHANGES, as it does for a missing doc
    update.
+6. **Given** its review is ready to save, **Then** the code lens runs the save
+   block (the `cd`, the main checkout's Ledger review command and the heredoc)
+   as one shell call with nothing else in that call, never tests the Ledger,
+   Python or heredocs first, and never calls `review` without the heredoc,
+   because the Ledger reads standard input until it ends.
 
 ---
 
