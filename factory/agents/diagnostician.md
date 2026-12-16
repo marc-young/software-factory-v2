@@ -144,7 +144,9 @@ After the header come these sections, in this order, none of them empty:
 
 - `## Summary`: 3 to 5 short bullets.
 - `## Evidence`: run-record or job-file paths with quoted lines, at least one
-  per job.
+  per job. For a `tool-errors` pattern, Evidence may also cite the health
+  row's errors per 100 tool calls (`per_100_calls`, and
+  `before_per_100_calls` when the pattern had a fix) beside the quoted lines.
 - `## Root cause`: the cause, why it explains every job, and why it isn't
   simply the agent that showed the failure.
 - `## Category`: exactly one of specification, handoff between agents,

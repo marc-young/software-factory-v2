@@ -28,14 +28,24 @@ Check the PATTERN lines and the JSON.
    for each row with at least `min_count` failures (default 3) in at least
    `min_jobs` jobs (default 2), sorted by failures. A `usage-limit` row is
    never flagged, whatever the thresholds. With no such row, it prints
-   `HEALTH: OK`.
+   `HEALTH: OK`. A `tool-errors` line ends with two spaces and
+   `<per_100_calls> errors/100 calls` (two decimals, or `-` when the figure is
+   null); lines of other kinds have no suffix. Flagging still counts failing
+   runs only: the per-call figure never changes which rows are flagged.
 2. **Given** failures all in one job, **Then** health says OK.
 3. **Given** `--last <n>`, **Then** only the last n jobs count. **Given**
    `--json`, **Then** it prints every row (who, kind, runs, failures, rate,
    jobs, flagged, and `fixed_at` and `fix_job`: the fix job's end time and id,
    or null when no fix filtered the row), the window, the thresholds, the job
    ids, and where the host keeps this repo's run records (from the host
-   adapter, 024 FR-004).
+   adapter, 024 FR-004). A `tool-errors` row, and no other, also has, over its
+   counted runs: `tool_errors` and `tool_calls`, the sums of the tool errors
+   and tool calls of the runs whose `tool_calls` is a non-boolean integer of 0
+   or more; `per_100_calls`, `round(100 * tool_errors / tool_calls, 2)`, or
+   null when `tool_calls` is 0; and `runs_without_calls`, the runs left out
+   because their `tool_calls` is missing, not an integer, a boolean or
+   negative (they still count in `runs` and `failures`). It also has
+   `before_runs` and `before_per_100_calls` (US1.7), both null without a fix.
 4. **Kinds**: `no-result` (runs with a required file: first try false);
    `abnormal-end` (end isn't handback or limit; a run that ended on a limit
    isn't counted); `usage-limit` (every run; failed when the end is limit;
@@ -71,7 +81,13 @@ Check the PATTERN lines and the JSON.
    body, **Then** that row counts only the runs, gate rounds and jobs that
    started after the fix job's end time. With several fixes, the latest end
    time wins. A fixed row with nothing after its fix is left out. So a fixed
-   pattern is flagged again only when it repeats after the fix.
+   pattern is flagged again only when it repeats after the fix. A fixed
+   `tool-errors` row's before figure uses the same who's `tool-errors` runs in
+   the window that have a start time earlier than the fix job's end time, the
+   latest of them, as many as the row's `runs`: `before_runs` is how many that
+   is (0 with none), and `before_per_100_calls` is their errors per 100 tool
+   calls, computed as in US1.3 (null when their usable calls sum to 0). Runs
+   at the fix end or without a time count on neither side.
 8. **Given** `--all`, **Then** fixes are ignored and everything counts.
 
 ---
