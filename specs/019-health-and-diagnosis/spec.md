@@ -27,13 +27,20 @@ Check the PATTERN lines and the JSON.
    `PATTERN  <who>  <kind>  <failures>/<runs> runs  <n> jobs  <short ids>` line
    for each row with at least `min_count` failures (default 3) in at least
    `min_jobs` jobs (default 2), sorted by failures. A `usage-limit` row is
-   never flagged, whatever the thresholds. With no such row, it prints
-   `HEALTH: OK`.
+   never flagged, whatever the thresholds. After the PATTERN lines it prints,
+   for each untested row (scenario 9) in row order,
+   `UNTESTED  <who>  <kind>  0/<runs> runs exposed  <condition>  fix <fix job short id>`.
+   With no PATTERN line, it prints `HEALTH: OK` last.
 2. **Given** failures all in one job, **Then** health says OK.
 3. **Given** `--last <n>`, **Then** only the last n jobs count. **Given**
    `--json`, **Then** it prints every row (who, kind, runs, failures, rate,
    jobs, flagged, and `fixed_at` and `fix_job`: the fix job's end time and id,
-   or null when no fix filtered the row), the window, the thresholds, the job
+   or null when no fix filtered the row; `exposure`: the fix's known exposure
+   condition, or null; `exposed`: the number of exposed runs, or null when no
+   fix with a known condition filtered the row; and `status`: `open` when no
+   fix filtered the row (every row under `--all`), `untested` when a fix with
+   a known condition filtered it and `exposed` is 0, else `fixed`), the
+   window, the thresholds, the job
    ids, and where the host keeps this repo's run records (from the host
    adapter, 024 FR-004).
 4. **Kinds**: `no-result` (runs with a required file: first try false);
@@ -73,6 +80,28 @@ Check the PATTERN lines and the JSON.
    time wins. A fixed row with nothing after its fix is left out. So a fixed
    pattern is flagged again only when it repeats after the fix.
 8. **Given** `--all`, **Then** fixes are ignored and everything counts.
+9. **Given** a fix whose issue snapshot body also holds an exposure marker
+   line `> <!-- factory-exposure: <condition> -->` (the first such line wins),
+   with `<condition>` one of `usage-limit`, `after-feedback` and
+   `looked-at-page`, **Then** the row's `runs` still counts every run after the
+   fix, but `failures`, `rate`, `jobs` and `flagged` count only the exposed
+   runs: the runs that meet the condition, with the fix job's end time as the
+   reference R (ADR 0203). `usage-limit`: the run's agent-run row (for
+   `gate-fail`, its round's latest builder row) is that agent's first row, by
+   start, that starts after a row of the same agent in the same job's log that
+   ended on a limit later than R; the limit row itself and events with no row
+   are never exposed. `after-feedback`: the job's event log has a feedback
+   move later than R and earlier than the run's start. `looked-at-page`: the
+   row is a ux or ui review whose LOOKED AT is a string not starting with
+   `nothing`; builder runs are never exposed. With no exposed run, `rate` is
+   null and the row is untested: never flagged, and listed by an `UNTESTED`
+   line (scenario 1). A fix without the marker counts as in scenario 7. Health
+   reads the snapshot as it is; nothing refreshes a merged job's snapshot.
+10. **Given** a fix whose exposure marker names an unknown condition, **Then**
+   health counts the row as if there were no marker and prints one line per
+   such fix job on stderr,
+   `factory_health: <fix job>: unknown exposure condition '<condition>'; counted without it`;
+   the exit code stays 0 and stdout is unchanged.
 
 ---
 
@@ -204,6 +233,15 @@ The prompt holds only tool output, never issue text.
 - **FR-006**: Diagnoses MUST be stored in a version-control-ignored folder,
   because they quote run records.
 - **FR-007**: The diagnostician MUST have no shell (010 roster).
+- **FR-008**: When the fix guards against a situation that may not recur soon
+  and that situation is one of the exposure conditions (`usage-limit`,
+  `after-feedback`, `looked-at-page`, US1.9), the diagnosis MUST hold one line
+  `<!-- factory-exposure: <condition> -->`: for `SCOPE: factory` as the last
+  line of the `## Issue` body (propose files it unchanged, so it reaches the
+  issue and the fix's snapshot), for `SCOPE: project` as a line of the
+  `## Local change` section outside every block (the rules report reads it,
+  020). Otherwise it holds no marker; never more than one, and never another
+  condition.
 
 ## Success Criteria *(mandatory)*
 
