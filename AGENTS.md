@@ -144,6 +144,7 @@ It saves a review with `python3 -B factory/bin/factory_ledger.py review <job> <r
 It saves feedback on a needs-human job and moves it back to build with `python3 -B factory/bin/factory_ledger.py feedback <job>`, the feedback text on standard input; after the move is saved, it keeps the old `decision.md` as `decision-<k>.md`, `<k>` being the newest feedback number.
 It rejects a needs-info or needs-human job with `python3 -B factory/bin/factory_ledger.py reject <job>`, the reason on standard input.
 It posts the operator's answer on a needs-info job's issue, unchanged and without the factory marker, with `python3 -B factory/bin/factory_ledger.py answer <job>`, the answer text on standard input.
+It refreshes a merged or rejected job's issue snapshot (`issue.md`) from the forge, with the same quoting and comment rules as create, appends a `snapshot` event when the text changed and prints `<id>: snapshot refreshed` or `<id>: snapshot unchanged`, with `python3 -B factory/bin/factory_ledger.py snapshot <job>`.
 It creates a queue-labeled issue and prints its number with `python3 -B factory/bin/factory_ledger.py request`, the title line and then the body on standard input.
 It prints a table of jobs with `python3 -B factory/bin/factory_ledger.py summary [job ...]`.
 It creates a job from an issue with `python3 -B factory/bin/factory_ledger.py create <issue>`.
