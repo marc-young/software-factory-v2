@@ -42,13 +42,20 @@ without `.md`.
                       rule (below), or `RULES: none`. It reads files and runs
                       git only, never the forge or the host's run records, and
                       ignores merged health fixes. Factory-scope fixes (filed
-                      issues) aren't checked yet.
+                      issues) aren't checked yet. When the diagnosis's Local
+                      change holds an exposure marker `<!-- factory-exposure:
+                      <condition> -->` with a known condition, only the runs
+                      that meet it count (health's exposure rules, the rule
+                      start as reference), and the line ends with
+                      `  exposure <condition>`; an unknown condition counts as
+                      no marker, with one stderr line.
 
     RULE  <id>  <who> <kind>  <before> -> <now> (<failures>/<runs>)  target <t>  <status>
     RULE  <id>  no-diagnosis | no-prediction | uncommitted
 
 The status is ok (now at or below the target), missed, or too-few-runs (fewer
-than the prediction's n runs; now is `-` with no runs).
+than the prediction's n runs, exposed runs with a condition; now is `-` with no
+runs).
 
 Bodies go to the forge client on stdin; no diagnosis text but the one-line
 title is ever an argument. Nothing ever adds the queue label (constitution IV).
@@ -616,7 +623,23 @@ def rule_start(root, rule):
     return moment
 
 
-def rule_line(rule, found, start, events):
+def rule_exposure(root, rule):
+    """The condition of the first line of the rule's diagnosis's ## Local change section
+    that, stripped, matches the exposure marker, or None."""
+    try:
+        lines = read_lines(Path(root) / DIAGNOSES_DIR / f"{rule}.md")
+    except Refusal:
+        return None
+    stripped = [line.rstrip() for line in lines]
+    heading = f"## {LAST['project']}"
+    if heading not in stripped:
+        return None
+    return factory_health.exposure_of(line.strip()
+                                      for line in lines[stripped.index(heading) + 1:])
+
+
+def rule_line(rule, found, start, events, exposure=None):
+    """The RULE line; with a known exposure condition only the exposed events count."""
     if isinstance(found, str):
         return f"RULE  {rule}  {found}"
     if start is None:
@@ -624,6 +647,8 @@ def rule_line(rule, found, start, events):
     who, kind, rate, target, n = found
     counted = [e for e in events
                if (e.who, e.kind) == (who, kind) and e.time is not None and e.time > start]
+    if exposure is not None:
+        counted = [e for e in counted if factory_health.exposed(e, exposure, start)]
     runs = len(counted)
     failures = sum(1 for e in counted if e.failed)
     now = f"{failures / runs:.3f}" if runs else "-"
@@ -631,11 +656,12 @@ def rule_line(rule, found, start, events):
         status = "too-few-runs"
     else:
         status = "ok" if failures / runs <= target else "missed"
-    return (f"RULE  {rule}  {who} {kind}  {rate:.3f} -> {now} ({failures}/{runs})  "
+    line = (f"RULE  {rule}  {who} {kind}  {rate:.3f} -> {now} ({failures}/{runs})  "
             f"target {target:.3f}  {status}")
+    return line if exposure is None else f"{line}  exposure {exposure}"
 
 
-def rules(root, config, adapter, out):
+def rules(root, config, adapter, out, err):
     """020 US1: per applied local rule, its prediction against the activity after its commit."""
     ids = rule_ids(root)
     if not ids:
@@ -652,7 +678,11 @@ def rules(root, config, adapter, out):
     for rule in ids:
         found = prediction(root, rule)
         start = rule_start(root, rule) if committed and not isinstance(found, str) else None
-        print(rule_line(rule, found, start, events), file=out)
+        exposure = rule_exposure(root, rule) if start is not None else None
+        if exposure is not None and exposure not in factory_health.EXPOSURES:
+            print(one_line(factory_health.unknown_exposure(TOOL, rule, exposure)), file=err)
+            exposure = None
+        print(rule_line(rule, found, start, events, exposure), file=out)
     return 0
 
 
@@ -708,7 +738,7 @@ def main(argv=None, root=None, shipped_path=None, local_path=None, hosts_dir=Non
         if command == "rules":
             if adapter is None:
                 adapter = factory_hosts.load_adapter(config["host"], hosts_dir)
-            return rules(root, config, adapter, out)
+            return rules(root, config, adapter, out, err)
         forge = factory_forge.Forge() if forge is None else forge
         if command == "proposals":
             return proposals(root, config, forge, out)

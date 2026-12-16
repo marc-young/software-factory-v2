@@ -37,7 +37,8 @@ CONFIG = {
 LARGE = "model-large-1"
 MEDIUM = "model-medium-1"
 TOP_KEYS = {"window", "thresholds", "job_ids", "run_records", "rows"}
-ROW_KEYS = {"who", "kind", "runs", "failures", "rate", "jobs", "flagged", "fixed_at", "fix_job"}
+ROW_KEYS = {"who", "kind", "runs", "failures", "rate", "jobs", "flagged", "fixed_at", "fix_job",
+            "exposure", "exposed", "status"}
 TOOL_ERROR_KEYS = ROW_KEYS | {"tool_errors", "tool_calls", "per_100_calls", "runs_without_calls",
                               "before_runs", "before_per_100_calls"}
 TODAY = date(2026, 12, 4)
@@ -332,7 +333,8 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(rows[("builder/large", "tool-errors")], {
             "who": "builder/large", "kind": "tool-errors", "runs": 5, "failures": 3,
             "rate": 0.6, "jobs": ["001-job", "002-job", "003-job"], "flagged": True,
-            "fixed_at": None, "fix_job": None, "tool_errors": 3, "tool_calls": 5,
+            "fixed_at": None, "fix_job": None, "exposure": None, "exposed": None,
+            "status": "open", "tool_errors": 3, "tool_calls": 5,
             "per_100_calls": 60.0, "runs_without_calls": 0, "before_runs": None,
             "before_per_100_calls": None})
         self.assertEqual(rows[("job/-", "escapes")]["flagged"], False)
@@ -896,8 +898,161 @@ class HealthTest(unittest.TestCase):
         for found in report["rows"]:
             self.assertIsNone(found["fixed_at"])
             self.assertIsNone(found["fix_job"])
+            self.assertEqual(found["status"], "open")
         found = {(r["who"], r["kind"]): r for r in report["rows"]}[("builder/large", "tool-errors")]
         self.assertEqual((found["before_runs"], found["before_per_100_calls"]), (None, None))
+
+    # ---- exposure markers (ADR 0203) ---------------------------------------
+
+    def exposure_fix(self, condition, who="builder/large", kind="abnormal-end", job="000-fix"):
+        """A fix ending on day 5 whose body holds the pattern marker and an exposure marker."""
+        body = (f"Fix it.\n\n{factory_health.marker(who, kind)}\n"
+                f"<!-- factory-exposure: {condition} -->")
+        return self.fix_job(job, ended_at=t(5), who=who, kind=kind, body=body)
+
+    def clean_runs_after_a_usage_limit_fix(self):
+        """15 clean builder runs after the fix (days 6 to 20), the first resuming a run whose
+        limit end is before the fix."""
+        self.exposure_fix("usage-limit")
+        self.make_job("006-job", started_at=t(4), rows=[
+            row(start=t(4), end=t(4, 30), end_kind="limit"), row(start=t(6))])
+        for day in range(7, 21):
+            self.make_job(f"{day:03d}-job", started_at=t(day), rows=[row(start=t(day))])
+
+    def test_exposure_usage_limit_fix_without_a_later_limit_end_is_untested(self):
+        self.clean_runs_after_a_usage_limit_fix()
+        found = self.rows()[("builder/large", "abnormal-end")]
+        self.assertEqual((found["runs"], found["exposed"], found["status"]), (15, 0, "untested"))
+        self.assertEqual((found["failures"], found["rate"], found["jobs"], found["flagged"]),
+                         (0, None, [], False))
+        self.assertEqual((found["exposure"], found["fix_job"]), ("usage-limit", "000-fix"))
+        self.assertEqual(self.text(), [
+            "UNTESTED  builder/large  abnormal-end  0/15 runs exposed  usage-limit  fix 000",
+            "HEALTH: OK"])
+
+    def test_exposure_usage_limit_counts_the_run_resuming_a_later_limit_end(self):
+        self.clean_runs_after_a_usage_limit_fix()
+        self.make_job("021-job", started_at=t(21), rows=[
+            row(start=t(21, 0), end=t(21, 1), end_kind="limit"),
+            row(start=t(21, 5)),
+            row(start=t(21, 9), end_kind="interrupted")])
+        found = self.rows()[("builder/large", "abnormal-end")]
+        self.assertEqual((found["runs"], found["exposed"], found["status"]), (17, 1, "fixed"))
+        self.assertEqual((found["failures"], found["rate"], found["jobs"]), (0, 0.0, []))
+        self.assertEqual(self.text(), ["HEALTH: OK"])
+
+    def test_exposure_usage_limit_never_counts_the_limit_run_or_another_agent(self):
+        self.exposure_fix("usage-limit", kind="tool-errors")
+        self.make_job("010-job", started_at=t(10), rows=[
+            row(start=t(10, 0), end=t(10, 1), end_kind="limit", tool_errors=1),
+            row("reviewer-code", start=t(10, 2), tool_errors=1),
+            row(start=t(10, 5), tool_errors=1),
+            row(start=t(10, 9), tool_errors=1)])
+        found = self.rows()[("builder/large", "tool-errors")]
+        self.assertEqual((found["runs"], found["exposed"], found["failures"]), (3, 1, 1))
+
+    def test_exposure_per_call_figures_count_the_exposed_runs_only(self):
+        self.exposure_fix("usage-limit", kind="tool-errors")
+        self.make_job("003-job", started_at=t(3), rows=[row(start=t(3), tool_errors=1)])
+        self.make_job("010-job", started_at=t(10), rows=[
+            row(start=t(10, 0), end=t(10, 1), end_kind="limit", tool_errors=1),
+            row(start=t(10, 5), tool_errors=2, tool_calls=40),
+            row(start=t(10, 9), tool_errors=1, tool_calls=10)])
+        found = self.rows()[("builder/large", "tool-errors")]
+        self.assertEqual((found["exposed"], found["tool_errors"], found["tool_calls"],
+                          found["per_100_calls"], found["before_runs"]), (1, 2, 40, 5.0, 1))
+
+    def test_exposure_untested_tool_errors_row_has_no_before_figure(self):
+        self.exposure_fix("usage-limit", kind="tool-errors")
+        self.make_job("003-job", started_at=t(3), rows=[row(start=t(3), tool_errors=1)])
+        self.make_job("010-job", started_at=t(10), rows=[row(start=t(10), tool_errors=1)])
+        found = self.rows()[("builder/large", "tool-errors")]
+        self.assertEqual((found["status"], found["tool_calls"], found["per_100_calls"],
+                          found["before_runs"], found["before_per_100_calls"]),
+                         ("untested", 0, None, 0, None))
+
+    def test_exposure_after_feedback_counts_runs_after_a_later_feedback_move(self):
+        self.exposure_fix("after-feedback", kind="tool-errors")
+        events = "\n".join([
+            json.dumps({"kind": "move", "cause": "feedback", "time": t(10, 10)}),
+            "not json",
+            json.dumps({"kind": "move", "cause": "review", "time": t(10, 5)})]) + "\n"
+        self.make_job("010-job", started_at=t(10), files={"events.jsonl": events}, rows=[
+            row(start=t(10, 0), tool_errors=1), row(start=t(10, 30), tool_errors=1)])
+        early = json.dumps({"kind": "move", "cause": "feedback", "time": t(4)}) + "\n"
+        self.make_job("011-job", started_at=t(4), files={"events.jsonl": early},
+                      rows=[row(start=t(11), tool_errors=1)])
+        found = self.rows()[("builder/large", "tool-errors")]
+        self.assertEqual((found["runs"], found["exposed"], found["failures"], found["jobs"]),
+                         (3, 1, 1, ["010-job"]))
+        self.assertEqual(found["status"], "fixed")
+
+    def test_exposure_looked_at_page_counts_reviewer_runs_that_looked_only(self):
+        self.exposure_fix("looked-at-page", who="reviewer-ui/large", kind="tool-errors",
+                          job="000-fix")
+        self.exposure_fix("looked-at-page", who="builder/large", kind="tool-errors",
+                          job="001-fix")
+        self.make_job("010-job", started_at=t(10), rows=[
+            row("reviewer-ui", start=t(10, 0), looked_at="dashboard.html at 1280x900",
+                tool_errors=1),
+            row("reviewer-ui", start=t(10, 1), looked_at="nothing: no server", tool_errors=1),
+            row("reviewer-ui", start=t(10, 2), looked_at=None, tool_errors=1),
+            row(start=t(10, 3), looked_at="dashboard.html at 1280x900", tool_errors=1)])
+        rows = self.rows()
+        ui = rows[("reviewer-ui/large", "tool-errors")]
+        self.assertEqual((ui["runs"], ui["exposed"], ui["failures"], ui["status"]),
+                         (3, 1, 1, "fixed"))
+        builder = rows[("builder/large", "tool-errors")]
+        self.assertEqual((builder["runs"], builder["exposed"], builder["status"]),
+                         (1, 0, "untested"))
+
+    def no_marker_fixture(self, body_extra=""):
+        self.failing_jobs([1, 2, 3, 6, 7, 8])
+        self.make_job("009-job", started_at=t(9), rows=[row(start=t(9))])
+        marker = factory_health.marker("builder/large", "tool-errors")
+        self.fix_job("000-fix", ended_at=t(5), body=f"Fix it.\n\n{marker}{body_extra}")
+
+    TODAY_ROW = {"runs": 4, "failures": 3, "rate": 0.75,
+                 "jobs": ["006-job", "007-job", "008-job"], "flagged": True,
+                 "fixed_at": t(5), "fix_job": "000-fix"}
+
+    def test_exposure_fix_without_a_marker_counts_as_before(self):
+        self.no_marker_fixture()
+        found = self.rows()[("builder/large", "tool-errors")]
+        self.assertEqual({key: found[key] for key in self.TODAY_ROW}, self.TODAY_ROW)
+        self.assertEqual((found["exposure"], found["exposed"], found["status"]),
+                         (None, None, "fixed"))
+
+    def test_exposure_unknown_condition_counts_as_no_marker_with_one_stderr_line(self):
+        self.no_marker_fixture("\n<!-- factory-exposure: sunspots -->")
+        line = ("factory_health: 000-fix: unknown exposure condition 'sunspots'; "
+                "counted without it\n")
+        code, out, err = self.run_main("--json")
+        self.assertEqual((code, err), (0, line))
+        found = {(r["who"], r["kind"]): r for r in json.loads(out)["rows"]}[
+            ("builder/large", "tool-errors")]
+        self.assertEqual({key: found[key] for key in self.TODAY_ROW}, self.TODAY_ROW)
+        self.assertEqual((found["exposure"], found["exposed"], found["status"]),
+                         (None, None, "fixed"))
+        code, out, err = self.run_main()
+        self.assertEqual((code, err), (0, line))
+        self.assertEqual(out.splitlines()[0][:7], "PATTERN")
+
+    def test_exposure_first_marker_wins_and_must_be_a_whole_body_line(self):
+        self.no_marker_fixture("\n<!-- factory-exposure: after-feedback -->"
+                               "\n<!-- factory-exposure: usage-limit -->")
+        self.assertEqual(self.rows()[("builder/large", "tool-errors")]["exposure"],
+                         "after-feedback")
+        fixes = factory_health.merged_fixes(self.jobs)
+        self.assertEqual([fix.exposure for fix in fixes], ["after-feedback"])
+
+    def test_exposure_marker_inside_a_line_is_no_marker(self):
+        self.no_marker_fixture("\nSee <!-- factory-exposure: usage-limit -->")
+        self.assertIsNone(self.rows()[("builder/large", "tool-errors")]["exposure"])
+
+    def test_exposure_conditions(self):
+        self.assertEqual(factory_health.EXPOSURES,
+                         ("usage-limit", "after-feedback", "looked-at-page"))
 
     # ---- times and the marker --------------------------------------------
 

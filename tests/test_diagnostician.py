@@ -182,6 +182,19 @@ class RequirementTest(DiagnosticianTestCase):
             "branch before merging.",
         )
 
+    def test_exposure_marker(self):
+        self.assert_states(
+            "write the line `<!-- factory-exposure: <condition> -->` with that condition:",
+            "- `usage-limit`:",
+            "- `after-feedback`:",
+            "- `looked-at-page`:",
+            "For `SCOPE: factory`, the marker is the last line of the `## Issue` body.",
+            "For `SCOPE: project`, the marker is a line of the `## Local change` section, "
+            "outside every block.",
+            "Write no marker otherwise. Write at most one marker, and never a condition "
+            "outside this list.",
+        )
+
     def test_no_host_terms(self):
         config = load_config()
         adapter = factory_hosts.load_adapter(config["host"])

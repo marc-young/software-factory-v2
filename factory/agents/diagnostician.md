@@ -200,3 +200,23 @@ The issue section starts with `### <title>`, then the issue body. The issue
 never @-mentions anyone and never tells anyone to add a label. When the fix
 changes a reviewer, the body says to run the reviewer evals on the branch
 before merging.
+
+### Exposure marker
+
+Some fixes guard against a situation that may not recur soon. Health then
+counts only the runs that met that situation after the fix. When your fix
+guards against such a situation and it is one of these conditions, write the
+line `<!-- factory-exposure: <condition> -->` with that condition:
+
+- `usage-limit`: a run of the agent ended at a usage limit, and the agent's
+  next run resumed the work.
+- `after-feedback`: the run started after a human's feedback sent the job
+  back to build.
+- `looked-at-page`: the run was a UI or UX review that looked at a page.
+
+For `SCOPE: factory`, the marker is the last line of the `## Issue` body. For
+`SCOPE: project`, the marker is a line of the `## Local change` section,
+outside every block.
+
+Write no marker otherwise. Write at most one marker, and never a condition
+outside this list.

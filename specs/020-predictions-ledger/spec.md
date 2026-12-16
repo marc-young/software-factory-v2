@@ -43,6 +43,17 @@ diagnoses, and job folders whose runs fall before and after the commit.
    **Then** they parse on the oldest supported runtime.
 7. **Given** arguments, **Then** it refuses. Plain health output is unchanged by
    any of this.
+8. **Given** a diagnosis whose `## Local change` section holds an exposure
+   marker (019 FR-008; the first line that, stripped, is
+   `<!-- factory-exposure: <condition> -->`) with a known condition, **Then**
+   the report counts only the runs later than T that meet the condition
+   (health's exposure rules, 019 US1.9, with T as the reference time):
+   `<failures>/<runs>`, `<now>` and the `too-few-runs` check (exposed runs
+   fewer than n) use those runs, and the line ends with two spaces and
+   `exposure <condition>` after the status. Without a marker, the line and the
+   counting are unchanged. **Given** an unknown condition, **Then** it counts
+   as without a marker and prints one stderr line,
+   `factory_diagnosis: <rule id>: unknown exposure condition '<condition>'; counted without it`.
 
 ## Requirements *(mandatory)*
 
