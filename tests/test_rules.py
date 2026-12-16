@@ -303,6 +303,10 @@ class RulesTest(unittest.TestCase):
             "over 0 runs": dict(line=prediction(n=0)),
             "non-numeric target": dict(line=prediction(target="low")),
             "non-finite rate": dict(line=prediction(rate="nan")),
+            "percent above 100%": dict(line=prediction(rate="150%")),
+            "percent word": dict(line=prediction(target="75percent")),
+            "decimal above 1": dict(line=prediction(target="1.5")),
+            "exponent": dict(line=prediction(rate="1e-1")),
             "bad PATTERN kind": dict(pattern=f"{WHO} oops"),
             "missing PATTERN": dict(pattern=None),
         }
@@ -325,6 +329,23 @@ class RulesTest(unittest.TestCase):
         lines = self.lines()
         self.assertIn("RULE  bad  no-prediction", lines)
         self.assertIn("RULE  nosection  no-prediction", lines)
+
+    def test_us1_percent_rates_score_as_their_decimals(self):
+        line = "`{}`: 3/4 ({}) now, target {}, over 4 runs."
+        pattern = f"{WHO} tool-errors"
+        self.rule("percent", line.format(pattern, "75%", "25%"), pattern)
+        self.rule("decimal", line.format(pattern, "0.75", "0.25"), pattern)
+        self.job([row(start=AFTER, tool_errors=1)] + [row(start=AFTER)] * 3)
+        lines = self.lines()
+        self.assertEqual(lines, [
+            f"RULE  decimal  {pattern}  0.750 -> 0.250 (1/4)  target 0.250  ok",
+            f"RULE  percent  {pattern}  0.750 -> 0.250 (1/4)  target 0.250  ok"])
+
+    def test_us1_a_fractional_percent_prints_as_its_decimal(self):
+        self.rule("r1", prediction(rate="12.5%", n=1))
+        self.denial_jobs((AFTER, False))
+        self.assertEqual(self.lines(), [
+            f"RULE  r1  {WHO} denials  0.125 -> 0.000 (0/1)  target 0.250  ok"])
 
     def test_us1_4_uncommitted(self):
         self.rule("r1", when=None)

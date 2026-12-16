@@ -39,6 +39,8 @@ MEDIUM = "model-medium-1"
 TOP_KEYS = {"window", "thresholds", "job_ids", "run_records", "rows"}
 ROW_KEYS = {"who", "kind", "runs", "failures", "rate", "jobs", "flagged", "fixed_at", "fix_job",
             "exposure", "exposed", "status"}
+TOOL_ERROR_KEYS = ROW_KEYS | {"tool_errors", "tool_calls", "per_100_calls", "runs_without_calls",
+                              "before_runs", "before_per_100_calls"}
 TODAY = date(2026, 12, 4)
 
 
@@ -243,7 +245,8 @@ class HealthTest(unittest.TestCase):
     def test_us1_1_pattern_line_text(self):
         self.failing_jobs([1, 2, 3])
         self.assertEqual(self.text(),
-                         ["PATTERN  builder/large  tool-errors  3/3 runs  3 jobs  001,002,003"])
+                         ["PATTERN  builder/large  tool-errors  3/3 runs  3 jobs  001,002,003  "
+                          "100.00 errors/100 calls"])
 
     def test_us1_1_flagged_rows_sort_by_failures_descending(self):
         for day in (1, 2, 3, 4):
@@ -252,7 +255,8 @@ class HealthTest(unittest.TestCase):
                 rows.append(row("reviewer-code", MEDIUM, start=t(day, 5), denials=1))
             self.make_job(f"{day:03d}-job", rows=rows, started_at=t(day))
         self.assertEqual(self.text(), [
-            "PATTERN  builder/large  tool-errors  4/4 runs  4 jobs  001,002,003,004",
+            "PATTERN  builder/large  tool-errors  4/4 runs  4 jobs  001,002,003,004  "
+            "100.00 errors/100 calls",
             "PATTERN  reviewer-code/medium  denials  3/3 runs  3 jobs  002,003,004",
         ])
 
@@ -267,7 +271,8 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(report["job_ids"], [f"{day:03d}-job" for day in range(2, 32)])
         self.assertEqual(self.text(), ["HEALTH: OK"])
         self.assertEqual(self.text("--last", "31"),
-                         ["PATTERN  builder/large  tool-errors  3/31 runs  3 jobs  001,030,031"])
+                         ["PATTERN  builder/large  tool-errors  3/31 runs  3 jobs  001,030,031  "
+                          "9.68 errors/100 calls"])
 
     def test_us1_1_health_ok_without_a_flagged_row(self):
         self.failing_jobs([1, 2])
@@ -320,7 +325,8 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(report["run_records"],
                          (Path(self.env["FAKE_HOME"]) / "records" / "project").as_posix())
         for found in report["rows"]:
-            self.assertEqual(set(found), ROW_KEYS)
+            keys = TOOL_ERROR_KEYS if found["kind"] == "tool-errors" else ROW_KEYS
+            self.assertEqual(set(found), keys)
             self.assertIsNone(found["fixed_at"])
             self.assertIsNone(found["fix_job"])
         rows = {(r["who"], r["kind"]): r for r in report["rows"]}
@@ -328,7 +334,9 @@ class HealthTest(unittest.TestCase):
             "who": "builder/large", "kind": "tool-errors", "runs": 5, "failures": 3,
             "rate": 0.6, "jobs": ["001-job", "002-job", "003-job"], "flagged": True,
             "fixed_at": None, "fix_job": None, "exposure": None, "exposed": None,
-            "status": "open"})
+            "status": "open", "tool_errors": 3, "tool_calls": 5,
+            "per_100_calls": 60.0, "runs_without_calls": 0, "before_runs": None,
+            "before_per_100_calls": None})
         self.assertEqual(rows[("job/-", "escapes")]["flagged"], False)
         self.assertEqual(report["rows"][0]["kind"], "tool-errors")
 
@@ -336,6 +344,63 @@ class HealthTest(unittest.TestCase):
         self.make_job("001-job", started_at=t(1), rows=[
             row(start=t(1, 0), tool_errors=1), row(start=t(1, 1)), row(start=t(1, 2))])
         self.assertEqual(self.rows()[("builder/large", "tool-errors")]["rate"], 0.333)
+
+    # ---- US1.3: tool errors per 100 tool calls ---------------------------
+
+    def test_us1_3_tool_errors_per_100_calls(self):
+        self.make_job("001-job", started_at=t(1),
+                      rows=[row(start=t(1), tool_errors=2, tool_calls=100)])
+        self.make_job("002-job", started_at=t(2),
+                      rows=[row(start=t(2), tool_errors=0, tool_calls=100)])
+        found = self.rows()[("builder/large", "tool-errors")]
+        self.assertEqual(
+            {key: found[key] for key in ("runs", "failures", "tool_errors", "tool_calls",
+                                         "per_100_calls", "runs_without_calls", "before_runs",
+                                         "before_per_100_calls")},
+            {"runs": 2, "failures": 1, "tool_errors": 2, "tool_calls": 200,
+             "per_100_calls": 1.0, "runs_without_calls": 0, "before_runs": None,
+             "before_per_100_calls": None})
+
+    def test_us1_3_runs_with_unusable_tool_calls_are_left_out_of_the_figure(self):
+        missing = row(start=t(1, 1), tool_errors=3)
+        del missing["tool_calls"]
+        unusable = [missing] + [row(start=t(1, 2 + i), tool_errors=3, tool_calls=calls)
+                                for i, calls in enumerate((None, "10", 10.0, True, -5))]
+        self.make_job("001-job", started_at=t(1),
+                      rows=[row(start=t(1), tool_errors=1, tool_calls=50)] + unusable)
+        found = self.rows()[("builder/large", "tool-errors")]
+        self.assertEqual((found["runs"], found["failures"]), (7, 7))
+        self.assertEqual((found["tool_errors"], found["tool_calls"], found["per_100_calls"],
+                          found["runs_without_calls"]), (1, 50, 2.0, 6))
+
+    def test_us1_3_no_usable_calls_give_a_null_figure_and_a_dash(self):
+        for day, calls in ((1, 0), (2, None), (3, "many")):
+            self.make_job(f"{day:03d}-job", started_at=t(day),
+                          rows=[row(start=t(day), tool_errors=1, tool_calls=calls)])
+        found = self.rows()[("builder/large", "tool-errors")]
+        self.assertEqual((found["tool_errors"], found["tool_calls"], found["per_100_calls"],
+                          found["runs_without_calls"]), (1, 0, None, 2))
+        self.assertEqual(self.text(), ["PATTERN  builder/large  tool-errors  3/3 runs  3 jobs  "
+                                       "001,002,003  - errors/100 calls"])
+
+    def test_us1_1_tool_errors_pattern_line_ends_with_two_decimals(self):
+        for day in (1, 2, 3):
+            self.make_job(f"{day:03d}-job", started_at=t(day),
+                          rows=[row(start=t(day), tool_errors=1, tool_calls=300)])
+        self.assertEqual(self.rows()[("builder/large", "tool-errors")]["per_100_calls"], 0.33)
+        self.assertEqual(self.text(), ["PATTERN  builder/large  tool-errors  3/3 runs  3 jobs  "
+                                       "001,002,003  0.33 errors/100 calls"])
+        self.make_job("004-job", started_at=t(4),
+                      rows=[row(start=t(4), tool_errors=6, tool_calls=0)])
+        self.assertEqual(self.text()[0][-len("  1.00 errors/100 calls"):],
+                         "  1.00 errors/100 calls")
+
+    def test_us1_3_other_kinds_keep_exactly_the_old_keys(self):
+        self.failing_jobs([1, 2, 3])
+        self.fix_job("000-fix", ended_at=t(2), who="builder/large", kind="denials")
+        for found in self.report()["rows"]:
+            keys = TOOL_ERROR_KEYS if found["kind"] == "tool-errors" else ROW_KEYS
+            self.assertEqual(set(found), keys, found["kind"])
 
     def test_us1_3_run_records_is_null_without_run_records_capability(self):
         self.failing_jobs([1])
@@ -747,7 +812,8 @@ class HealthTest(unittest.TestCase):
         self.assertEqual((found["runs"], found["failures"]), (3, 3))
         self.assertEqual(found["jobs"], ["009-job", "010-job", "011-job"])
         self.assertEqual(self.text(),
-                         ["PATTERN  builder/large  tool-errors  3/3 runs  3 jobs  009,010,011"])
+                         ["PATTERN  builder/large  tool-errors  3/3 runs  3 jobs  009,010,011  "
+                          "100.00 errors/100 calls"])
 
     def test_us1_7_activity_at_the_fix_end_or_without_a_time_does_not_count(self):
         self.make_job("010-job", started_at=t(10), rows=[
@@ -756,6 +822,42 @@ class HealthTest(unittest.TestCase):
         self.fix_job("001-fix", ended_at=t(5))
         found = self.rows()[("builder/large", "tool-errors")]
         self.assertEqual((found["runs"], found["failures"]), (1, 1))
+
+    def test_us1_7_before_figure_uses_the_latest_runs_before_the_fix(self):
+        """3 runs after the fix; before it, only the latest 3 runs that started earlier count."""
+        self.make_job("010-job", started_at=t(1), rows=[
+            row(start=t(3), tool_errors=9, tool_calls=100),
+            row(start=t(7), tool_errors=5, tool_calls=100),
+            row(start=t(8), tool_errors=2, tool_calls=100),
+            row(start=t(9), tool_errors=4, tool_calls=100),
+            row(start=t(10), tool_errors=50, tool_calls=100),
+            row(start=None, tool_errors=70, tool_calls=100),
+            row(start=t(11), tool_errors=1, tool_calls=100),
+            row(start=t(12), tool_errors=1, tool_calls=100),
+            row(start=t(13), tool_errors=1, tool_calls=100)])
+        self.fix_job("001-fix", ended_at=t(10))
+        found = self.rows()[("builder/large", "tool-errors")]
+        self.assertEqual((found["fixed_at"], found["runs"], found["per_100_calls"]),
+                         (t(10), 3, 1.0))
+        self.assertEqual((found["before_runs"], found["before_per_100_calls"]), (3, 3.67))
+        found = self.rows("--all")[("builder/large", "tool-errors")]
+        self.assertEqual((found["before_runs"], found["before_per_100_calls"]), (None, None))
+
+    def test_us1_7_before_figure_with_fewer_or_no_earlier_runs(self):
+        self.make_job("010-job", started_at=t(1), rows=[
+            row(start=t(4), tool_errors=1, tool_calls=None),
+            row(start=t(6), tool_errors=1, tool_calls=100),
+            row(start=t(7), tool_errors=1, tool_calls=100),
+            row(model=MEDIUM, start=t(6), tool_errors=1, tool_calls=100)])
+        self.fix_job("001-fix", ended_at=t(5))
+        self.fix_job("002-fix", ended_at=t(3), who="builder/medium")
+        rows = self.rows()
+        found = rows[("builder/large", "tool-errors")]
+        self.assertEqual((found["runs"], found["before_runs"], found["before_per_100_calls"]),
+                         (2, 1, None))
+        found = rows[("builder/medium", "tool-errors")]
+        self.assertEqual((found["runs"], found["before_runs"], found["before_per_100_calls"]),
+                         (1, 0, None))
 
     def test_us1_7_gate_round_is_timed_by_its_builder_run(self):
         self.make_job("010-job", started_at=t(10), gates={1: "FAIL"},
@@ -789,13 +891,16 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(self.text(), ["HEALTH: OK"])
         self.assertNotIn(("builder/large", "tool-errors"), self.rows())
         self.assertEqual(self.text("--all"),
-                         ["PATTERN  builder/large  tool-errors  3/3 runs  3 jobs  001,002,003"])
+                         ["PATTERN  builder/large  tool-errors  3/3 runs  3 jobs  001,002,003  "
+                          "100.00 errors/100 calls"])
         report = self.report("--all")
         self.assertTrue(report["rows"])
         for found in report["rows"]:
             self.assertIsNone(found["fixed_at"])
             self.assertIsNone(found["fix_job"])
             self.assertEqual(found["status"], "open")
+        found = {(r["who"], r["kind"]): r for r in report["rows"]}[("builder/large", "tool-errors")]
+        self.assertEqual((found["before_runs"], found["before_per_100_calls"]), (None, None))
 
     # ---- exposure markers (ADR 0203) ---------------------------------------
 
@@ -845,6 +950,26 @@ class HealthTest(unittest.TestCase):
             row(start=t(10, 9), tool_errors=1)])
         found = self.rows()[("builder/large", "tool-errors")]
         self.assertEqual((found["runs"], found["exposed"], found["failures"]), (3, 1, 1))
+
+    def test_exposure_per_call_figures_count_the_exposed_runs_only(self):
+        self.exposure_fix("usage-limit", kind="tool-errors")
+        self.make_job("003-job", started_at=t(3), rows=[row(start=t(3), tool_errors=1)])
+        self.make_job("010-job", started_at=t(10), rows=[
+            row(start=t(10, 0), end=t(10, 1), end_kind="limit", tool_errors=1),
+            row(start=t(10, 5), tool_errors=2, tool_calls=40),
+            row(start=t(10, 9), tool_errors=1, tool_calls=10)])
+        found = self.rows()[("builder/large", "tool-errors")]
+        self.assertEqual((found["exposed"], found["tool_errors"], found["tool_calls"],
+                          found["per_100_calls"], found["before_runs"]), (1, 2, 40, 5.0, 1))
+
+    def test_exposure_untested_tool_errors_row_has_no_before_figure(self):
+        self.exposure_fix("usage-limit", kind="tool-errors")
+        self.make_job("003-job", started_at=t(3), rows=[row(start=t(3), tool_errors=1)])
+        self.make_job("010-job", started_at=t(10), rows=[row(start=t(10), tool_errors=1)])
+        found = self.rows()[("builder/large", "tool-errors")]
+        self.assertEqual((found["status"], found["tool_calls"], found["per_100_calls"],
+                          found["before_runs"], found["before_per_100_calls"]),
+                         ("untested", 0, None, 0, None))
 
     def test_exposure_after_feedback_counts_runs_after_a_later_feedback_move(self):
         self.exposure_fix("after-feedback", kind="tool-errors")
@@ -1057,7 +1182,8 @@ class HealthTest(unittest.TestCase):
     def test_plain_health_output_is_unchanged(self):
         self.two_patterns()
         self.assertEqual(self.text(), [
-            "PATTERN  builder/large  tool-errors  4/4 runs  4 jobs  001,002,003,004",
+            "PATTERN  builder/large  tool-errors  4/4 runs  4 jobs  001,002,003,004  "
+            "100.00 errors/100 calls",
             "PATTERN  reviewer-code/medium  denials  3/3 runs  3 jobs  002,003,004",
         ])
 

@@ -27,8 +27,12 @@ Check the PATTERN lines and the JSON.
    `PATTERN  <who>  <kind>  <failures>/<runs> runs  <n> jobs  <short ids>` line
    for each row with at least `min_count` failures (default 3) in at least
    `min_jobs` jobs (default 2), sorted by failures. A `usage-limit` row is
-   never flagged, whatever the thresholds. After the PATTERN lines it prints,
-   for each untested row (scenario 9) in row order,
+   never flagged, whatever the thresholds. A `tool-errors` line ends with two
+   spaces and `<per_100_calls> errors/100 calls` (two decimals, or `-` when the
+   figure is null); lines of other kinds have no suffix. Flagging still counts
+   failing runs only: the per-call figure never changes which rows are flagged.
+   After the PATTERN lines it prints, for each untested row (scenario 9) in row
+   order,
    `UNTESTED  <who>  <kind>  0/<runs> runs exposed  <condition>  fix <fix job short id>`.
    With no PATTERN line, it prints `HEALTH: OK` last.
 2. **Given** failures all in one job, **Then** health says OK.
@@ -42,7 +46,14 @@ Check the PATTERN lines and the JSON.
    a known condition filtered it and `exposed` is 0, else `fixed`), the
    window, the thresholds, the job
    ids, and where the host keeps this repo's run records (from the host
-   adapter, 024 FR-004).
+   adapter, 024 FR-004). A `tool-errors` row, and no other, also has, over its
+   counted runs: `tool_errors` and `tool_calls`, the sums of the tool errors
+   and tool calls of the runs whose `tool_calls` is a non-boolean integer of 0
+   or more; `per_100_calls`, `round(100 * tool_errors / tool_calls, 2)`, or
+   null when `tool_calls` is 0; and `runs_without_calls`, the runs left out
+   because their `tool_calls` is missing, not an integer, a boolean or
+   negative (they still count in `runs` and `failures`). It also has
+   `before_runs` and `before_per_100_calls` (US1.7), both null without a fix.
 4. **Kinds**: `no-result` (runs with a required file: first try false);
    `abnormal-end` (end isn't handback or limit; a run that ended on a limit
    isn't counted); `usage-limit` (every run; failed when the end is limit;
@@ -78,7 +89,13 @@ Check the PATTERN lines and the JSON.
    body, **Then** that row counts only the runs, gate rounds and jobs that
    started after the fix job's end time. With several fixes, the latest end
    time wins. A fixed row with nothing after its fix is left out. So a fixed
-   pattern is flagged again only when it repeats after the fix.
+   pattern is flagged again only when it repeats after the fix. A fixed
+   `tool-errors` row's before figure uses the same who's `tool-errors` runs in
+   the window that have a start time earlier than the fix job's end time, the
+   latest of them, as many as the row's `runs`: `before_runs` is how many that
+   is (0 with none), and `before_per_100_calls` is their errors per 100 tool
+   calls, computed as in US1.3 (null when their usable calls sum to 0). Runs
+   at the fix end or without a time count on neither side.
 8. **Given** `--all`, **Then** fixes are ignored and everything counts.
 9. **Given** a fix whose issue snapshot body also holds an exposure marker
    line `> <!-- factory-exposure: <condition> -->` (the first such line wins),
@@ -95,7 +112,10 @@ Check the PATTERN lines and the JSON.
    row is a ux or ui review whose LOOKED AT is a string not starting with
    `nothing`; builder runs are never exposed. With no exposed run, `rate` is
    null and the row is untested: never flagged, and listed by an `UNTESTED`
-   line (scenario 1). A fix without the marker counts as in scenario 7. Health
+   line (scenario 1). A `tool-errors` row's per-call fields (scenario 4 and
+   US1.7) count the exposed runs too, and its `before_runs` takes as many runs
+   before the fix as there are exposed runs, so an untested row has
+   `before_runs` 0. A fix without the marker counts as in scenario 7. Health
    reads the snapshot as it is; nothing refreshes a merged job's snapshot.
 10. **Given** a fix whose exposure marker names an unknown condition, **Then**
    health counts the row as if there were no marker and prints one line per
@@ -221,6 +241,12 @@ The prompt holds only tool output, never issue text.
   one parseable line:
   `` `<who> <kind>`: <failures>/<runs> (<rate>) now, target <rate>, over <n> runs ``
   (optionally ending in `.`), where `<who> <kind>` equals PATTERN and n ≥ 1.
+  Each `<rate>` (the current rate and the target) MUST be a decimal from 0 to
+  1 (digits with an optional `.` and digits, such as `0.75`) or a percent from
+  0% to 100% (such as `75%` or `12.5%`, read as the number divided by 100).
+  `propose`, `propose-upstream`, `apply` and `mode` refuse any other form
+  (such as `75 percent`, `abc`, `150%`, `1.5`, `-0.1` or `1e-1`) with one line
+  that names the Prediction line.
 - **FR-003**: Everything after the last section's heading belongs to that
   section, so an issue body may have `##` headings of its own.
 - **FR-004**: Local-change blocks MUST be fenced code blocks whose info string

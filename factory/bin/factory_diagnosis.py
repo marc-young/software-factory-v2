@@ -77,7 +77,6 @@ sys.dont_write_bytecode = True
 import contextlib
 import difflib
 import json
-import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -101,6 +100,7 @@ LAST = {"factory": "Issue", "project": "Local change"}
 CATEGORIES = ("specification", "handoff between agents", "verification", "environment", "model")
 PREDICTION = re.compile(r"`(\S+) (\S+)`: (\d+)/(\d+) \(([^()\s]+)\) now, target ([^\s,]+), "
                         r"over (\d+) runs\.?")
+RATE = re.compile(r"([0-9]+(?:\.[0-9]+)?)(%?)")
 FENCE = re.compile(r"(`{3,})(.*)")
 LOCAL_CONFIG = "factory/config.local.json"
 ADDITIONS = re.compile(r"factory/local/[a-z][a-z0-9-]*\.md")
@@ -251,6 +251,15 @@ def parse_blocks(lines, fail):
     return blocks
 
 
+def read_rate(text):
+    """The rate text as a decimal from 0 to 1 (from `0.75` or `75%`), else None."""
+    match = RATE.fullmatch(text)
+    if not match:
+        return None
+    value = float(match.group(1)) / (100 if match.group(2) else 1)
+    return value if value <= 1 else None
+
+
 def load(path):
     """The checked diagnosis at path, or a Refusal naming the first problem."""
     def fail(problem):
@@ -291,6 +300,10 @@ def load(path):
         fail(f"## Prediction names `{match.group(1)} {match.group(2)}`, not the PATTERN")
     if int(match.group(7)) < 1:
         fail("## Prediction must be over at least 1 run")
+    for text in (match.group(5), match.group(6)):
+        if read_rate(text) is None:
+            fail(f"## Prediction rate {text!r} must be a decimal from 0 to 1 "
+                 "or a percent from 0% to 100%")
     if scope == "factory":
         content = sections[last]
         if not content[0].startswith("### ") or not content[0][4:].strip():
@@ -591,11 +604,8 @@ def prediction(root, rule):
     match = PREDICTION.fullmatch(first)
     if not match or [match.group(1), match.group(2)] != pattern or int(match.group(7)) < 1:
         return "no-prediction"
-    try:
-        rate, target = float(match.group(5)), float(match.group(6))
-    except ValueError:
-        return "no-prediction"
-    if not (math.isfinite(rate) and math.isfinite(target)):
+    rate, target = read_rate(match.group(5)), read_rate(match.group(6))
+    if rate is None or target is None:
         return "no-prediction"
     return pattern[0], pattern[1], rate, target, int(match.group(7))
 

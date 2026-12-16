@@ -11,7 +11,11 @@ ignores fixes. When the fix's body also holds an exposure marker `<!-- factory-e
 rate, jobs and flag count only the post-fix runs that meet the condition (ADR 0203); a
 row with none is untested and prints an UNTESTED line after the PATTERN lines, and
 HEALTH: OK means no PATTERN line. An unknown condition counts as no marker, with one
-stderr line per fix job. Plain health and --json read files and, for the `reverts` kind,
+stderr line per fix job. A `tool-errors` row also gives its errors per 100 tool calls
+(over its counted runs with an integer tool_calls), and with a fix the same figure for
+as many of the latest runs before it; its PATTERN line ends with that figure, while
+flagging still counts failing runs only. Plain health and --json read files and, for
+the `reverts` kind,
 the local origin/<base_branch> git history (only when a merged window job has
 a PR; no fetch): never the forge or the host's run records. Health writes
 nothing.
@@ -158,7 +162,11 @@ class JobFacts:
 @dataclass
 class Event:
     """One counted run of a (who, kind): its job, whether it failed and when it started, and
-    for the exposure conditions its agent-run row (None for none) and its job's facts."""
+    for the exposure conditions its agent-run row (None for none) and its job's facts.
+
+    A `tool-errors` event also carries the run's tool errors and tool calls (None when
+    the run's tool_calls is not a non-negative integer).
+    """
     who: str
     kind: str
     job: str
@@ -166,6 +174,8 @@ class Event:
     time: object
     row: object = None
     facts: object = None
+    errors: int = 0
+    calls: object = None
 
 
 def who_of(row, adapter):
@@ -249,7 +259,11 @@ def job_events(job_dir, rows, adapter, loop_threshold):
             saved = factory_ledger.saved_verdict(job_dir / required)
             add(who, "verdict-mismatch", saved is not None and saved != reply, start, row)
         add(who, "denials", factory_ledger.count(row.get("denials")) >= 1, start, row)
-        add(who, "tool-errors", factory_ledger.count(row.get("tool_errors")) >= 1, start, row)
+        errors = factory_ledger.count(row.get("tool_errors"))
+        calls = row.get("tool_calls")
+        usable = calls if factory_ledger.is_int(calls) and calls >= 0 else None
+        events.append(Event(who, "tool-errors", job_id, errors >= 1, start, row, facts,
+                            errors, usable))
         if row.get("agent") in factory_ledger.LOOKS:
             seen = row.get("looked_at")
             add(who, "looked-at-nothing", isinstance(seen, str) and seen.startswith("nothing"),
@@ -483,6 +497,34 @@ def fix_for(fixes, who, kind):
 
 # ---- report ------------------------------------------------------------------
 
+def per_100_calls(items):
+    """Errors per 100 tool calls over the events with usable calls, or None with no calls."""
+    usable = [e for e in items if e.calls is not None]
+    calls = sum(e.calls for e in usable)
+    errors = sum(e.errors for e in usable)
+    return errors, calls, round(100 * errors / calls, 2) if calls else None
+
+
+def tool_error_fields(items, everything, fix):
+    """The per-call fields of a `tool-errors` row (019 US1.3, US1.7), over its counted runs."""
+    errors, calls, rate = per_100_calls(items)
+    fields = {
+        "tool_errors": errors,
+        "tool_calls": calls,
+        "per_100_calls": rate,
+        "runs_without_calls": sum(1 for e in items if e.calls is None),
+        "before_runs": None,
+        "before_per_100_calls": None,
+    }
+    if fix is not None:
+        earlier = sorted((e for e in everything if e.time is not None and e.time < fix.ended),
+                         key=lambda e: e.time)
+        before = earlier[-len(items):] if items else []
+        fields["before_runs"] = len(before)
+        fields["before_per_100_calls"] = per_100_calls(before)[2]
+    return fields
+
+
 def health_rows(events, fixes, limits, notes=None):
     """Every (who, kind) row with a counted run, sorted by failures, then who, then kind.
 
@@ -495,7 +537,8 @@ def health_rows(events, fixes, limits, notes=None):
         groups.setdefault((event.who, event.kind), []).append(event)
     rows = []
     unknown = {}
-    for (who, kind), items in groups.items():
+    for (who, kind), everything in groups.items():
+        items = everything
         fix = fix_for(fixes, who, kind)
         exposure = count = None
         status = "open"
@@ -515,7 +558,7 @@ def health_rows(events, fixes, limits, notes=None):
             unknown.setdefault(fix.job, fix.exposure)
         failures = sum(1 for e in items if e.failed)
         jobs = sorted({e.job for e in items if e.failed})
-        rows.append({
+        row = {
             "who": who,
             "kind": kind,
             "runs": runs,
@@ -529,7 +572,10 @@ def health_rows(events, fixes, limits, notes=None):
             "exposure": exposure,
             "exposed": count,
             "status": status,
-        })
+        }
+        if kind == "tool-errors":
+            row.update(tool_error_fields(items, everything, fix))
+        rows.append(row)
     rows.sort(key=lambda row: (-row["failures"], row["who"], row["kind"]))
     if notes is not None:
         notes += [unknown_exposure(TOOL, job, condition) for job, condition in sorted(unknown.items())]
@@ -542,8 +588,13 @@ def short_id(job_id):
 
 def pattern_line(row):
     ids = ",".join(short_id(job) for job in row["jobs"])
-    return (f"PATTERN  {row['who']}  {row['kind']}  {row['failures']}/{row['runs']} runs  "
+    line = (f"PATTERN  {row['who']}  {row['kind']}  {row['failures']}/{row['runs']} runs  "
             f"{len(row['jobs'])} jobs  {ids}")
+    if row["kind"] == "tool-errors":
+        rate = row["per_100_calls"]
+        figure = "-" if rate is None else f"{rate:.2f}"
+        line += f"  {figure} errors/100 calls"
+    return line
 
 
 def untested_line(row):
