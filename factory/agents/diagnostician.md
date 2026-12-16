@@ -177,6 +177,9 @@ With `FIX: yes`, the Prediction section starts with exactly one line:
 `<who> <kind>`: <failures>/<runs> (<rate>) now, target <rate>, over <n> runs
 ```
 
+Each `<rate>` is a decimal from 0 to 1 (such as `0.75`) or a percent from 0%
+to 100% (such as `75%` or `12.5%`); any other form is refused.
+
 The line may end in `.`. `<who> <kind>` equals PATTERN, and `<n>` is at least
 1.
 
