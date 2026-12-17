@@ -47,7 +47,7 @@ from pathlib import Path
 
 import factory_config
 import factory_hosts
-import factory_ledger
+import factory_jobs
 
 TOOL = "factory_otel"
 USAGE = "usage: factory_otel.py <job>"
@@ -129,7 +129,7 @@ def round_of(value):
 
 def gate_word(job_dir, number):
     """The first word after `GATE:` in round-<number>/checks.md, or None."""
-    text = factory_ledger.read_text(Path(job_dir) / f"round-{number}" / GATE_RECORD)
+    text = factory_jobs.read_text(Path(job_dir) / f"round-{number}" / GATE_RECORD)
     for line in (text or "").lstrip("﻿").splitlines():
         match = GATE_LINE.match(line)
         if match:
@@ -350,13 +350,13 @@ def export(name, config, jobs_dir, hosts_dir, post, err):
     provider = adapter.declarations.get("genai_provider")
     if not isinstance(provider, str) or not provider:
         raise OtelError(f"{TOOL}: host {config['host']} declares no genai_provider")
-    job_dir = factory_ledger.find_job(jobs_dir, name)
+    job_dir = factory_jobs.find_job(jobs_dir, name)
     job_id = job_dir.name
-    events, warnings = factory_ledger.read_events(job_dir)
-    rows, note = factory_ledger.read_runs(job_dir)
+    events, warnings = factory_jobs.read_events(job_dir)
+    rows, note = factory_jobs.read_runs(job_dir)
     for warning in warnings + ([note] if note else []):
         print(one_line(f"{TOOL}: {job_id}: {warning}"), file=err)
-    stage = factory_ledger.read_record(job_dir).get("stage")
+    stage = factory_jobs.read_record(job_dir).get("stage")
     span_list = spans(job_id, job_dir, stage, events, kept_runs(job_id, rows, err), provider)
     data = document(span_list)
     if kind == "folder":
@@ -378,13 +378,13 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         print(USAGE, file=err)
         return 1
     hosts_dir = factory_config.HOSTS_DIR if hosts_dir is None else hosts_dir
-    jobs_dir = factory_ledger.JOBS_DIR if jobs_dir is None else jobs_dir
+    jobs_dir = factory_jobs.JOBS_DIR if jobs_dir is None else jobs_dir
     post = urllib_post if post is None else post
     try:
         config = factory_config.load(TOOL, shipped_path, local_path,
                                      factory_config.HostRegistry(hosts_dir))
         line = export(argv[0], config, jobs_dir, hosts_dir, post, err)
-    except (OtelError, factory_ledger.UsageError, factory_ledger.Refusal,
+    except (OtelError, factory_jobs.UsageError, factory_jobs.Refusal,
             factory_config.ConfigError, factory_hosts.HostError) as e:
         message = str(e)
         if not message.startswith(f"{TOOL}: "):

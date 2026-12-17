@@ -177,7 +177,7 @@ from pathlib import Path
 import factory_changelog
 import factory_config
 import factory_hosts
-import factory_ledger
+import factory_jobs
 
 TOOL = "factory_gate"
 CHECKS = "factory/checks.sh"
@@ -292,7 +292,7 @@ def protected_hits(changes, permissions, patterns):
 # ---- the job -----------------------------------------------------------------------
 
 def job_round(job_dir, record):
-    current = factory_ledger.round_number(record)
+    current = factory_jobs.round_number(record)
     if current is None:
         raise GateError(f"{job_dir.name}: no build round started (round is "
                         f"{factory_config.quote(record.get('round'))}); "
@@ -319,19 +319,19 @@ def workspace_path(job_dir, record, project_root):
 
 def branch_changes(workspace, base):
     """(HEAD, merge base, [(status letter, path)]) for the branch since origin/<base>."""
-    ref = f"refs/remotes/{factory_ledger.REMOTE}/{base}"
-    code, _ = factory_ledger.git(workspace, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}",
-                                 check=False)
+    ref = f"refs/remotes/{factory_jobs.REMOTE}/{base}"
+    code, _ = factory_jobs.git(workspace, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}",
+                               check=False)
     if code != 0:
         raise GateError(f"workspace {workspace.as_posix()} has no "
-                        f"{factory_ledger.REMOTE}/{base}")
-    head = factory_ledger.head_commit(workspace)
-    merge_base = factory_ledger.git_text(workspace, "merge-base", ref, "HEAD")
+                        f"{factory_jobs.REMOTE}/{base}")
+    head = factory_jobs.head_commit(workspace)
+    merge_base = factory_jobs.git_text(workspace, "merge-base", ref, "HEAD")
     if not merge_base:
-        raise GateError(f"no merge base of {factory_ledger.REMOTE}/{base} and HEAD in "
+        raise GateError(f"no merge base of {factory_jobs.REMOTE}/{base} and HEAD in "
                         f"{workspace.as_posix()}")
-    _, out = factory_ledger.git(workspace, "diff", "--name-status", "--no-renames", "-z",
-                                merge_base, "HEAD")
+    _, out = factory_jobs.git(workspace, "diff", "--name-status", "--no-renames", "-z",
+                              merge_base, "HEAD")
     fields = out.decode("utf-8", "replace").split("\0")
     changes = [(fields[i][:1], fields[i + 1]) for i in range(0, len(fields) - 1, 2)]
     return head, merge_base, changes
@@ -356,8 +356,8 @@ def allowance_names():
 def git_ok(workspace, *args):
     """(exit code, stdout bytes) of git; a git that can't start is a NoAllowance."""
     try:
-        return factory_ledger.git(workspace, *args, check=False)
-    except factory_ledger.Refusal as e:
+        return factory_jobs.git(workspace, *args, check=False)
+    except factory_jobs.Refusal as e:
         raise NoAllowance(str(e)) from None
 
 
@@ -930,8 +930,8 @@ def decide(caller, jobs_dir, job, config, hosts_dir, project_root, env):
     checks_environment = checks_env(env, checks_mode(caller, config.get("gate_checks_mode")))
     rerun_environment = checks_env(env, checks_mode("rerun", config.get("gate_checks_mode")))
     record_name, log_name = (RECORD, LOG) if caller == "gate" else (MERGE_RECORD, MERGE_LOG)
-    job_dir = factory_ledger.find_job(jobs_dir, job)
-    record = factory_ledger.read_record(job_dir)
+    job_dir = factory_jobs.find_job(jobs_dir, job)
+    record = factory_jobs.read_record(job_dir)
     current, folder = job_round(job_dir, record)
     base = config.get("base_branch")
     if not isinstance(base, str) or not base:
@@ -939,7 +939,7 @@ def decide(caller, jobs_dir, job, config, hosts_dir, project_root, env):
                         f"{factory_config.quote(base)}")
     synced = None
     if caller == "merge":
-        synced = f"Synced with {factory_ledger.REMOTE}/{base} before the merge."
+        synced = f"Synced with {factory_jobs.REMOTE}/{base} before the merge."
     adapter = factory_hosts.load_adapter(config["host"], hosts_dir)
     permissions = permission_settings(adapter)
     workspace = workspace_path(job_dir, record, project_root)
@@ -972,8 +972,8 @@ def decide(caller, jobs_dir, job, config, hosts_dir, project_root, env):
         reruns = reruns_lines(named, passed, attempts, output)
 
     verdict = "PASS" if (code == 0 or flaky is not None) and not hits else "FAIL"
-    factory_ledger.write_text(folder / log_name, log_text(output, attempts))
-    factory_ledger.write_text(folder / record_name, record_text(
+    factory_jobs.write_text(folder / log_name, log_text(output, attempts))
+    factory_jobs.write_text(folder / record_name, record_text(
         verdict, head, code, seconds, hits, output, flaky, reruns, synced, allowance))
     reasons = []
     if code != 0 and flaky is None:
@@ -1023,11 +1023,11 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         config = factory_config.load(TOOL, shipped_path, local_path,
                                      factory_config.HostRegistry(hosts_dir))
         verdict, _, record, reasons, flaky = gate(
-            factory_ledger.JOBS_DIR if jobs_dir is None else jobs_dir, args.job, config,
+            factory_jobs.JOBS_DIR if jobs_dir is None else jobs_dir, args.job, config,
             hosts_dir, factory_config.FACTORY_DIR.parent if project_root is None else project_root,
             os.environ,
         )
-    except (GateError, factory_ledger.UsageError, factory_ledger.Refusal,
+    except (GateError, factory_jobs.UsageError, factory_jobs.Refusal,
             factory_config.ConfigError, factory_hosts.HostError) as e:
         message = str(e)
         if not message.startswith(f"{TOOL}: "):

@@ -53,12 +53,12 @@ from pathlib import Path
 import factory_config
 import factory_forge
 import factory_hosts
-import factory_ledger
+import factory_jobs
 import factory_update
 
 TOOL = "factory_health"
 DEFAULTS = {"window": 30, "min_count": 3, "min_jobs": 2, "max_open_proposals": 2,
-            "loop_threshold": factory_ledger.LOOP_THRESHOLD}
+            "loop_threshold": factory_jobs.LOOP_THRESHOLD}
 # The one label a filed proposal carries (019 US3.1); only a human adds the queue label.
 PROPOSED_LABEL = "factory:proposed"
 MARKER_LINE = re.compile(r"<!-- factory-pattern: (\S+) (\S+) -->")
@@ -144,7 +144,7 @@ def settings(config):
     for key in DEFAULTS:
         if key in health:
             value = health[key]
-            if not factory_ledger.is_int(value) or value < 1:
+            if not factory_jobs.is_int(value) or value < 1:
                 raise HealthError(one_line(f"health.{key} must be a positive integer, found "
                                            f"{factory_config.quote(value)}"))
             values[key] = value
@@ -190,8 +190,8 @@ def who_of(row, adapter):
 def job_record(folder):
     """The job record, or None when it can't be read."""
     try:
-        return factory_ledger.read_record(folder)
-    except factory_ledger.Refusal:
+        return factory_jobs.read_record(folder)
+    except factory_jobs.Refusal:
         return None
 
 
@@ -207,10 +207,10 @@ def gate_rounds(job_dir):
     """(round number, GATE value) for each round folder whose checks.md says PASS or FAIL."""
     found = []
     for folder in job_dir.glob("round-*"):
-        if not (factory_ledger.ROUND_FOLDER.match(folder.name) and folder.is_dir()):
+        if not (factory_jobs.ROUND_FOLDER.match(folder.name) and folder.is_dir()):
             continue
-        text = factory_ledger.file_text(folder / "checks.md")
-        gate = factory_ledger.header(text).get("GATE") if text is not None else None
+        text = factory_jobs.file_text(folder / "checks.md")
+        gate = factory_jobs.header(text).get("GATE") if text is not None else None
         if gate in GATES:
             found.append((int(folder.name[len("round-"):]), gate))
     return sorted(found)
@@ -218,14 +218,14 @@ def gate_rounds(job_dir):
 
 def has_feedback(job_dir):
     try:
-        return any(factory_ledger.FEEDBACK_FILE.match(p.name) for p in job_dir.iterdir())
+        return any(factory_jobs.FEEDBACK_FILE.match(p.name) for p in job_dir.iterdir())
     except OSError:
         return False
 
 
 def feedback_times(job_dir):
     """The times of the job's feedback moves in its event log; unreadable lines are ignored."""
-    events, _ = factory_ledger.read_events(job_dir)
+    events, _ = factory_jobs.read_events(job_dir)
     times = []
     for event in events:
         if event.get("kind") == "move" and event.get("cause") == "feedback":
@@ -258,20 +258,20 @@ def job_events(job_dir, rows, adapter, loop_threshold):
         add(who, "usage-limit", end == "limit", start, row)
         reply = row.get("reply_verdict")
         if reply in VERDICTS and isinstance(required, str):
-            saved = factory_ledger.saved_verdict(job_dir / required)
+            saved = factory_jobs.saved_verdict(job_dir / required)
             add(who, "verdict-mismatch", saved is not None and saved != reply, start, row)
-        add(who, "denials", factory_ledger.count(row.get("denials")) >= 1, start, row)
-        errors = factory_ledger.count(row.get("tool_errors"))
+        add(who, "denials", factory_jobs.count(row.get("denials")) >= 1, start, row)
+        errors = factory_jobs.count(row.get("tool_errors"))
         calls = row.get("tool_calls")
-        usable = calls if factory_ledger.is_int(calls) and calls >= 0 else None
+        usable = calls if factory_jobs.is_int(calls) and calls >= 0 else None
         events.append(Event(who, "tool-errors", job_id, errors >= 1, start, row, facts,
                             errors, usable))
-        if row.get("agent") in factory_ledger.LOOKS:
+        if row.get("agent") in factory_jobs.LOOKS:
             seen = row.get("looked_at")
             add(who, "looked-at-nothing", isinstance(seen, str) and seen.startswith("nothing"),
                 start, row)
         repeats = row.get("loop_repeats")
-        if factory_ledger.is_int(repeats):
+        if factory_jobs.is_int(repeats):
             add(who, "loop", repeats >= loop_threshold, start, row)
     for number, gate in gate_rounds(job_dir):
         builders = [r for r in rows if r.get("agent") == "builder" and r.get("round") == number]
@@ -321,7 +321,7 @@ def exposed(event, condition, reference):
         if row.get("agent") == "builder":
             opens = row.get("page_opens")
             return isinstance(opens, int) and not isinstance(opens, bool) and opens >= 1
-        if row.get("agent") not in factory_ledger.LOOKS:
+        if row.get("agent") not in factory_jobs.LOOKS:
             return False
         seen = row.get("looked_at")
         return isinstance(seen, str) and not seen.startswith("nothing")
@@ -343,8 +343,8 @@ def unknown_exposure(tool, name, condition):
 
 def log_jobs(jobs_dir):
     """Every job folder, by job id, that holds an agent-run log."""
-    return [f for f in factory_ledger.all_jobs(jobs_dir)
-            if (f / factory_ledger.AGENT_RUNS).exists()]
+    return [f for f in factory_jobs.all_jobs(jobs_dir)
+            if (f / factory_jobs.AGENT_RUNS).exists()]
 
 
 def window_jobs(jobs_dir, size):
@@ -356,7 +356,7 @@ def read_window(folders):
     """Each window job's folder and rows; an unreadable log is a failure naming the job."""
     window = []
     for folder in folders:
-        rows, problem = factory_ledger.read_runs(folder)
+        rows, problem = factory_jobs.read_runs(folder)
         if problem:
             raise HealthError(one_line(f"{folder.name}: {problem}"))
         window.append((folder, rows))
@@ -371,7 +371,7 @@ def merged_with_pr(window):
     for folder, _ in window:
         record = job_record(folder)
         if record is not None and record.get("stage") == "merged" \
-                and factory_ledger.is_int(record.get("pr")):
+                and factory_jobs.is_int(record.get("pr")):
             found.append((folder.name, record))
     return found
 
@@ -476,14 +476,14 @@ def quoted_exposure(body):
 def merged_fixes(jobs_dir):
     """Every merged job, in the window or not, with a readable end time and issue snapshot."""
     fixes = []
-    for folder in factory_ledger.all_jobs(jobs_dir):
+    for folder in factory_jobs.all_jobs(jobs_dir):
         record = job_record(folder)
         if record is None or record.get("stage") != "merged":
             continue
         ended = parse_time(record.get("ended_at"))
         if ended is None:
             continue
-        text = factory_ledger.file_text(folder / factory_ledger.SNAPSHOT)
+        text = factory_jobs.file_text(folder / factory_jobs.SNAPSHOT)
         if text is None:
             continue
         body = body_list(text)
@@ -720,7 +720,7 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
     except SystemExit as e:
         return e.code
     hosts_dir = factory_config.HOSTS_DIR if hosts_dir is None else hosts_dir
-    jobs_dir = factory_ledger.JOBS_DIR if jobs_dir is None else jobs_dir
+    jobs_dir = factory_jobs.JOBS_DIR if jobs_dir is None else jobs_dir
     try:
         config = factory_config.load(TOOL, shipped_path, local_path,
                                      factory_config.HostRegistry(hosts_dir))
@@ -736,7 +736,7 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
                                    proposals, free_slots(proposals, settings(config)))
         elif not args.json:
             lines = text_lines(result["rows"])
-    except (HealthError, factory_ledger.Refusal, factory_config.ConfigError,
+    except (HealthError, factory_jobs.Refusal, factory_config.ConfigError,
             factory_hosts.HostError, factory_forge.ForgeError) as e:
         message = str(e)
         if not message.startswith(f"{TOOL}: "):
