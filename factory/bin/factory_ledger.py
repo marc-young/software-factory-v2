@@ -84,8 +84,9 @@ from factory_jobs import (
     create, find_job, git, git_text, head_commit, header, is_int, job_lock, log_refusal,
     make_move, move, one_line, operator_move, push, queue, read_record, read_text,
     refresh_snapshot, refusal_line, remote_branch_commit, request, round_number, run_cleanup,
-    run_live, run_review, run_run_end, run_run_start, run_summary, run_sync, write_text,
+    run_review, run_summary, write_text,
 )
+from factory_runs import run_live, run_run_end, run_run_start, run_sync
 
 
 # ---- merge (spec 007) --------------------------------------------------------

@@ -37,6 +37,7 @@ import eval_cases
 import eval_prepare
 import factory_hosts
 import factory_jobs
+import factory_runs
 
 TOOL = "eval_grade"
 BASELINE_FILE = "baseline.json"
@@ -178,20 +179,20 @@ def row_cost(log, adapter, prices, reviewer, job_dir):
     """The reviewer's cost on this eval job, or None when it is unknown."""
     if not log.available:
         return None
-    since = factory_jobs.file_mtime(job_dir / "job.json")
+    since = factory_runs.file_mtime(job_dir / "job.json")
     tie = f"Job folder: {job_dir.resolve().as_posix()}/"
     categories = adapter.declarations.get("usage_categories") or []
     total, found = 0.0, False
     for run in log.records:
-        start = factory_jobs.record_time(run.get("start"))
-        if (run.get("agent") != REVIEWER_PREFIX + reviewer or not factory_jobs.tied(run, tie)
+        start = factory_runs.record_time(run.get("start"))
+        if (run.get("agent") != REVIEWER_PREFIX + reviewer or not factory_runs.tied(run, tie)
                 or since is None or start is None or start < since):
             continue
         found = True
         for message in run.get("messages") or ():
             if message.get("role") == "agent" and message.get("model") is not None:
                 try:
-                    total += factory_jobs.message_cost(job_dir.name, message, categories,
+                    total += factory_runs.message_cost(job_dir.name, message, categories,
                                                        prices)
                 except factory_jobs.Refusal:
                     return None

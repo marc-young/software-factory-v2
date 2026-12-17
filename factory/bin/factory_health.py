@@ -54,11 +54,12 @@ import factory_config
 import factory_forge
 import factory_hosts
 import factory_jobs
+import factory_runs
 import factory_update
 
 TOOL = "factory_health"
 DEFAULTS = {"window": 30, "min_count": 3, "min_jobs": 2, "max_open_proposals": 2,
-            "loop_threshold": factory_jobs.LOOP_THRESHOLD}
+            "loop_threshold": factory_runs.LOOP_THRESHOLD}
 # The one label a filed proposal carries (019 US3.1); only a human adds the queue label.
 PROPOSED_LABEL = "factory:proposed"
 MARKER_LINE = re.compile(r"<!-- factory-pattern: (\S+) (\S+) -->")
@@ -207,9 +208,9 @@ def gate_rounds(job_dir):
     """(round number, GATE value) for each round folder whose checks.md says PASS or FAIL."""
     found = []
     for folder in job_dir.glob("round-*"):
-        if not (factory_jobs.ROUND_FOLDER.match(folder.name) and folder.is_dir()):
+        if not (factory_runs.ROUND_FOLDER.match(folder.name) and folder.is_dir()):
             continue
-        text = factory_jobs.file_text(folder / "checks.md")
+        text = factory_runs.file_text(folder / "checks.md")
         gate = factory_jobs.header(text).get("GATE") if text is not None else None
         if gate in GATES:
             found.append((int(folder.name[len("round-"):]), gate))
@@ -258,15 +259,15 @@ def job_events(job_dir, rows, adapter, loop_threshold):
         add(who, "usage-limit", end == "limit", start, row)
         reply = row.get("reply_verdict")
         if reply in VERDICTS and isinstance(required, str):
-            saved = factory_jobs.saved_verdict(job_dir / required)
+            saved = factory_runs.saved_verdict(job_dir / required)
             add(who, "verdict-mismatch", saved is not None and saved != reply, start, row)
-        add(who, "denials", factory_jobs.count(row.get("denials")) >= 1, start, row)
-        errors = factory_jobs.count(row.get("tool_errors"))
+        add(who, "denials", factory_runs.count(row.get("denials")) >= 1, start, row)
+        errors = factory_runs.count(row.get("tool_errors"))
         calls = row.get("tool_calls")
         usable = calls if factory_jobs.is_int(calls) and calls >= 0 else None
         events.append(Event(who, "tool-errors", job_id, errors >= 1, start, row, facts,
                             errors, usable))
-        if row.get("agent") in factory_jobs.LOOKS:
+        if row.get("agent") in factory_runs.LOOKS:
             seen = row.get("looked_at")
             add(who, "looked-at-nothing", isinstance(seen, str) and seen.startswith("nothing"),
                 start, row)
@@ -321,7 +322,7 @@ def exposed(event, condition, reference):
         if row.get("agent") == "builder":
             opens = row.get("page_opens")
             return isinstance(opens, int) and not isinstance(opens, bool) and opens >= 1
-        if row.get("agent") not in factory_jobs.LOOKS:
+        if row.get("agent") not in factory_runs.LOOKS:
             return False
         seen = row.get("looked_at")
         return isinstance(seen, str) and not seen.startswith("nothing")
@@ -344,7 +345,7 @@ def unknown_exposure(tool, name, condition):
 def log_jobs(jobs_dir):
     """Every job folder, by job id, that holds an agent-run log."""
     return [f for f in factory_jobs.all_jobs(jobs_dir)
-            if (f / factory_jobs.AGENT_RUNS).exists()]
+            if (f / factory_runs.AGENT_RUNS).exists()]
 
 
 def window_jobs(jobs_dir, size):
@@ -356,7 +357,7 @@ def read_window(folders):
     """Each window job's folder and rows; an unreadable log is a failure naming the job."""
     window = []
     for folder in folders:
-        rows, problem = factory_jobs.read_runs(folder)
+        rows, problem = factory_runs.read_runs(folder)
         if problem:
             raise HealthError(one_line(f"{folder.name}: {problem}"))
         window.append((folder, rows))
@@ -483,7 +484,7 @@ def merged_fixes(jobs_dir):
         ended = parse_time(record.get("ended_at"))
         if ended is None:
             continue
-        text = factory_jobs.file_text(folder / factory_jobs.SNAPSHOT)
+        text = factory_runs.file_text(folder / factory_jobs.SNAPSHOT)
         if text is None:
             continue
         body = body_list(text)

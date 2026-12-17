@@ -48,6 +48,7 @@ from pathlib import Path
 import factory_config
 import factory_hosts
 import factory_jobs
+import factory_runs
 
 TOOL = "factory_otel"
 USAGE = "usage: factory_otel.py <job>"
@@ -353,7 +354,7 @@ def export(name, config, jobs_dir, hosts_dir, post, err):
     job_dir = factory_jobs.find_job(jobs_dir, name)
     job_id = job_dir.name
     events, warnings = factory_jobs.read_events(job_dir)
-    rows, note = factory_jobs.read_runs(job_dir)
+    rows, note = factory_runs.read_runs(job_dir)
     for warning in warnings + ([note] if note else []):
         print(one_line(f"{TOOL}: {job_id}: {warning}"), file=err)
     stage = factory_jobs.read_record(job_dir).get("stage")
