@@ -237,18 +237,19 @@ The fields of `job.json` that the page's script reads (`yes`), and the fields
 it does not read that a fixture record carries (`no`). A path is dotted keys;
 `[]` stands for each item of a list of objects and `*` for a map keyed by data.
 A path stops at a scalar, a list of scalars or `*`, and every parent of a
-listed path is listed too.
+listed path is listed too. Defined by names the defining spec and its
+requirement (`FR-nnn`), user story (`USn`) or `Key Entities` section.
 
 | Field | Defined by | Read |
 |---|---|---|
-| `id` | 002 FR-001 | no |
-| `issue` | 002 FR-001 | yes |
-| `title` | 002 FR-001 | yes |
-| `issue_url` | 002 FR-001 | yes |
+| `id` | 002 Key Entities | no |
+| `issue` | 002 Key Entities | yes |
+| `title` | 002 Key Entities | yes |
+| `issue_url` | 002 Key Entities | yes |
 | `stage` | 002 FR-002 | yes |
 | `round` | 002 FR-006 | yes |
 | `round_limit` | 002 FR-005 | no |
-| `started_at` | 002 US5 | yes |
+| `started_at` | 002 Key Entities | yes |
 | `ended_at` | 002 FR-008 | yes |
 | `pr` | 002 FR-014 | yes |
 | `pr_url` | 002 FR-014 | yes |

@@ -37,7 +37,7 @@ SPEC = ROOT / "specs" / "017-dashboard" / "spec.md"
 SPEC_NAME = "specs/017-dashboard/spec.md"
 HEADING = "### Job record fields"
 TABLE_HEAD = ["| Field | Defined by | Read |", "|---|---|---|"]
-ROW = re.compile(r"^\| `([^`]+)` \| (\d{3} (?:FR-\d{3}|US\d+)) \| (yes|no) \|$")
+ROW = re.compile(r"^\| `([^`]+)` \| (\d{3} (?:FR-\d{3}|US\d+|Key Entities)) \| (yes|no) \|$")
 # Dotted keys, `[]` after a list of objects, `*` last for a map keyed by data.
 FIELD_PATH = re.compile(r"^(?:[a-z_]+(?:\[\])?\.)*[a-z_]+(?:\.\*)?$")
 
@@ -316,7 +316,7 @@ class TableTest(unittest.TestCase):
             read_table(text)
 
     def test_a_malformed_row_is_named(self):
-        text = SPEC.read_text(encoding="utf-8").replace("| `title` | 002 FR-001 | yes |",
+        text = SPEC.read_text(encoding="utf-8").replace("| `title` | 002 Key Entities | yes |",
                                                         "| `title` | 002 | maybe |")
         with self.assertRaisesRegex(TableError, "malformed .* row: \\| `title`"):
             read_table(text)
