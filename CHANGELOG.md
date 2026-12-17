@@ -5,7 +5,7 @@ Changes that installed projects must act on, newest first. Head each entry
 and ignore lines, which the updater makes) and `### Manual steps` (anything
 else). The updater reads the entries newer than a project's pin.
 
-## #PRNUM: Spec 008's run sections move to factory_runs.py
+## #220: Spec 008's run sections move to factory_runs.py
 
 ### Applied steps
 - allow `Bash(python3 -B factory/bin/factory_runs.py:*)`
