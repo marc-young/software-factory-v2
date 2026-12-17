@@ -47,6 +47,7 @@ factory/bin/factory_otel.py
 factory/bin/factory_render.py
 factory/bin/factory_resume.py
 factory/bin/factory_route.py
+factory/bin/factory_runs.py
 factory/bin/factory_unattended.py
 factory/bin/factory_update.py
 
