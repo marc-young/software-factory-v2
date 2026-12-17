@@ -12,11 +12,10 @@ else.
 > This repository was built by the factory itself. Its first 26 specs were
 > filed as issues, and the previous factory turned them into **58 merged pull
 > requests (+46,811 lines) in 3 days**. Then the new factory replaced
-> the old one. It now builds its own changes: **24 merged PRs** so far, from
+> the old one. It now builds its own changes: **40 merged PRs** so far, from
 > [#126](https://github.com/marc-young/software-factory-v2/pull/126) (dark
-> mode) to [#177](https://github.com/marc-young/software-factory-v2/pull/177)
-> (a browser tool for the UI and UX reviewers), 13 of them in the last two
-> days.
+> mode) to [#212](https://github.com/marc-young/software-factory-v2/pull/212)
+> (refresh a merged job's issue snapshot), 16 of them in the last four days.
 
 ## The problem
 
@@ -61,7 +60,8 @@ A job's trip, as the forge sees it:
 3. **Spec writer** turns the issue into acceptance criteria that anyone with
    the repo can check.
 4. **Builder** works in its own git worktree and branch, commits and opens a
-   draft PR.
+   draft PR. When the change has a page, it looks at the page itself, through
+   the same browser tool the page-looking reviewers use.
 5. **Gate** (a tool) runs the *main checkout's* checks against the branch,
    reruns flaky tests and fails any branch that touches a protected file. It
    also fails a branch that changes a file a spec governs without updating
@@ -72,7 +72,8 @@ A job's trip, as the forge sees it:
 6. **Router** (a tool) picks the reviewers and their model tier from the risk
    and the surfaces. **Reviewers** (code, security, UX, UI) each save a
    verdict. The UX and UI reviewers look at the real page, through a browser
-   tool that builds the session name and the `localhost` URL itself.
+   tool that builds the session name and the `localhost` URL itself, and can
+   check keyboard behavior with its `focus` and `press` commands.
 7. **Approver** merges the PR, or escalates it to you with one specific
    question (`factory:needs-human`).
 
@@ -149,7 +150,7 @@ rules hold it together (from the [constitution](.specify/memory/constitution.md)
 | Host adapter (Claude Code) | [`factory/hosts/claude-code/`](factory/hosts/claude-code) |
 | Dashboard | [`factory/dashboard.html`](factory/dashboard.html) |
 | 27 specs, in build order | [`specs/`](specs/README.md) |
-| 70 decision records | [`docs/decisions/`](docs/decisions) |
+| 77 decision records | [`docs/decisions/`](docs/decisions) |
 | Reviewer eval harness | [`evals/`](evals/README.md) |
 
 ### What every job leaves behind
@@ -160,8 +161,9 @@ A job folder is an audit trail, not just a status:
   each stage move and each refused move.
 - **An agent-run log.** Each row records that run's own token usage per
   category, cost, cache-read ratio, turns, loop count, agent definition hash
-  and upstream pin. The job's cost is the sum of its rows, so a run whose
-  host record has expired still counts.
+  and upstream pin, and a builder row counts the pages it opened. The job's
+  cost is the sum of its rows, so a run whose host record has expired still
+  counts.
 - **Copies of failing runs.** A trimmed copy of each failing run is saved to
   `runs/`, so the diagnostician can still read it after the host's own record
   is gone.
@@ -175,8 +177,8 @@ A job folder is an audit trail, not just a status:
 ## Results (evals)
 
 The factory's own records give the evaluation: every job's `job.json`,
-`decision.md`, round files and agent-run log, for the **25 jobs this repo has
-run since the rebuild** (issues #125 to #175, 2026-12-06 to 2026-12-13).
+`decision.md`, round files and agent-run log, for the **41 jobs this repo has
+run since the rebuild** (issues #125 to #211, 2026-12-06 to 2026-12-16).
 Every one of them changes the factory itself. Results from a project built
 with this factory from its first commit will be added once there is one.
 
@@ -186,24 +188,26 @@ this table.
 
 | Metric | Result | Target |
 |---|---|---|
-| Accepted issues that ended as a merged PR | **24 / 25 (96%)** | 100% |
-| Merged in the first round (gate and every reviewer passed at once) | **17 / 24 (71%)** | ≥ 80% |
-| Reviewer verdicts that asked for changes | 5 / 48 (10%) | (none) |
+| Accepted issues that ended as a merged PR | **40 / 41 (98%)** | 100% |
+| Merged in the first round (gate and every reviewer passed at once) | **32 / 40 (80%)** | ≥ 80% |
+| Reviewer verdicts that asked for changes | 6 / 77 (8%) | (none) |
 
 The one accepted issue that didn't merge is #142, the demo above: a human
 rejected the factory's PR and made the change directly. The first-round
-target isn't met yet: 7 jobs needed a second round or more, and job 023 (a
-Gate allowance for permission settings) took four.
+target is now just met: 8 jobs needed a second round or more, and job 023 (a
+Gate allowance for permission settings) took four. The first 25 jobs merged
+in one round 71% of the time (17 / 24); the 16 jobs since then, 94% of the
+time (15 / 16).
 
-The Approver escalated 22 of the 24 merged PRs to a human, **by design**: any
+The Approver escalated 33 of the 40 merged PRs to a human, **by design**: any
 change to how the factory judges or measures itself, or to the prompts its
 agents run on, goes to a human. The rebuild escalated 48 of its 58 PRs for the
 same reason.
 
 **Before/after: a design the eval talked us out of.** Intake and the spec
-writer together are about a third of agent cost, so merging them into one
-"planner" agent looked like an easy win. It was tested on 12 past issues, two
-reps per arm, with a blind pairwise judge and controls:
+writer together were then about a third of agent cost, so merging them into
+one "planner" agent looked like an easy win. It was tested on 12 past issues,
+two reps per arm, with a blind pairwise judge and controls:
 
 | | Intake → spec writer (current) | One planner agent |
 |---|---|---|
@@ -252,24 +256,24 @@ for a usage limit: the time the factory spent working, not the time a PR
 waited for a human. The Ledger records it per job and per phase, and each
 card on the board shows it.
 
-Over the 24 merged PRs, all of them changes to the factory itself:
+Over the 40 merged PRs, all of them changes to the factory itself:
 
 | Per merged PR | p50 | p95 | n |
 |---|---|---|---|
-| Agent cost | **$3.41** | $7.37 | 24 |
-| Machine time | **25 min** | 80 min | 24 |
+| Agent cost | **$2.81** | $6.54 | 40 |
+| Machine time | **17 min** | 60 min | 40 |
 
-Cost per agent (all 25 jobs, priced from the host's run records):
+Cost per agent (all 41 jobs, $143 in all, priced from the host's run records):
 
 | Agent | Share of cost | Median cost | Median time |
 |---|---|---|---|
-| Builder | 62% | $1.29 | 533 s |
-| Spec writer | 16% | $0.58 | 109 s |
-| Intake | 8% | $0.26 | 35 s |
-| Approver | 8% | $0.27 | 39 s |
-| Code reviewer | 3% | $0.10 | 16 s |
-| Security reviewer | 2% | $0.26 | 24 s |
-| UX and UI reviewers | < 1% | $0.13 / $0.02 | 28 s / 66 s |
+| Builder | 59% | $1.22 | 407 s |
+| Spec writer | 19% | $0.57 | 105 s |
+| Approver | 9% | $0.28 | 36 s |
+| Intake | 8% | $0.24 | 31 s |
+| Code reviewer | 3% | $0.11 | 17 s |
+| Security reviewer | 2% | $0.25 | 23 s |
+| UX and UI reviewers | 1% | $0.13 / $0.02 | 29 s / 60 s |
 
 What keeps cost down:
 
@@ -277,9 +281,9 @@ What keeps cost down:
   tier. Security review on the large tier runs only when Intake flags the
   security surface.
 - **Bounded rounds.** Three rounds at most (`max_rounds`), then a human. Most
-  jobs need one (71%).
+  jobs need one (80%).
 - **A fast gate.** The checks run each test module in its own process,
-  several at once, the slowest first. The gate now runs 1,743 tests in about
+  several at once, the slowest first. The gate now runs 1,854 tests in about
   80 s, where job 006's gate took 641 s.
 - **The finish nudge.** A hook runs the fast checks when the builder is about
   to finish, so the gate rarely fails on something the builder could have caught.
@@ -294,12 +298,16 @@ What keeps cost down:
   its own worktree. The board shows each job's running agents and flags a run
   that looks stuck.
 - **It watches itself.** `factory_health.py` flags failures that repeat across
-  jobs: gate fails, tool errors, verdict mismatches, agents stuck in a loop,
-  and reverts of factory merges on the base branch. Usage-limit ends are
-  counted apart from abnormal ends, so a busy day doesn't look like a broken
-  agent. A diagnostician proposes one fix with a prediction (in this repo it
-  prefers a fix to the factory itself over a local rule), and the rules report
-  later checks the prediction against new runs.
+  jobs: gate fails, tool errors (also as a rate per 100 tool calls), verdict
+  mismatches, agents stuck in a loop, and reverts of factory merges on the
+  base branch. Usage-limit ends are counted apart from abnormal ends, so a
+  busy day doesn't look like a broken agent. A diagnostician proposes one fix
+  with a prediction (in this repo it prefers a fix to the factory itself over
+  a local rule), and the rules report later checks the prediction against new
+  runs. A fix for a situation that may not recur soon (a usage-limit resume, a
+  job sent back by feedback, a run that looked at a page) carries an exposure
+  marker, so only the runs that met that situation count, and a fix with none
+  yet shows as untested instead of proven.
 
 ## Run it
 
@@ -310,7 +318,7 @@ at run time or in tests.
 
 ```sh
 git clone https://github.com/marc-young/software-factory-v2 && cd software-factory-v2
-python3 -B -m unittest discover -s tests -t .      # the whole suite: 1,743 tests, one process
+python3 -B -m unittest discover -s tests -t .      # the whole suite: 1,854 tests, one process
 bash factory/checks.sh                             # exactly what the gate runs, modules in parallel
 ```
 
@@ -324,7 +332,9 @@ python3 -m http.server 8000 --directory /tmp/board  # open http://localhost:8000
 
 The fixture jobs are test data, so some are hostile on purpose (an HTML
 injection title, an unknown stage, a half-written record). The board is
-expected to show those safely.
+expected to show those safely. Click a card to open the job's drawer. The Done
+column groups its cards by year, month, week and day, and the browser
+remembers which groups you opened.
 
 **Install it into your own project.** Open [Claude Code](https://claude.com/claude-code)
 in your repository and paste:
@@ -335,6 +345,11 @@ https://github.com/marc-young/software-factory-v2 to a temporary folder, then
 follow its factory/INSTALL.md and factory/hosts/claude-code/install.md step by
 step: Check, Copy, Adapt, Verify, Hand over. Stop and ask me where the guide says to.
 ```
+
+The same prompt works in an empty folder or a repository with no commits: the
+guide then starts with its New project path, which bootstraps the repository,
+writes starter files with a skeleton checks script, sets up the checks after
+the first push and offers a first few issues to seed the queue.
 
 Then label an issue `factory` and run `/factory run`. Later, `python3 -B
 factory/bin/factory_update.py` merges newer factory versions into your project
