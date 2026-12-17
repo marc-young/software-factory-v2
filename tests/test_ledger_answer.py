@@ -20,6 +20,7 @@ BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
 import factory_forge
+import factory_jobs
 import factory_ledger
 from tests import test_ledger
 from tests.test_ledger import CONFIG, HOST, ISSUE, JOB
@@ -168,15 +169,15 @@ class AnswerRequestTest(unittest.TestCase):
         self.make_job("needs-info")
         self.assertEqual(self.run_main("answer", JOB, data=ANSWER.encode())[0], 0)
         posted = self.forge.writes[0][2]
-        record = factory_ledger.read_record(self.jobs / JOB)
+        record = factory_jobs.read_record(self.jobs / JOB)
         comments = [
             {"author": OPERATOR, "created_at": "2026-01-01T00:00:05Z",
              "body": f"{factory_forge.MARKER}\n### Factory intake: NEEDS-INFO\n"},
             {"author": OPERATOR, "created_at": "2026-01-02T00:00:00Z", "body": posted},
         ]
-        self.assertTrue(factory_ledger.author_replied(record, comments, AUTHOR, OPERATOR))
+        self.assertTrue(factory_jobs.author_replied(record, comments, AUTHOR, OPERATOR))
         marked = [comments[0], dict(comments[1], body=f"{factory_forge.MARKER}\n{posted}")]
-        self.assertFalse(factory_ledger.author_replied(record, marked, AUTHOR, OPERATOR))
+        self.assertFalse(factory_jobs.author_replied(record, marked, AUTHOR, OPERATOR))
 
     # ---- request (US3.6) ---------------------------------------------------
 

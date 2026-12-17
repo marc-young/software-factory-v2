@@ -42,7 +42,7 @@ from pathlib import Path
 import factory_config
 import factory_gate
 import factory_hosts
-import factory_ledger
+import factory_jobs
 
 TOOL = "factory_nudge"
 NUDGE_TAIL = 40
@@ -60,8 +60,8 @@ def prepare(jobs_dir, job, config, project_root, env):
     """Every check before the checks run. Return (shell, script, workspace, environment)."""
     environment = factory_gate.checks_env(
         env, factory_gate.checks_mode("nudge", config.get("gate_checks_mode")))
-    job_dir = factory_ledger.find_job(jobs_dir, job)
-    record = factory_ledger.read_record(job_dir)
+    job_dir = factory_jobs.find_job(jobs_dir, job)
+    record = factory_jobs.read_record(job_dir)
     workspace = factory_gate.workspace_path(job_dir, record, project_root)
     script = Path(project_root) / factory_gate.CHECKS
     if not script.is_file():
@@ -101,13 +101,13 @@ def main(argv=None, jobs_dir=None, shipped_path=None, local_path=None, hosts_dir
         config = factory_config.load(TOOL, shipped_path, local_path,
                                      factory_config.HostRegistry(hosts_dir))
         shell, script, workspace, environment = prepare(
-            factory_ledger.JOBS_DIR if jobs_dir is None else jobs_dir, args.job, config,
+            factory_jobs.JOBS_DIR if jobs_dir is None else jobs_dir, args.job, config,
             factory_config.FACTORY_DIR.parent if project_root is None else project_root, env,
         )
         code = None
         if not args.again:
             code, _, output, _ = factory_gate.run_checks(shell, script, workspace, environment)
-    except (factory_gate.GateError, factory_ledger.UsageError, factory_ledger.Refusal,
+    except (factory_gate.GateError, factory_jobs.UsageError, factory_jobs.Refusal,
             factory_config.ConfigError, factory_hosts.HostError) as e:
         message = str(e)
         if not message.startswith(f"{TOOL}: "):

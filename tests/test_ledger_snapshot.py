@@ -20,6 +20,7 @@ BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
 import factory_health
+import factory_jobs
 import factory_ledger
 from tests.test_ledger import CONFIG, HOST
 from tests.test_ledger_create import (AUTHOR, ISSUE, OPERATOR, STRANGER, STRANGER_TEXT,
@@ -66,7 +67,7 @@ class SnapshotTest(unittest.TestCase):
             + b'", "round": null, "issue": 12}\n')
         issue = dict(self.forge.issue_data, number=ISSUE, body=body)
         (folder / "issue.md").write_bytes(
-            factory_ledger.snapshot(issue, [], OPERATOR).encode("utf-8"))
+            factory_jobs.snapshot(issue, [], OPERATOR).encode("utf-8"))
         return folder
 
     def state(self, job=JOB):
@@ -84,7 +85,7 @@ class SnapshotTest(unittest.TestCase):
     def expected(self):
         """issue.md as snapshot() builds it from what the fake forge returns."""
         issue = dict(self.forge.issue_data, number=ISSUE)
-        return factory_ledger.snapshot(issue, self.forge.comments, OPERATOR)
+        return factory_jobs.snapshot(issue, self.forge.comments, OPERATOR)
 
     def assert_refused(self, job, *phrases):
         before = self.state(job) if (self.jobs / job).is_dir() else None
@@ -180,7 +181,7 @@ class SnapshotTest(unittest.TestCase):
     # ---- refused -----------------------------------------------------------
 
     def test_every_non_terminal_stage_is_refused(self):
-        stages = [s for s in factory_ledger.STAGES if s not in factory_ledger.TERMINAL]
+        stages = [s for s in factory_jobs.STAGES if s not in factory_jobs.TERMINAL]
         self.assertIn("build", stages)
         self.assertIn("needs-human", stages)
         for n, stage in enumerate(stages, start=1):

@@ -24,6 +24,7 @@ BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
 import factory_config
+import factory_jobs
 import factory_ledger
 import factory_route
 
@@ -298,7 +299,7 @@ class RouteTest(unittest.TestCase):
         stale = {"decision": "ACCEPT", "risk": "low", "surfaces": [], "rescoped": False}
         self.make_job(text=intake("medium", "none"), intake=stale)
         self.assertEqual(self.routes(), f"{JOB}: reviewers code medium (model-b)")
-        self.assertEqual(self.record()["intake"], factory_ledger.intake_fields(self.jobs / JOB))
+        self.assertEqual(self.record()["intake"], factory_jobs.intake_fields(self.jobs / JOB))
         self.assertEqual(self.record()["intake"]["risk"], "medium")
 
     # ---- FR-010: the record-routing operation refuses -------------------------------
@@ -316,8 +317,8 @@ class RouteTest(unittest.TestCase):
             with self.subTest(job=job):
                 self.make_job(stage, job=job, text=text, round=1)
                 before = self.record_bytes(job)
-                with self.assertRaises(factory_ledger.Refusal) as cm:
-                    factory_ledger.record_routing(self.jobs, job, routed)
+                with self.assertRaises(factory_jobs.Refusal) as cm:
+                    factory_jobs.record_routing(self.jobs, job, routed)
                 message = str(cm.exception)
                 self.assertNotIn("\n", message)
                 self.assertIn(phrase, message)

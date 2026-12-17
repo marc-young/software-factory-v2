@@ -39,7 +39,9 @@ followed by "You are resuming: <message>". Any other refused move is STOP.
 
 The forge, the host adapter, the Gate and the Router are replaceable: the
 Gate is a callable (jobs_dir, job, config) -> (exit code, line), the Router
-a callable (jobs_dir, job, config) that records the routing. ADR 0035 holds
+a callable (jobs_dir, job, config) that records the routing. The Ledger passes
+its merge (spec 007) as a callable too, so this module never imports the
+Ledger (ADR 0214). ADR 0035 holds
 the wording and the choices the spec leaves open; ADR 0039 those of story 3.
 """
 
@@ -56,10 +58,10 @@ import factory_config
 import factory_forge
 import factory_gate
 import factory_hosts
-import factory_ledger as ledger
+import factory_jobs as jobs
 import factory_route
 
-TOOL = ledger.TOOL
+TOOL = jobs.TOOL
 RESUME = "H6"
 ARROW = "→"
 JOB_NUMBER = re.compile(r"^(\d+)")
@@ -69,7 +71,7 @@ PORT_OFFSETS = {"builder": 0, "reviewer-ux": 1, "reviewer-ui": 2}
 STEP_AGENTS = {"intake": "intake", "spec": "spec-writer", "build": "builder",
                "approve": "approver"}
 # The stages that end the job's run: DONE <stage>.
-FINISHED = ledger.TERMINAL + ledger.WAITING
+FINISHED = jobs.TERMINAL + jobs.WAITING
 JOB_FILES = ("issue.md", "intake.md", "spec.md", "build.md")
 RESUMING = ("A previous builder may have stopped partway through round {n}: read build.md "
             "and the commit log, then finish the round.")
@@ -98,7 +100,7 @@ def default_gate(hosts_dir, project_root, env):
         try:
             verdict, _, record, reasons, flaky = factory_gate.gate(
                 jobs_dir, job, config, hosts_dir, project_root, env)
-        except (factory_gate.GateError, ledger.UsageError, ledger.Refusal,
+        except (factory_gate.GateError, jobs.UsageError, jobs.Refusal,
                 factory_config.ConfigError, factory_hosts.HostError) as e:
             return 2, one_line(f"{factory_gate.TOOL}: {e}")
         except Exception as e:  # one line, never a stack trace
@@ -116,7 +118,7 @@ def default_router(jobs_dir, job, config):
 class NextAction:
     """One call of the operation. run() returns the lines to print."""
 
-    def __init__(self, jobs_dir, job_dir, config, forge, adapter, gate, router, hosts_dir,
+    def __init__(self, jobs_dir, job_dir, config, forge, adapter, gate, router, merge, hosts_dir,
                  project_root, env, err):
         self.jobs_dir = Path(jobs_dir)
         self.job_dir = Path(job_dir)
@@ -126,6 +128,7 @@ class NextAction:
         self.adapter = adapter
         self.gate = gate
         self.router = router
+        self.merge = merge
         self.hosts_dir = hosts_dir
         self.project_root = Path(project_root)
         self.env = env
@@ -138,10 +141,10 @@ class NextAction:
         self.retried = []
 
     def refuse(self, message):
-        raise ledger.Refusal(one_line(f"{self.id}: {message}"))
+        raise jobs.Refusal(one_line(f"{self.id}: {message}"))
 
     def load(self):
-        self.record = ledger.read_record(self.job_dir)
+        self.record = jobs.read_record(self.job_dir)
         return self.record
 
     @property
@@ -149,31 +152,31 @@ class NextAction:
         return self.record.get("stage")
 
     def round(self):
-        current = ledger.round_number(self.record)
+        current = jobs.round_number(self.record)
         if current is None:
             self.refuse(f"the record has no round number "
                         f"(found {json.dumps(self.record.get('round'))})")
         return current
 
     def routed(self):
-        return ledger.routed_names(self.record)
+        return jobs.routed_names(self.record)
 
     def run(self, name, limit):
         try:
-            with ledger.job_lock(self.job_dir):
-                record = ledger.read_record(self.job_dir)
+            with jobs.job_lock(self.job_dir):
+                record = jobs.read_record(self.job_dir)
                 state = next_of(record)
                 if name is None:
                     state["running"], state["live"] = [], []
                 else:
                     state["running"] = [n for n in state["running"] if n != name]
-                ledger.save_record(self.job_dir, record)
+                jobs.save_record(self.job_dir, record)
             self.load()
             if name is None:
                 self.start()
             else:
                 self.returned(name, limit)
-        except (ledger.Refusal, ledger.UsageError, factory_forge.ForgeError) as e:
+        except (jobs.Refusal, jobs.UsageError, factory_forge.ForgeError) as e:
             self.stop(str(e))
         except Exception as e:  # one line, never a stack trace
             self.stop(f"{self.id}: internal error: {type(e).__name__}: {e}")
@@ -187,12 +190,12 @@ class NextAction:
     def save(self):
         """FR-007: save the record synced, with the next bookkeeping, before printing."""
         try:
-            with ledger.job_lock(self.job_dir):
-                record = ledger.refresh(self.job_dir, ledger.read_record(self.job_dir))
+            with jobs.job_lock(self.job_dir):
+                record = jobs.refresh(self.job_dir, jobs.read_record(self.job_dir))
                 log = factory_hosts.run_log(self.adapter, self.project_root)
-                rows = ledger.agent_runs(self.job_dir, record, self.adapter, log, self.config)
-                record["cost_usd"] = ledger.runs_cost(log, rows)
-                record["machine_seconds"], record["machine_phases"] = ledger.machine_time(
+                rows = jobs.agent_runs(self.job_dir, record, self.adapter, log, self.config)
+                record["cost_usd"] = jobs.runs_cost(log, rows)
+                record["machine_seconds"], record["machine_phases"] = jobs.machine_time(
                     self.job_dir, rows)
                 state = next_of(record)
                 for name in self.spawned + self.resumed:
@@ -204,8 +207,8 @@ class NextAction:
                 for name in self.retried:
                     if name not in state["resumed"]:
                         state["resumed"].append(name)
-                ledger.save_record(self.job_dir, record)
-        except (ledger.Refusal, factory_hosts.HostError) as e:
+                jobs.save_record(self.job_dir, record)
+        except (jobs.Refusal, factory_hosts.HostError) as e:
             self.stop(f"the sync failed: {e}")
         except Exception as e:  # one line, never a stack trace
             self.stop(f"the sync failed: internal error: {type(e).__name__}: {e}")
@@ -215,8 +218,8 @@ class NextAction:
     def move(self, to, what=None):
         """One locked Ledger move, then one MOVED line; its warnings go to stderr."""
         before = self.stage
-        _, failed, warning = ledger.make_move(self.job_dir, to, self.config, self.forge,
-                                              self.project_root)
+        _, failed, warning = jobs.make_move(self.job_dir, to, self.config, self.forge,
+                                            self.project_root)
         self.load()
         if what is None:
             what = f"{before} {ARROW} {to}"
@@ -254,7 +257,7 @@ class NextAction:
         values = []
         for key in ("base", "step"):
             value = ports.get(key) if isinstance(ports, dict) else None
-            if not ledger.is_int(value):
+            if not jobs.is_int(value):
                 self.refuse(f"configuration ports.{key} must be an integer, "
                             f"found {json.dumps(value)}")
             values.append(value)
@@ -265,7 +268,7 @@ class NextAction:
 
     def newest_feedback(self):
         """The newest feedback-<k>.md's name, or None."""
-        numbers = [int(m.group(1)) for m in map(ledger.FEEDBACK_FILE.match, self.file_names())
+        numbers = [int(m.group(1)) for m in map(jobs.FEEDBACK_FILE.match, self.file_names())
                    if m]
         return f"feedback-{max(numbers)}.md" if numbers else None
 
@@ -312,24 +315,24 @@ class NextAction:
         """The Approver's files: (paths relative to the job folder, whether feedback exists)."""
         names = [name for name in JOB_FILES if (self.job_dir / name).is_file()]
         feedback = sorted((int(m.group(1)), m.group(0))
-                          for m in map(ledger.FEEDBACK_FILE.match, self.file_names()) if m)
+                          for m in map(jobs.FEEDBACK_FILE.match, self.file_names()) if m)
         names += [name for _, name in feedback]
         decisions = sorted((int(m.group(1)), m.group(0))
-                           for m in map(ledger.DECISION_FILE.match, self.file_names()) if m)
+                           for m in map(jobs.DECISION_FILE.match, self.file_names()) if m)
         names += [name for _, name in decisions]
         rounds = sorted((int(name.split("-", 1)[1]), name) for name in self.file_names()
-                        if ledger.ROUND_FOLDER.match(name) and (self.job_dir / name).is_dir())
+                        if jobs.ROUND_FOLDER.match(name) and (self.job_dir / name).is_dir())
         for _, folder in rounds:
             if (self.job_dir / folder / "checks.md").is_file():
                 names.append(f"{folder}/checks.md")
             names += [f"{folder}/{path.name}"
                       for path in sorted((self.job_dir / folder).iterdir(), key=lambda p: p.name)
-                      if ledger.REVIEW_FILE.match(path.name) and path.is_file()]
+                      if jobs.REVIEW_FILE.match(path.name) and path.is_file()]
         return names, bool(feedback)
 
     def approver_prompt(self):
         pr = self.record.get("pr")
-        if not ledger.is_int(pr):
+        if not jobs.is_int(pr):
             self.refuse(f"the record has no PR number (found {json.dumps(pr)}) for the Approver")
         names, feedback = self.job_files()
         prompt = (f"{self.header()} PR: #{pr}. Final round: {self.round()}. "
@@ -451,14 +454,14 @@ class NextAction:
         root, number = self.project_root, self.record.get("issue")
         author = self.forge.issue(root, number)["author"]
         comments = self.forge.issue_comments(root, number)
-        return ledger.author_replied(self.record, comments, author, self.forge.operator(root))
+        return jobs.author_replied(self.record, comments, author, self.forge.operator(root))
 
     def step_agents(self):
         """The names of the current step's agents: name -> (agent type, reviewer or None)."""
         stage = self.stage
         if stage in STEP_AGENTS:
             return {self.name_of(STEP_AGENTS[stage]): (STEP_AGENTS[stage], None)}
-        if stage == "review" and ledger.round_number(self.record) is not None:
+        if stage == "review" and jobs.round_number(self.record) is not None:
             return {self.name_of(None, r): (None, r) for r in self.routed()}
         return {}
 
@@ -482,17 +485,17 @@ class NextAction:
              "builder": self.builder_returned, "approver": self.approver_returned}[agent]()
 
     def intake_returned(self):
-        text = ledger.read_text(self.job_dir / "intake.md")
+        text = jobs.read_text(self.job_dir / "intake.md")
         if text is None:
             self.missing_file("intake", "intake.md")
             return
-        decision = ledger.header(text).get("DECISION")
+        decision = jobs.header(text).get("DECISION")
         if decision == "ACCEPT":
             try:
                 self.router(self.jobs_dir, self.id, self.config)
-            except (factory_route.RouteError, ledger.Refusal, ledger.UsageError,
+            except (factory_route.RouteError, jobs.Refusal, jobs.UsageError,
                     factory_config.ConfigError) as e:
-                raise ledger.Refusal(one_line(str(e))) from None
+                raise jobs.Refusal(one_line(str(e))) from None
             self.load()
             reviewers = ", ".join(self.routed())
             self.move("spec", f"intake ACCEPT {ARROW} spec (reviewers: {reviewers})")
@@ -516,13 +519,13 @@ class NextAction:
 
     def builder_returned(self):
         current = self.round()
-        text = ledger.read_text(self.job_dir / "build.md")
-        line = ledger.first_line(text) if text is not None else None
+        text = jobs.read_text(self.job_dir / "build.md")
+        line = jobs.first_line(text) if text is not None else None
         name = self.name_of("builder")
         if line == f"STATUS: READY (round {current})":
             try:
                 self.move("gate")
-            except ledger.Refusal as e:
+            except jobs.Refusal as e:
                 reason = one_line(str(e))
                 command = self.ledger_command("move", self.id, "gate")
                 self.retry("builder", None, f"{command} refused: {reason}. Fix it, then reply.",
@@ -559,25 +562,25 @@ class NextAction:
         self.decide_reviews()
 
     def approver_returned(self):
-        text = ledger.read_text(self.job_dir / ledger.DECISION)
+        text = jobs.read_text(self.job_dir / jobs.DECISION)
         if text is None:
-            self.missing_file("approver", ledger.DECISION)
+            self.missing_file("approver", jobs.DECISION)
             return
-        line = ledger.first_line(text)
-        if line == ledger.APPROVE:
+        line = jobs.first_line(text)
+        if line == jobs.APPROVE:
             self.run_merge()
-        elif line == ledger.ESCALATE:
+        elif line == jobs.ESCALATE:
             self.move("needs-human")
             self.done()
         else:
             found = f"'{line}'" if line else "empty"
-            self.refuse(f"{ledger.DECISION}'s first line is {found}; it needs "
-                        f"{ledger.APPROVE} or {ledger.ESCALATE}")
+            self.refuse(f"{jobs.DECISION}'s first line is {found}; it needs "
+                        f"{jobs.APPROVE} or {jobs.ESCALATE}")
 
     def last_round(self):
         """002 FR-005: round >= round_limit. An invalid limit is left to the move to refuse."""
         limit = self.record.get("round_limit")
-        return not ledger.is_int(limit) or self.round() >= limit
+        return not jobs.is_int(limit) or self.round() >= limit
 
     def back_to_build(self):
         """A failed round: the next round and the builder, or needs-human in the last round."""
@@ -603,7 +606,7 @@ class NextAction:
     def decide_reviews(self):
         """US2.5: any CHANGES goes back to build; otherwise approve, which checks every review."""
         folder = self.job_dir / f"round-{self.round()}"
-        if any(ledger.review_state(folder / f"review-{r}.md") == "CHANGES"
+        if any(jobs.review_state(folder / f"review-{r}.md") == "CHANGES"
                for r in self.routed()):
             self.back_to_build()
         else:
@@ -612,34 +615,34 @@ class NextAction:
 
     def run_merge(self):
         """007: the merge, its lines relayed as MOVED lines, then the stage it reached."""
-        _, line, warnings = ledger.merge(self.jobs_dir, self.id, self.config, self.forge,
-                                         self.hosts_dir, self.project_root, self.env)
+        _, line, warnings = self.merge(self.jobs_dir, self.id, self.config, self.forge,
+                                       self.hosts_dir, self.project_root, self.env)
         self.load()
         for text in [line] + list(warnings):
             self.moved.append(self.moved_line(text.removeprefix(f"{self.id}: ")))
         self.done()
 
 
-def next_action(jobs_dir, job, name, limit, config, forge, adapter, gate, router, hosts_dir,
-                err, project_root=None, env=None):
+def next_action(jobs_dir, job, name, limit, config, forge, adapter, gate, router, merge,
+                hosts_dir, err, project_root=None, env=None):
     """The lines to print for one call. Raise UsageError for an unknown job."""
     jobs_dir = Path(jobs_dir)
     project_root = jobs_dir.parent.parent if project_root is None else Path(project_root)
     env = os.environ if env is None else env
-    job_dir = ledger.find_job(jobs_dir, job)
-    step = NextAction(jobs_dir, job_dir, config, forge, adapter, gate, router, hosts_dir,
+    job_dir = jobs.find_job(jobs_dir, job)
+    step = NextAction(jobs_dir, job_dir, config, forge, adapter, gate, router, merge, hosts_dir,
                       project_root, env, err)
     return step.run(name, limit)
 
 
 def run_next(jobs_dir, job, name, limit, shipped_path, local_path, hosts_dir, forge, adapter,
-             gate, router, out, err):
+             gate, router, merge, out, err):
     """The next command: exit 0 with actions printed, 1 no configuration or adapter, 2 usage."""
     jobs_dir = Path(jobs_dir)
     project_root = jobs_dir.parent.parent
     hosts_dir = factory_config.HOSTS_DIR if hosts_dir is None else hosts_dir
     try:
-        ledger.find_job(jobs_dir, job)
+        jobs.find_job(jobs_dir, job)
         config = factory_config.load(TOOL, shipped_path, local_path,
                                      factory_config.HostRegistry(hosts_dir))
         if adapter is None:
@@ -648,11 +651,11 @@ def run_next(jobs_dir, job, name, limit, shipped_path, local_path, hosts_dir, fo
         gate = default_gate(hosts_dir, project_root, os.environ) if gate is None else gate
         router = default_router if router is None else router
         lines = next_action(jobs_dir, job, name, limit, config, forge, adapter, gate, router,
-                            hosts_dir, err, project_root)
-    except ledger.UsageError as e:
+                            merge, hosts_dir, err, project_root)
+    except jobs.UsageError as e:
         print(one_line(f"{TOOL}: {e}"), file=err)
         return 2
-    except (ledger.Refusal, factory_config.ConfigError, factory_hosts.HostError) as e:
+    except (jobs.Refusal, factory_config.ConfigError, factory_hosts.HostError) as e:
         message = str(e)
         if not message.startswith(f"{TOOL}: "):
             message = f"{TOOL}: {message}"

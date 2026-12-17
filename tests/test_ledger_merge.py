@@ -25,6 +25,7 @@ sys.path.insert(0, str(BIN_DIR))
 
 import factory_forge
 import factory_gate
+import factory_jobs
 import factory_ledger
 from tests import test_ledger
 from tests.repo_template import from_template, no_maintenance
@@ -198,7 +199,7 @@ class MergeTest(unittest.TestCase):
 
     def job_files(self):
         return sorted(p.relative_to(self.job_dir).as_posix() for p in self.job_dir.rglob("*")
-                      if p.name not in (factory_ledger.LOCK, factory_ledger.EVENTS))
+                      if p.name not in (factory_jobs.LOCK, factory_jobs.EVENTS))
 
     def section(self, text, heading):
         lines = text.split("\n")
@@ -228,7 +229,7 @@ class MergeTest(unittest.TestCase):
         """SC-001: merge_pr's head is merge-checks.md's COMMIT and origin's branch."""
         self.assertEqual(len(self.forge.merges), 1)
         number, method, head, remote = self.forge.merges[0]
-        commit = factory_ledger.header(self.text("round-1/merge-checks.md"))["COMMIT"]
+        commit = factory_jobs.header(self.text("round-1/merge-checks.md"))["COMMIT"]
         self.assertEqual((number, method, head, remote), (PR, "merge", commit, commit))
         return head
 
@@ -251,7 +252,7 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(self.forge.writes[-3:], [
             ("mark_ready", PR, None),
             ("comment", PR, f"{factory_forge.MARKER}\n### Factory: needs a human\n\n"
-                            f"{factory_ledger.decision_body(decision)}"),
+                            f"{factory_jobs.decision_body(decision)}"),
             ("add_label", ISSUE, "factory:needs-human"),
         ])
         self.assertTrue(self.workspace.is_dir())
@@ -353,8 +354,8 @@ class MergeTest(unittest.TestCase):
         self.assertIn("CONFLICT", decision)
         self.assertIn("notes.txt", self.section(decision, "## Why"))
         self.assertEqual(self.head(), head)
-        code, _ = factory_ledger.git(self.workspace, "rev-parse", "-q", "--verify",
-                                     "MERGE_HEAD", check=False)
+        code, _ = factory_jobs.git(self.workspace, "rev-parse", "-q", "--verify",
+                                   "MERGE_HEAD", check=False)
         self.assertNotEqual(code, 0)
         self.assertEqual(git(self.workspace, "status", "--porcelain"), "")
         self.assertEqual(self.forge.merges, [])

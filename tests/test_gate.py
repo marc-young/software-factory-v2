@@ -31,7 +31,7 @@ sys.path.insert(0, str(BIN_DIR))
 import factory_changelog
 import factory_config
 import factory_gate
-import factory_ledger
+import factory_jobs
 import factory_nudge
 from tests.repo_template import from_template, no_maintenance, stage_index
 from tests.test_ledger_create import CONFIG, HOST, git
@@ -250,7 +250,7 @@ class GateTest(GateFixture):
         self.assertEqual(summary[1], "- Protected paths changed: none.")
         self.assertIn(head[:7], summary[2])
         self.assertNotIn("\r", text)
-        self.assertEqual(factory_ledger.gate_verdict(self.job_dir, 1), "PASS")
+        self.assertEqual(factory_jobs.gate_verdict(self.job_dir, 1), "PASS")
         self.assertIn(JOB, self.log_text())
         self.assert_clean(before)
 
@@ -274,7 +274,7 @@ class GateTest(GateFixture):
         self.assertNotIn("line 20\n", text)
         self.assertEqual(self.log_text().split("\n")[:-1],
                          [f"line {i}" for i in range(1, 101)])
-        self.assertEqual(factory_ledger.gate_verdict(self.job_dir, 1), "FAIL")
+        self.assertEqual(factory_jobs.gate_verdict(self.job_dir, 1), "FAIL")
         self.assert_clean(before)
 
     # ---- US1.3: the branch's own checks script is never run -----------------
@@ -621,7 +621,7 @@ class GateTest(GateFixture):
         self.commit(write={"src/app.txt": "feature\n"})
         before = (self.job_dir / "job.json").read_bytes()
         config = dict(CONFIG, protected_paths=[], gate_checks_mode="fast")
-        with mock.patch.object(factory_ledger, "git", side_effect=AssertionError("git ran")):
+        with mock.patch.object(factory_jobs, "git", side_effect=AssertionError("git ran")):
             with self.assertRaisesRegex(factory_gate.GateError, "gate_checks_mode"):
                 factory_gate.gate(self.jobs, JOB, config, self.hosts, self.main, os.environ)
         self.assertFalse(marker.exists())
@@ -757,10 +757,10 @@ class GateTest(GateFixture):
         self.set_checks("#!/bin/sh\nexit 1\n")
         head = self.commit(write={"src/app.txt": "feature\n"})
         self.assertEqual(self.run_gate()[0], 1)
-        fields = factory_ledger.header(self.record_text())
+        fields = factory_jobs.header(self.record_text())
         self.assertEqual((fields["GATE"], fields["COMMIT"]), ("FAIL", head))
-        job, record, failed, warning = factory_ledger.move(self.jobs, JOB, "build", CONFIG,
-                                                           None, project_root=self.main)
+        job, record, failed, warning = factory_jobs.move(self.jobs, JOB, "build", CONFIG,
+                                                         None, project_root=self.main)
         self.assertEqual((job, record["stage"], record["round"], failed, warning),
                          (JOB, "build", 2, None, None))
 
@@ -1004,9 +1004,9 @@ class GateTest(GateFixture):
         self.assertIn("exit 1 after", summary[0])
         self.assertEqual(summary[-1], f"- Flaky tests: tests.b, tests.a (passed after "
                                       f"{attempts} rerun {word}).")
-        fields = factory_ledger.header(text)
+        fields = factory_jobs.header(text)
         self.assertEqual((fields["GATE"], fields["COMMIT"]), ("PASS", head))
-        self.assertEqual(factory_ledger.gate_verdict(self.job_dir, 1), "PASS")
+        self.assertEqual(factory_jobs.gate_verdict(self.job_dir, 1), "PASS")
         self.assert_clean(before)
 
     def test_us5_4_flaky_pass_on_the_first_rerun(self):
@@ -1026,10 +1026,10 @@ class GateTest(GateFixture):
         self.assertIn("checks exited 1", out)
         text = self.record_text()
         self.assertEqual(text.split("\n")[2], "")
-        self.assertNotIn("FLAKY", factory_ledger.header(text))
+        self.assertNotIn("FLAKY", factory_jobs.header(text))
         self.assertNotIn("FLAKY:", text)
         self.assertNotIn("Flaky tests", text)
-        self.assertEqual(factory_ledger.gate_verdict(self.job_dir, 1), "FAIL")
+        self.assertEqual(factory_jobs.gate_verdict(self.job_dir, 1), "FAIL")
         self.assert_clean(before)
 
     def test_us5_6_reruns_section_and_log(self):
@@ -1229,7 +1229,7 @@ class GateTest(GateFixture):
         for argv in ([JOB], [JOB, "--again"]):
             with self.subTest(unvalidated=True, argv=argv):
                 with mock.patch.object(factory_config, "load", return_value=config), \
-                        mock.patch.object(factory_ledger, "find_job",
+                        mock.patch.object(factory_jobs, "find_job",
                                           side_effect=AssertionError("job read")):
                     self.assert_nudge_refused("gate_checks_mode", argv=argv)
                 self.assertFalse(marker.exists())

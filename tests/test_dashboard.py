@@ -30,7 +30,7 @@ BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
 import factory_health
-import factory_ledger
+import factory_jobs
 
 PAGE = ROOT / "factory" / "dashboard.html"
 FIXTURE_JOBS = ROOT / "tests" / "fixtures" / "dashboard" / "jobs"
@@ -553,7 +553,7 @@ class DashboardTest(unittest.TestCase):
         columns = self.columns()
         self.assertEqual([(c["name"], c["stages"]) for c in columns], COLUMNS)
         stages = [s for c in columns for s in c["stages"]]
-        self.assertEqual(sorted(stages), sorted(factory_ledger.STAGES))
+        self.assertEqual(sorted(stages), sorted(factory_jobs.STAGES))
         for column in columns:
             self.assertIsInstance(column["worker"], str)
             self.assertTrue(column["worker"].strip(), column["name"])
@@ -571,8 +571,8 @@ class DashboardTest(unittest.TestCase):
     def test_fixtures_cover_every_stage_and_the_odd_cases(self):
         records = fixture_records()
         stages = {r.get("stage") for r in records.values()}
-        self.assertLessEqual(set(factory_ledger.STAGES), stages)
-        self.assertTrue(stages - set(factory_ledger.STAGES), "no unknown-stage job")
+        self.assertLessEqual(set(factory_jobs.STAGES), stages)
+        self.assertTrue(stages - set(factory_jobs.STAGES), "no unknown-stage job")
         self.assertTrue(any("<" in r.get("title", "") for r in records.values()))
         self.assertTrue(any(r.get("stage") == "needs-human" and r.get("pr")
                             for r in records.values()))
@@ -600,7 +600,7 @@ class DashboardTest(unittest.TestCase):
                 if not path.is_file():
                     states[name] = "pending"
                 else:
-                    states[name] = factory_ledger.review_state(path)
+                    states[name] = factory_jobs.review_state(path)
             self.assertEqual(states, record["reviews"])
             self.assertIn("pending", states.values())
             self.assertIn("invalid", states.values())

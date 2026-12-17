@@ -29,7 +29,7 @@ sys.path.insert(0, str(BIN_DIR))
 import factory_diagnosis
 import factory_forge
 import factory_health
-import factory_ledger
+import factory_jobs
 from tests.repo_template import from_template, no_maintenance
 
 HOST = "fake-host"
@@ -250,7 +250,7 @@ class ProposeTest(DiagnosisTestCase):
         self.ok("propose", path)
         body = self.runner.creates()[0][2]
         issue = {"number": 9, "title": TITLE, "author": "a", "url": URL, "body": body}
-        text = factory_ledger.snapshot(issue, [], "operator")
+        text = factory_jobs.snapshot(issue, [], "operator")
         fix = factory_health.Fix("009-fix", None, "t", factory_health.body_lines(text))
         self.assertIs(factory_health.fix_for([fix], WHO, KIND), fix)
 

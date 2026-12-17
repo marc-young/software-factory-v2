@@ -23,7 +23,7 @@ sys.path.insert(0, str(BIN_DIR))
 import factory_config
 import factory_contract
 import factory_hosts
-import factory_ledger
+import factory_jobs
 import factory_render
 
 DEFINITION = factory_render.DEFINITIONS_DIR / "builder.md"
@@ -80,7 +80,7 @@ class BuilderTest(unittest.TestCase):
             "Your code changes in the workspace are the only other edits allowed.",
             "Your one reply line is exactly the first line of `build.md`.",
         )
-        self.assertIn("`<job folder>/" + factory_ledger.REQUIRED_FILES["builder"] + "`",
+        self.assertIn("`<job folder>/" + factory_jobs.REQUIRED_FILES["builder"] + "`",
                       self.text)
 
     def test_step_text_gives_round_and_port(self):
@@ -236,7 +236,7 @@ class BuilderTest(unittest.TestCase):
             "Keep the Log's entries from earlier rounds",
         )
         line = re.search(r"`(STATUS: READY \(round <N>\))`", self.text).group(1)
-        self.assertRegex(line.replace("<N>", "3"), factory_ledger.READY_LINE)
+        self.assertRegex(line.replace("<N>", "3"), factory_jobs.READY_LINE)
 
     def test_fr001_report_template_order(self):
         self.assert_in_order(

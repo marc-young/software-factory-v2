@@ -27,6 +27,7 @@ BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
 import factory_gate
+import factory_jobs
 import factory_ledger
 import factory_next
 import factory_route
@@ -101,8 +102,8 @@ class FakeGate:
     def __call__(self, jobs_dir, job, config):
         self.calls.append(job)
         if self.code in (0, 1):
-            job_dir = factory_ledger.find_job(jobs_dir, job)
-            current = factory_ledger.read_record(job_dir)["round"]
+            job_dir = factory_jobs.find_job(jobs_dir, job)
+            current = factory_jobs.read_record(job_dir)["round"]
             verdict = "PASS" if self.code == 0 else "FAIL"
             head = git(self.workspace, "rev-parse", "HEAD")
             (job_dir / f"round-{current}" / "checks.md").write_bytes(
@@ -122,7 +123,7 @@ class FakeRouter:
         self.calls.append(job)
         if self.error:
             raise factory_route.RouteError(self.error)
-        factory_ledger.record_routing(jobs_dir, job, self.routed)
+        factory_jobs.record_routing(jobs_dir, job, self.routed)
 
 
 class NextTest(unittest.TestCase):
@@ -187,7 +188,7 @@ class NextTest(unittest.TestCase):
         record.update(fields)
         for key in [k for k, v in record.items() if v is None and k != "ended_at"]:
             del record[key]
-        if factory_ledger.round_number(record):
+        if factory_jobs.round_number(record):
             (self.job_dir / f"round-{record['round']}").mkdir(exist_ok=True)
         (self.job_dir / "job.json").write_text(json.dumps(record, indent=2) + "\n",
                                                encoding="utf-8", newline="\n")
@@ -544,7 +545,7 @@ class NextTest(unittest.TestCase):
                  "messages": [{"role": "prompt", "text": f"{tie} Review round 1."},
                               {"role": "agent", "time": "2026-12-01T00:11:00.750Z",
                                "usage": {}, "tool_calls": [{"id": "c1", "class": "read"}]}]}
-        with mock.patch.object(factory_ledger, "utc_now", return_value="2026-12-01T00:12:00Z"):
+        with mock.patch.object(factory_jobs, "utc_now", return_value="2026-12-01T00:12:00Z"):
             lines = self.run_next(names[0], adapter=FakeAdapter(("H6", "H8"), [other]))
         self.assertEqual(lines, ["WAIT"])
         snapshot = self.record()["running_agents"]
@@ -1054,7 +1055,7 @@ class NextTest(unittest.TestCase):
     def test_a_job_merged_by_the_queue_is_done(self):
         self.write_record("review", pr=PR)
         self.forge.merged = True
-        factory_ledger.move(self.jobs, JOB, "merged", CONFIG, self.forge)
+        factory_jobs.move(self.jobs, JOB, "merged", CONFIG, self.forge)
         self.assertEqual(self.run_next(), ["DONE merged"])
 
     def test_the_approver_file_list_order(self):

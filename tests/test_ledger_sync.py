@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
+import factory_jobs
 import factory_ledger
 
 JOB = "004-dark-mode"
@@ -352,7 +353,7 @@ class SyncTest(unittest.TestCase):
         before = self.record_bytes()
         results = []
         thread = threading.Thread(target=lambda: results.append(self.run_main("sync", JOB)))
-        with factory_ledger.job_lock(folder):
+        with factory_jobs.job_lock(folder):
             thread.start()
             time.sleep(0.5)
             self.assertTrue(thread.is_alive())

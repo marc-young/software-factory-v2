@@ -5,6 +5,12 @@ Changes that installed projects must act on, newest first. Head each entry
 and ignore lines, which the updater makes) and `### Manual steps` (anything
 else). The updater reads the entries newer than a project's pin.
 
+## #219: The Ledger's job core moves to factory_jobs.py
+
+### Applied steps
+- allow `Bash(python3 -B factory/bin/factory_jobs.py:*)`
+- allow `Bash(python -B factory/bin/factory_jobs.py:*)`
+
 ## #198: Browser tool: a builder lens, one scope per eval, and focus and press
 
 ### Manual steps

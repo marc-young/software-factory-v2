@@ -25,7 +25,7 @@ sys.path.insert(0, str(BIN_DIR))
 
 import factory_forge
 import factory_health
-import factory_ledger
+import factory_jobs
 from tests.repo_template import no_maintenance
 
 HOST = "fake-host"
@@ -151,7 +151,7 @@ class HealthTest(unittest.TestCase):
             comment_list = [{"author": "author", "body": text, "created_at": t(1)}
                             for text in comments]
             (folder / "issue.md").write_text(
-                factory_ledger.snapshot(issue, comment_list, "operator"), encoding="utf-8")
+                factory_jobs.snapshot(issue, comment_list, "operator"), encoding="utf-8")
         for name, text in (files or {}).items():
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             (folder / name).write_text(text, encoding="utf-8")

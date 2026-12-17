@@ -25,7 +25,7 @@ sys.path.insert(0, str(BIN_DIR))
 import factory_changelog
 import factory_config
 import factory_gate
-import factory_ledger
+import factory_jobs
 import factory_update
 from tests.repo_template import from_template
 from tests.test_gate import HOST_FOLDER, JOB, PERMISSIONS, GateFixture
@@ -139,13 +139,13 @@ class GateUpdateTest(GateFixture):
     def recorded_git(self):
         """Patch the Ledger's git to record each call's arguments; return the list."""
         calls = []
-        real = factory_ledger.git
+        real = factory_jobs.git
 
         def recording(workspace, *args, **kwargs):
             calls.append(args)
             return real(workspace, *args, **kwargs)
 
-        patcher = mock.patch.object(factory_ledger, "git", recording)
+        patcher = mock.patch.object(factory_jobs, "git", recording)
         patcher.start()
         self.addCleanup(patcher.stop)
         return calls
@@ -378,14 +378,14 @@ class GateUpdateTest(GateFixture):
     def test_us6_4_a_git_that_cannot_start_gets_no_allowance(self):
         self.make_upstream()
         self.update_branch(self.settings(["Old(a)", "Old(b)", "New(x)"]))
-        real = factory_ledger.git
+        real = factory_jobs.git
 
         def broken(workspace, *args, **kwargs):
             if args[0] == "fetch":
-                raise factory_ledger.Refusal("cannot run git: gone")
+                raise factory_jobs.Refusal("cannot run git: gone")
             return real(workspace, *args, **kwargs)
 
-        with mock.patch.object(factory_ledger, "git", broken):
+        with mock.patch.object(factory_jobs, "git", broken):
             self.assert_no_allowance("cannot run git: gone")
 
     # US6.5

@@ -27,6 +27,7 @@ sys.path.insert(0, str(BIN_DIR))
 
 import factory_config
 import factory_gate
+import factory_jobs
 import factory_ledger
 
 JOB = "001-a"
@@ -204,7 +205,7 @@ class MetricsTest(unittest.TestCase):
     def test_us1_5_a_hanging_script_and_its_children_are_killed(self):
         self.make_job()
         self.script(f"(sleep 3; echo late > {sh_quote(self.marker.as_posix())}) &\nsleep 30\n")
-        with mock.patch.object(factory_ledger, "METRICS_TIMEOUT_SECONDS", 1):
+        with mock.patch.object(factory_jobs, "METRICS_TIMEOUT_SECONDS", 1):
             start = time.monotonic()
             record = self.sync()
             took = time.monotonic() - start
@@ -343,13 +344,13 @@ class MetricsTest(unittest.TestCase):
         self.make_job()
         self.script("exit 0\n")
         with mock.patch.object(factory_config, "find_shell", return_value="bash"), \
-                mock.patch.object(factory_ledger.subprocess, "Popen",
+                mock.patch.object(factory_jobs.subprocess, "Popen",
                                   side_effect=OSError(13, "denied")):
             record = self.sync()
         self.assertEqual(record["metrics_error"], "metrics.sh: cannot start: denied")
 
     def test_the_metrics_runner_does_not_import_the_gate(self):
-        source = inspect.getsource(factory_ledger.run_metrics_script)
+        source = inspect.getsource(factory_jobs.run_metrics_script)
         found = []
         for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.Import):
@@ -362,7 +363,7 @@ class MetricsTest(unittest.TestCase):
     def test_an_exception_while_validating_never_fails_the_sync(self):
         self.make_job()
         self.printing(VALID)
-        with mock.patch.object(factory_ledger, "metrics_groups",
+        with mock.patch.object(factory_jobs, "metrics_groups",
                                side_effect=RuntimeError("odd")):
             record = self.sync()
         self.assertEqual(record["metrics_error"], "metrics.sh: RuntimeError: odd")
@@ -385,7 +386,7 @@ class MetricsTest(unittest.TestCase):
     def test_fr_002_the_script_runs_before_the_job_lock_is_taken(self):
         self.make_job()
         events = []
-        real_lock = factory_ledger.job_lock
+        real_lock = factory_jobs.job_lock
 
         def lock(job_dir):
             events.append("lock")
@@ -395,8 +396,8 @@ class MetricsTest(unittest.TestCase):
             events.append("script")
             return None, None
 
-        with mock.patch.object(factory_ledger, "project_metrics", side_effect=metrics), \
-                mock.patch.object(factory_ledger, "job_lock", side_effect=lock):
+        with mock.patch.object(factory_jobs, "project_metrics", side_effect=metrics), \
+                mock.patch.object(factory_jobs, "job_lock", side_effect=lock):
             self.sync()
         self.assertEqual(events, ["script", "lock"])
 
@@ -419,7 +420,7 @@ class DecisionRecordTest(unittest.TestCase):
             self.assertIn(phrase, text)
 
     def test_the_ledger_docstring_warns_about_the_job_folder(self):
-        text = " ".join(factory_ledger.__doc__.split())
+        text = " ".join(factory_jobs.__doc__.split())
         self.assertIn("factory/metrics.sh", text)
         self.assertIn("written by agents", text)
         self.assertIn("never execute, source or evaluate them", text)

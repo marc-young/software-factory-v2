@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
+import factory_jobs
 import factory_ledger
 
 TOTAL = "(API-equivalent cost, factory agents only)"
@@ -124,7 +125,7 @@ class SummaryTest(unittest.TestCase):
     def test_refresh_is_for_display_only(self):
         self.make_job("001-alpha", 10, intake={"decision": "NEEDS-INFO"},
                       files={"intake.md": "DECISION: ACCEPT\nRISK: low\n"})
-        rows = factory_ledger.summary(self.jobs, [])
+        rows = factory_jobs.summary(self.jobs, [])
         self.assertEqual([job_id for job_id, _ in rows], ["001-alpha"])
         self.assertEqual(rows[0][1]["intake"]["decision"], "ACCEPT")
         stored = json.loads((self.jobs / "001-alpha" / "job.json").read_bytes())
@@ -152,7 +153,7 @@ class SummaryTest(unittest.TestCase):
         self.make_job("001-alpha", 10, started_at=START, ended_at=None)
         self.make_job("002-beta", 20, started_at=START)
         now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
-        lines = factory_ledger.summary_lines(factory_ledger.summary(self.jobs, []), now)
+        lines = factory_jobs.summary_lines(factory_jobs.summary(self.jobs, []), now)
         self.assertEqual([line.split()[-1] for line in lines[1:3]], ["27:04:05", "27:04:05"])
 
     def test_bad_times_show_a_placeholder(self):

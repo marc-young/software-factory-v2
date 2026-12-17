@@ -28,6 +28,7 @@ BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
 import factory_forge
+import factory_jobs
 import factory_ledger
 from tests.repo_template import from_template, no_maintenance
 
@@ -237,9 +238,9 @@ class LedgerTest(unittest.TestCase):
         for current in ("intake", "needs-info", "spec", "build", "gate", "review", "approve",
                         "merging", "needs-human"):
             table[current].add("merged")
-        self.assertEqual(set(factory_ledger.STAGES), set(table))
-        for current in factory_ledger.STAGES:
-            for to in factory_ledger.STAGES + ("bogus",):
+        self.assertEqual(set(factory_jobs.STAGES), set(table))
+        for current in factory_jobs.STAGES:
+            for to in factory_jobs.STAGES + ("bogus",):
                 with self.subTest(current=current, to=to):
                     job = f"001-{current}-{to}"
                     self.make_job(current, job=job)
@@ -258,17 +259,17 @@ class LedgerTest(unittest.TestCase):
         self.assert_refused(["move", JOB, "spec"], "not a legal transition")
 
     def test_stage_sets(self):
-        self.assertEqual(factory_ledger.STAGES, (
+        self.assertEqual(factory_jobs.STAGES, (
             "intake", "needs-info", "spec", "build", "gate", "review", "approve",
             "merging", "needs-human", "merged", "rejected"))
-        self.assertEqual(set(factory_ledger.TERMINAL), {"merged", "rejected"})
-        self.assertEqual(set(factory_ledger.WAITING), {"needs-info", "needs-human"})
-        self.assertEqual(set(factory_ledger.RUNNING), {
+        self.assertEqual(set(factory_jobs.TERMINAL), {"merged", "rejected"})
+        self.assertEqual(set(factory_jobs.WAITING), {"needs-info", "needs-human"})
+        self.assertEqual(set(factory_jobs.RUNNING), {
             "intake", "spec", "build", "gate", "review", "approve", "merging"})
 
     def test_every_legal_move_has_an_evidence_check(self):
-        for current, targets in factory_ledger.LEGAL_MOVES.items():
-            for to in targets + ("merged",) * (current not in factory_ledger.TERMINAL):
+        for current, targets in factory_jobs.LEGAL_MOVES.items():
+            for to in targets + ("merged",) * (current not in factory_jobs.TERMINAL):
                 with self.subTest(current=current, to=to):
                     job = f"001-{current}-{to}"
                     self.make_job(current, job=job, workspace=str(self.dir / "none"))
@@ -982,7 +983,7 @@ class LedgerTest(unittest.TestCase):
         thread = threading.Thread(
             target=lambda: results.append(self.run_main("move", JOB, "needs-info"))
         )
-        with factory_ledger.job_lock(folder):
+        with factory_jobs.job_lock(folder):
             thread.start()
             time.sleep(0.5)
             self.assertTrue(thread.is_alive())
@@ -995,7 +996,7 @@ class LedgerTest(unittest.TestCase):
     def test_failed_save_leaves_the_old_record(self):
         folder = self.make_job("intake", files={"intake.md": "DECISION: NEEDS-INFO\n"})
         before = self.record_bytes()
-        with mock.patch.object(factory_ledger.os, "replace",
+        with mock.patch.object(factory_jobs.os, "replace",
                                side_effect=OSError(28, "No space left on device")):
             code, _, err = self.run_main("move", JOB, "needs-info")
         self.assertEqual(code, 1)
@@ -1152,7 +1153,7 @@ class LedgerTest(unittest.TestCase):
     def test_every_failed_write_is_named_and_the_cleanup_warning_stays_its_own_line(self):
         self.forge = FakeForge(fail={"comment", "remove_label"})
         self.intake_job("REJECT")
-        with mock.patch.object(factory_ledger, "cleanup", return_value="cleanup warning"):
+        with mock.patch.object(factory_jobs, "cleanup", return_value="cleanup warning"):
             code, out, err = self.run_main("move", JOB, "rejected")
         self.assertEqual((code, out), (0, f"{JOB}: rejected (round 1)\n"))
         lines = err.splitlines()
@@ -1302,7 +1303,7 @@ class DecisionRecordTest(unittest.TestCase):
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("post factory comments and set labels", agents)
         for phrase in ("forge writes after the save", "needs-human label", "intake-<k>.md"):
-            self.assertIn(phrase, factory_ledger.__doc__)
+            self.assertIn(phrase, factory_jobs.__doc__)
         for phrase in ("comment", "marker", "label", "ready for review"):
             self.assertIn(phrase, factory_forge.__doc__)
 

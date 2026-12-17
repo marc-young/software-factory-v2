@@ -86,7 +86,7 @@ import factory_config
 import factory_forge
 import factory_health
 import factory_hosts
-import factory_ledger
+import factory_jobs
 import factory_update
 
 TOOL = "factory_diagnosis"
@@ -746,7 +746,7 @@ def main(argv=None, root=None, shipped_path=None, local_path=None, hosts_dir=Non
             return propose(root, config, forge, path, out)
         return propose_upstream(root, config, forge, path, stdin, out)
     except (Refusal, factory_health.HealthError, factory_config.ConfigError,
-            factory_forge.ForgeError, factory_hosts.HostError, factory_ledger.Refusal) as e:
+            factory_forge.ForgeError, factory_hosts.HostError, factory_jobs.Refusal) as e:
         message = str(e)
         if not message.startswith(f"{TOOL}: "):
             message = f"{TOOL}: {message}"
