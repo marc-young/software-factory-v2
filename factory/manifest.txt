@@ -38,6 +38,7 @@ factory/bin/factory_gate.py
 factory/bin/factory_health.py
 factory/bin/factory_hosts.py
 factory/bin/factory_install.py
+factory/bin/factory_jobs.py
 factory/bin/factory_ledger.py
 factory/bin/factory_limits.py
 factory/bin/factory_next.py

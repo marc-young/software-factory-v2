@@ -73,6 +73,7 @@ run.
     `sys.modules` as `factory_ledger` first, so the Gate's own
     `import factory_ledger` finds this module and its exception classes
     instead of loading a second copy.
+    Superseded by ADR 0214.
 12. **The lock.** The job lock is held only during each move, never while
     the sync or the checks run: the lock can't be taken twice by the same
     process, and a checks run can take minutes.
