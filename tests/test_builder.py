@@ -25,6 +25,7 @@ import factory_contract
 import factory_hosts
 import factory_jobs
 import factory_render
+import factory_runs
 
 DEFINITION = factory_render.DEFINITIONS_DIR / "builder.md"
 UPDATE_TITLE = "Update the factory from software-factory"
@@ -80,7 +81,7 @@ class BuilderTest(unittest.TestCase):
             "Your code changes in the workspace are the only other edits allowed.",
             "Your one reply line is exactly the first line of `build.md`.",
         )
-        self.assertIn("`<job folder>/" + factory_jobs.REQUIRED_FILES["builder"] + "`",
+        self.assertIn("`<job folder>/" + factory_runs.REQUIRED_FILES["builder"] + "`",
                       self.text)
 
     def test_step_text_gives_round_and_port(self):

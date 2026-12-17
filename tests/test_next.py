@@ -31,6 +31,7 @@ import factory_jobs
 import factory_ledger
 import factory_next
 import factory_route
+import factory_runs
 from tests import test_ledger_create
 from tests.repo_template import from_template, no_maintenance
 from tests.test_ledger_create import HOST, git
@@ -545,7 +546,7 @@ class NextTest(unittest.TestCase):
                  "messages": [{"role": "prompt", "text": f"{tie} Review round 1."},
                               {"role": "agent", "time": "2026-12-01T00:11:00.750Z",
                                "usage": {}, "tool_calls": [{"id": "c1", "class": "read"}]}]}
-        with mock.patch.object(factory_jobs, "utc_now", return_value="2026-12-01T00:12:00Z"):
+        with mock.patch.object(factory_runs, "utc_now", return_value="2026-12-01T00:12:00Z"):
             lines = self.run_next(names[0], adapter=FakeAdapter(("H6", "H8"), [other]))
         self.assertEqual(lines, ["WAIT"])
         snapshot = self.record()["running_agents"]

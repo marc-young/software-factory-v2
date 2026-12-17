@@ -1,9 +1,13 @@
-"""Tests for the Ledger's layers: the job core sits below the Gate and next (ADR 0214).
+"""Tests for the Ledger's layers: the job core sits below the Gate and next (ADR 0214), and
+the agent-run layer sits between the core and the Ledger's command line (ADR 0215).
 
 The tests parse the source with ast and import none of the tools they check.
-factory_ledger.py and factory_jobs.py hold no import of factory_gate or
-factory_next inside a function or method, and factory_jobs.py imports neither
-anywhere.
+factory_ledger.py, factory_jobs.py and factory_runs.py hold no import of
+factory_gate or factory_next inside a function or method, and factory_jobs.py
+imports neither anywhere. factory_runs.py never imports factory_ledger,
+factory_gate, factory_next or factory_route, and no function, method or lambda
+in it imports any factory_* module. factory_jobs.py never imports
+factory_runs.
 """
 
 import sys
@@ -17,6 +21,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BIN_DIR = ROOT / "factory" / "bin"
 UPWARD = ("factory_gate", "factory_next")
+ABOVE_RUNS = ("factory_ledger", "factory_gate", "factory_next", "factory_route")
+RUNS_LAYER = ("factory_runs",)
+FACTORY_PREFIX = "factory_"
 
 
 def imported_modules(node):
@@ -28,8 +35,8 @@ def imported_modules(node):
     return []
 
 
-def upward_imports(source, in_functions_only):
-    """(line, module) for each import of an UPWARD module; only inside functions when asked."""
+def matching_imports(source, in_functions_only, matches):
+    """(line, module) for each import whose module matches; only inside functions when asked."""
     tree = ast.parse(source)
     if in_functions_only:
         scopes = [n for n in ast.walk(tree)
@@ -40,9 +47,19 @@ def upward_imports(source, in_functions_only):
     for scope in scopes:
         for node in ast.walk(scope):
             for module in imported_modules(node):
-                if module in UPWARD:
+                if matches(module):
                     found.add((node.lineno, module))
     return sorted(found)
+
+
+def upward_imports(source, in_functions_only, modules=UPWARD):
+    """(line, module) for each import of one of the modules; only inside functions when asked."""
+    return matching_imports(source, in_functions_only, lambda module: module in modules)
+
+
+def factory_imports_in_functions(source):
+    """(line, module) for each import of a factory_* module inside a function or lambda."""
+    return matching_imports(source, True, lambda module: module.startswith(FACTORY_PREFIX))
 
 
 def tool_source(name):
@@ -72,15 +89,53 @@ class CheckerTest(unittest.TestCase):
         source = "import factory_config\n\n\ndef f():\n    import factory_forge\n"
         self.assertEqual(upward_imports(source, False), [])
 
+    def test_it_finds_every_module_above_the_run_layer(self):
+        source = ("import json\nimport factory_ledger\nfrom factory_gate import GateError\n"
+                  "import factory_next as nxt\n\n\ndef f():\n    from factory_route import route\n")
+        self.assertEqual(upward_imports(source, False, ABOVE_RUNS),
+                         [(2, "factory_ledger"), (3, "factory_gate"), (4, "factory_next"),
+                          (8, "factory_route")])
+
+    def test_the_run_layer_may_import_the_core(self):
+        source = "import factory_config\nimport factory_hosts\nfrom factory_jobs import TOOL\n"
+        self.assertEqual(upward_imports(source, False, ABOVE_RUNS), [])
+
+    def test_it_finds_an_import_of_the_run_layer(self):
+        source = ("import json\nfrom factory_runs import read_runs\n\n\ndef f():\n"
+                  "    import factory_runs\n")
+        self.assertEqual(upward_imports(source, False, RUNS_LAYER),
+                         [(2, "factory_runs"), (6, "factory_runs")])
+
+    def test_it_finds_any_factory_import_in_a_function_or_method(self):
+        source = ("import factory_config\n\n\ndef f():\n    import factory_jobs\n"
+                  "    from factory_hosts import run_log\n    import json\n\n\n"
+                  "class A:\n    def run(self):\n        from factory_config import load\n")
+        self.assertEqual(factory_imports_in_functions(source),
+                         [(5, "factory_jobs"), (6, "factory_hosts"), (12, "factory_config")])
+
+    def test_a_top_level_factory_import_is_not_an_in_function_import(self):
+        source = ("import factory_jobs\nfrom factory_hosts import run_log\n\n\ndef f():\n"
+                  "    return factory_jobs, run_log\n")
+        self.assertEqual(factory_imports_in_functions(source), [])
+
 
 class LayersTest(unittest.TestCase):
     def test_no_in_function_import_of_the_gate_or_next(self):
-        for name in ("factory_ledger.py", "factory_jobs.py"):
+        for name in ("factory_ledger.py", "factory_jobs.py", "factory_runs.py"):
             with self.subTest(file=name):
                 self.assertEqual(upward_imports(tool_source(name), True), [])
 
     def test_the_job_core_never_imports_the_gate_or_next(self):
         self.assertEqual(upward_imports(tool_source("factory_jobs.py"), False), [])
+
+    def test_the_run_layer_never_imports_the_ledger_the_gate_next_or_the_router(self):
+        self.assertEqual(upward_imports(tool_source("factory_runs.py"), False, ABOVE_RUNS), [])
+
+    def test_the_run_layer_has_no_factory_import_in_a_function(self):
+        self.assertEqual(factory_imports_in_functions(tool_source("factory_runs.py")), [])
+
+    def test_the_job_core_never_imports_the_run_layer(self):
+        self.assertEqual(upward_imports(tool_source("factory_jobs.py"), False, RUNS_LAYER), [])
 
 
 if __name__ == "__main__":

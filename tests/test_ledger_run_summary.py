@@ -27,6 +27,7 @@ sys.path.insert(0, str(BIN_DIR))
 import factory_hosts
 import factory_jobs
 import factory_ledger
+import factory_runs
 
 HOST = "fake-host"
 CATEGORIES = ["input", "output", "cache_write", "cache_read"]
@@ -183,7 +184,7 @@ class RunSummaryTest(unittest.TestCase):
 
     def test_run_start_takes_the_smallest_free_suffix(self):
         now = datetime(2026, 11, 30, 10, 0, 0, tzinfo=timezone.utc)
-        ids = [factory_jobs.run_start(self.jobs, now) for _ in range(3)]
+        ids = [factory_runs.run_start(self.jobs, now) for _ in range(3)]
         self.assertEqual(ids, [RUN_ID, f"{RUN_ID}-2", f"{RUN_ID}-3"])
         for run_id in ids:
             self.assertEqual(self.saved(run_id)["id"], run_id)
@@ -356,8 +357,8 @@ class RunSummaryTest(unittest.TestCase):
         self.assertIn("total: $1.25", summary_after)
 
     def test_summaries_live_outside_the_jobs_folder(self):
-        self.assertEqual(factory_jobs.run_summaries_dir(self.jobs), self.runs)
-        self.assertEqual(factory_jobs.run_summaries_dir(factory_jobs.JOBS_DIR),
+        self.assertEqual(factory_runs.run_summaries_dir(self.jobs), self.runs)
+        self.assertEqual(factory_runs.run_summaries_dir(factory_jobs.JOBS_DIR),
                          factory_jobs.JOBS_DIR.parent / "logs" / "runs")
 
 
