@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FACTORY_DIR = ROOT / "factory"
 sys.path.insert(0, str(FACTORY_DIR / "bin"))
 
-import factory_gate
+import factory_config
 
 GUIDE = FACTORY_DIR / "INSTALL.md"
 CONFIG = json.loads((FACTORY_DIR / "config.json").read_text(encoding="utf-8"))
@@ -34,8 +34,8 @@ STEPS = ("Check", "Copy", "Adapt", "Verify", "Hand over")
 IGNORE_LINES = ("/factory/jobs/", "/.worktrees/", "/factory/limits.json", "/factory/resume.off",
                 "/factory/health/diagnoses/", "/factory/logs/")
 NEW_PROJECT = "New project"
-BASH = factory_gate.find_shell(os.environ.get("PATH", ""), os.name == "nt",
-                               os.environ.get("SystemRoot"))
+BASH = factory_config.find_shell(os.environ.get("PATH", ""), os.name == "nt",
+                                 os.environ.get("SystemRoot"))
 
 
 def sections(text):

@@ -289,33 +289,6 @@ def protected_hits(changes, permissions, patterns):
     return hits
 
 
-# ---- the shell -------------------------------------------------------------------
-
-def find_shell(path, windows, system_root):
-    """The first bash on the PATH string, or None.
-
-    On Windows, candidates inside <system_root>\\System32 are skipped: that bash
-    launches a different environment. The comparison ignores case.
-    """
-    names = ("bash.exe",) if windows else ("bash",)
-    system = None
-    if windows and system_root:
-        system = (system_root.replace("\\", "/").rstrip("/") + "/System32").casefold()
-    for entry in path.split(os.pathsep):
-        entry = entry.strip().strip('"')
-        if not entry:
-            continue
-        if system is not None:
-            folder = entry.replace("\\", "/").rstrip("/").casefold()
-            if folder == system or folder.startswith(system + "/"):
-                continue
-        for name in names:
-            candidate = os.path.join(entry, name)
-            if os.path.isfile(candidate):
-                return candidate
-    return None
-
-
 # ---- the job -----------------------------------------------------------------------
 
 def job_round(job_dir, record):
@@ -973,7 +946,8 @@ def decide(caller, jobs_dir, job, config, hosts_dir, project_root, env):
     script = Path(project_root) / CHECKS
     if not script.is_file():
         raise GateError(f"the main checkout has no {CHECKS}: {script.as_posix()}")
-    shell = find_shell(env.get("PATH", ""), os.name == "nt", env.get("SystemRoot"))
+    shell = factory_config.find_shell(env.get("PATH", ""), os.name == "nt",
+                                      env.get("SystemRoot"))
     if shell is None:
         raise GateError("no POSIX shell: no bash found on PATH")
     head, merge_base, changes = branch_changes(workspace, base)

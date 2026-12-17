@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
-import factory_gate
+import factory_config
 import factory_ledger
 
 JOB = "001-a"
@@ -826,8 +826,8 @@ class RunsTest(RunsFixture):
     # ---- FR-007: placement ------------------------------------------------
 
     def test_fr_007_the_factory_group_comes_after_the_project_groups(self):
-        if factory_gate.find_shell(os.environ.get("PATH", ""), os.name == "nt",
-                                   os.environ.get("SystemRoot")) is None:
+        if factory_config.find_shell(os.environ.get("PATH", ""), os.name == "nt",
+                                     os.environ.get("SystemRoot")) is None:
             self.skipTest("no bash on PATH to run the fixture metrics script")
         hooks = {"name": "Hooks", "metrics": {"runs": 3}}
         stale = {"name": "Factory", "metrics": {"stale": 1}}

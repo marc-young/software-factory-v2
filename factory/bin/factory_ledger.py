@@ -3061,10 +3061,8 @@ def run_metrics_script(script, project_root, job_dir):
     Output goes to temporary files, not pipes, so a process that outlives the
     kill can't keep the read waiting.
     """
-    # Imported here, not at the top: factory_gate imports this module (ADR 0029).
-    import factory_gate
-    shell = factory_gate.find_shell(os.environ.get("PATH", ""), os.name == "nt",
-                                    os.environ.get("SystemRoot"))
+    shell = factory_config.find_shell(os.environ.get("PATH", ""), os.name == "nt",
+                                      os.environ.get("SystemRoot"))
     if shell is None:
         raise MetricsFailure("metrics.sh: no bash found on PATH")
     timeout = METRICS_TIMEOUT_SECONDS
