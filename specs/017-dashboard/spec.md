@@ -226,6 +226,76 @@ note and no timeline or Weekly section.
   columns, and the drawer stacks its file list above the document.
 - **FR-007**: It MUST re-render only when content changes, and it caches the
   verdicts of finished rounds.
+- **FR-008**: The job record fields the page reads MUST be the `yes` rows of
+  the Job record fields table below, and every field in that table MUST be one
+  the Ledger writes. `tests.test_dashboard_fields` checks both, and checks that
+  every field of the fixture records is in the table.
+
+### Job record fields
+
+The fields of `job.json` that the page's script reads (`yes`), and the fields
+it does not read that a fixture record carries (`no`). A path is dotted keys;
+`[]` stands for each item of a list of objects and `*` for a map keyed by data.
+A path stops at a scalar, a list of scalars or `*`, and every parent of a
+listed path is listed too. Defined by names the defining spec and its
+requirement (`FR-nnn`), user story (`USn`) or `Key Entities` section.
+
+| Field | Defined by | Read |
+|---|---|---|
+| `id` | 002 Key Entities | no |
+| `issue` | 002 Key Entities | yes |
+| `title` | 002 Key Entities | yes |
+| `issue_url` | 002 Key Entities | yes |
+| `stage` | 002 FR-002 | yes |
+| `round` | 002 FR-006 | yes |
+| `round_limit` | 002 FR-005 | no |
+| `started_at` | 002 Key Entities | yes |
+| `ended_at` | 002 FR-008 | yes |
+| `pr` | 002 FR-014 | yes |
+| `pr_url` | 002 FR-014 | yes |
+| `next` | 002 FR-015 | no |
+| `next.running` | 002 FR-015 | no |
+| `next.live` | 002 FR-015 | no |
+| `next.resumed` | 002 FR-015 | no |
+| `next.cause` | 002 FR-015 | no |
+| `intake` | 002 FR-011 | yes |
+| `intake.risk` | 002 FR-011 | yes |
+| `intake.decision` | 002 FR-011 | no |
+| `intake.surfaces` | 002 FR-011 | no |
+| `intake.rescoped` | 002 FR-011 | no |
+| `routed` | 006 FR-004 | yes |
+| `routed.*` | 006 FR-004 | yes |
+| `gate` | 002 FR-011 | yes |
+| `reviews` | 002 FR-011 | yes |
+| `reviews.*` | 002 FR-011 | yes |
+| `cost_usd` | 008 FR-002 | yes |
+| `machine_seconds` | 008 FR-011 | yes |
+| `metrics` | 009 FR-001 | yes |
+| `metrics.groups` | 009 FR-001 | yes |
+| `metrics.groups[].name` | 009 FR-001 | yes |
+| `metrics.groups[].metrics` | 009 FR-001 | yes |
+| `metrics.groups[].metrics.*` | 009 FR-001 | yes |
+| `metrics.groups[].card` | 009 FR-001 | yes |
+| `metrics.groups[].breakdown` | 009 FR-001 | yes |
+| `metrics.groups[].breakdown.*` | 009 FR-001 | yes |
+| `metrics_error` | 009 FR-002 | yes |
+| `running_agents` | 008 US6 | yes |
+| `running_agents.taken_at` | 008 FR-031 | yes |
+| `running_agents.stuck_after` | 008 FR-031 | yes |
+| `running_agents.stuck_after.elapsed_seconds` | 008 FR-030 | yes |
+| `running_agents.stuck_after.idle_seconds` | 008 FR-030 | yes |
+| `running_agents.runs` | 008 FR-031 | yes |
+| `running_agents.runs[].name` | 008 FR-031 | no |
+| `running_agents.runs[].agent` | 008 FR-031 | yes |
+| `running_agents.runs[].round` | 008 FR-031 | yes |
+| `running_agents.runs[].run` | 008 FR-031 | no |
+| `running_agents.runs[].start` | 008 FR-031 | yes |
+| `running_agents.runs[].tool_calls` | 008 FR-031 | yes |
+| `running_agents.runs[].last_tool_call` | 008 FR-031 | yes |
+
+The page reads no field of `agent-runs.json`. From the round files it reads
+only the `GATE:` header of `round-<n>/checks.md` (005) and the first line of
+`round-<n>/review-<name>.md` (014).
 
 ## Success Criteria *(mandatory)*
 

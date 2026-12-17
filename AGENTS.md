@@ -134,6 +134,9 @@ open. The limits panel is on the board; the
 Trends view is at `/dashboard.html#trends`. The header's Theme control picks
 System (the default, which follows the browser's light or dark preference),
 Light or Dark, and the browser remembers the choice.
+The job record fields the page reads are listed in spec 017's Job record
+fields table, and `python3 -B -m unittest tests.test_dashboard_fields` checks
+that table against the page, a Ledger-written record and the fixtures.
 
 The Job Ledger moves jobs: `python3 -B factory/bin/factory_ledger.py move <job> <stage>`.
 After a move is saved, moves post factory comments and set labels on the forge's issue and PR.
