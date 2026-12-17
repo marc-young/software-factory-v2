@@ -25,6 +25,7 @@ BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
 import factory_forge
+import factory_jobs
 import factory_ledger
 from tests.repo_template import from_template, no_maintenance
 
@@ -245,11 +246,11 @@ class CreateTest(unittest.TestCase):
         self.assertEqual((code, out), (0, "008-fix-the-login-page: intake (round 0)\n"))
 
     def test_slug_rules(self):
-        self.assertEqual(factory_ledger.job_slug("Add a dark mode toggle!", 12),
+        self.assertEqual(factory_jobs.job_slug("Add a dark mode toggle!", 12),
                          "add-a-dark-mode")
-        self.assertEqual(factory_ledger.job_slug("Café über 2 x", 5), "caf-ber-2-x")
-        self.assertEqual(factory_ledger.job_slug("!!! ¿¡ ", 5), "issue-5")
-        self.assertEqual(factory_ledger.job_slug("", 9), "issue-9")
+        self.assertEqual(factory_jobs.job_slug("Café über 2 x", 5), "caf-ber-2-x")
+        self.assertEqual(factory_jobs.job_slug("!!! ¿¡ ", 5), "issue-5")
+        self.assertEqual(factory_jobs.job_slug("", 9), "issue-9")
 
     # ---- 004 scenario 1: the workspace at a freshly fetched origin/base --------
 
@@ -464,7 +465,7 @@ class CreateTest(unittest.TestCase):
         self.assertEqual((path / "keep.txt").read_bytes(), b"keep\n")
 
     def test_failed_save_removes_the_workspace_branch_and_folder(self):
-        with mock.patch.object(factory_ledger.os, "replace",
+        with mock.patch.object(factory_jobs.os, "replace",
                                side_effect=OSError(28, "No space left on device")):
             self.assert_nothing_created(["create", "12"], [], "cannot save")
 
@@ -490,7 +491,7 @@ class CreateTest(unittest.TestCase):
             calls.append(list(args))
             return real_run(args, *a, **kw)
 
-        with mock.patch.object(factory_ledger.subprocess, "run", side_effect=recording_run):
+        with mock.patch.object(factory_jobs.subprocess, "run", side_effect=recording_run):
             code, out, err = self.run_main("create", "12")
         self.assertEqual(code, 0, err)
         self.assertTrue(calls)

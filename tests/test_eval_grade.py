@@ -520,6 +520,7 @@ class GradeTest(unittest.TestCase):
         for name in ("main", "move", "review", "sync", "save_review", "run_review"):
             with self.subTest(name=name):
                 self.assertNotIn(("factory_ledger", name), attributes)
+                self.assertNotIn(("factory_jobs", name), attributes)
         self.assertNotIn("factory_ledger.py", TOOL_FILE.read_text(encoding="utf-8"))
 
     def test_default_baseline_is_in_the_cases_root(self):

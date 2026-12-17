@@ -27,7 +27,7 @@ import eval_cases
 import eval_prepare
 import factory_config
 import factory_hosts
-import factory_ledger
+import factory_jobs
 import factory_route
 from tests.repo_template import from_template, no_maintenance
 
@@ -415,7 +415,7 @@ class PrepareTest(unittest.TestCase):
     def test_fr004_no_concurrency_slot(self):
         self.make_case("12-off-by-one")
         self.prepare("12-off-by-one")
-        self.assertEqual(factory_ledger.job_records(self.repo / "factory" / "jobs"), [])
+        self.assertEqual(factory_jobs.job_records(self.repo / "factory" / "jobs"), [])
 
     def test_fr004_never_uses_the_ledger(self):
         source = TOOL_FILE.read_text(encoding="utf-8")

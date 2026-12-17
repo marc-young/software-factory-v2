@@ -26,6 +26,7 @@ BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
 import factory_forge
+import factory_jobs
 import factory_ledger
 from tests.repo_template import from_template, no_maintenance
 from tests.test_ledger_create import (AUTHOR, CONFIG, HOST, OPERATOR, STRANGER, STRANGER_TEXT,
@@ -41,11 +42,11 @@ def git_code(cwd, *args):
 
 def failing_git(*names):
     """The Ledger's git runner, except that commands starting with names fail."""
-    real = factory_ledger.git
+    real = factory_jobs.git
 
     def run(workspace, *args, check=True):
         if args[:len(names)] == names:
-            error = factory_ledger.Refusal(f"git {args[0]} failed in {workspace}: {BUSY}")
+            error = factory_jobs.Refusal(f"git {args[0]} failed in {workspace}: {BUSY}")
             error.detail = BUSY
             raise error
         return real(workspace, *args, check=check)
@@ -148,16 +149,16 @@ class WorkspacesTest(unittest.TestCase):
     # ---- story 1 scenario 2: the reset -------------------------------------
 
     def test_reset_moves(self):
-        self.assertIn(("intake", "spec"), factory_ledger.RESET_MOVES)
-        self.assertIn(("needs-info", "intake"), factory_ledger.RESET_MOVES)
-        self.assertEqual(len(factory_ledger.RESET_MOVES), 2)
+        self.assertIn(("intake", "spec"), factory_jobs.RESET_MOVES)
+        self.assertIn(("needs-info", "intake"), factory_jobs.RESET_MOVES)
+        self.assertEqual(len(factory_jobs.RESET_MOVES), 2)
 
     def test_intake_to_spec_resets_the_workspace_to_the_fresh_origin_base(self):
         job = self.create()
         local_main = git(self.main, "rev-parse", "main")
         fresh = self.push_to_origin("new.txt")
         self.write_intake(job, "ACCEPT")
-        factory_ledger.record_routing(self.jobs, job, ROUTED)
+        factory_jobs.record_routing(self.jobs, job, ROUTED)
         code, out, err = self.run_main("move", job, "spec")
         self.assertEqual((code, out, err), (0, f"{job}: spec (round 0)\n", ""))
         workspace = self.workspace(job)
@@ -263,7 +264,7 @@ class WorkspacesTest(unittest.TestCase):
     def accepted_job(self):
         job = self.create()
         self.write_intake(job, "ACCEPT")
-        factory_ledger.record_routing(self.jobs, job, ROUTED)
+        factory_jobs.record_routing(self.jobs, job, ROUTED)
         return job
 
     def test_reset_refuses_when_the_fetch_fails(self):
@@ -322,7 +323,7 @@ class WorkspacesTest(unittest.TestCase):
         for names in (("check-ignore",), ("rev-parse", "--git-path")):
             with self.subTest(names=names):
                 self.forge = FakeForge()
-                with mock.patch.object(factory_ledger, "git", failing_git(*names)):
+                with mock.patch.object(factory_jobs, "git", failing_git(*names)):
                     code, out, err = self.run_main("create", "12")
                 self.assertEqual((code, out), (1, ""))
                 self.assertEqual(len(err.splitlines()), 1, err)
@@ -337,7 +338,7 @@ class WorkspacesTest(unittest.TestCase):
         job = self.create()
         (self.workspace(job) / "draft.txt").write_bytes(b"uncommitted\n")
         self.set_stage(job, "rejected")
-        self.assertIsNone(factory_ledger.cleanup(self.main, job))
+        self.assertIsNone(factory_jobs.cleanup(self.main, job))
         self.assertFalse(self.workspace(job).exists())
         self.assertEqual(self.worktree_paths(), [self.main])
         self.assertFalse(self.has_branch(f"factory/{job}"))
@@ -345,7 +346,7 @@ class WorkspacesTest(unittest.TestCase):
     def test_cleanup_prunes_a_stale_registration(self):
         job = self.create()
         shutil.rmtree(self.workspace(job))
-        self.assertIsNone(factory_ledger.cleanup(self.main, job))
+        self.assertIsNone(factory_jobs.cleanup(self.main, job))
         self.assertEqual(self.worktree_paths(), [self.main])
         self.assertFalse(self.has_branch(f"factory/{job}"))
 
@@ -357,7 +358,7 @@ class WorkspacesTest(unittest.TestCase):
         (self.workspace(other) / "work.txt").write_bytes(b"work\n")
         main_head = git(self.main, "rev-parse", "main")
         main_status = git(self.main, "status", "--porcelain", "--untracked-files=all")
-        self.assertIsNone(factory_ledger.cleanup(self.main, job))
+        self.assertIsNone(factory_jobs.cleanup(self.main, job))
         self.assertFalse(self.workspace(job).exists())
         self.assertEqual((self.workspace(other) / "work.txt").read_bytes(), b"work\n")
         self.assertEqual(self.worktree_paths(), [self.main, self.workspace(other)])
@@ -373,7 +374,7 @@ class WorkspacesTest(unittest.TestCase):
         job = self.create()
         self.write_intake(job, "REJECT")
         path = self.workspace(job).as_posix()
-        with mock.patch.object(factory_ledger, "git", failing_git("worktree", "remove")):
+        with mock.patch.object(factory_jobs, "git", failing_git("worktree", "remove")):
             code, out, err = self.run_main("move", job, "rejected")
         self.assertEqual((code, out), (0, f"{job}: rejected (round 0)\n"))
         record = self.record(job)
@@ -386,7 +387,7 @@ class WorkspacesTest(unittest.TestCase):
             self.assertIn(word, err)
         self.assertNotIn("\\", err)
 
-        with mock.patch.object(factory_ledger, "git", failing_git("worktree", "remove")):
+        with mock.patch.object(factory_jobs, "git", failing_git("worktree", "remove")):
             code, out, again = self.run_main("cleanup")
         self.assertEqual((code, out, again), (0, "", err))
         self.assertTrue(self.workspace(job).is_dir())
@@ -402,13 +403,13 @@ class WorkspacesTest(unittest.TestCase):
     def test_cleanup_never_raises(self):
         job = self.create()
         self.write_intake(job, "REJECT")
-        for error in (OSError(5, "Input/output error"), factory_ledger.Refusal("broken")):
+        for error in (OSError(5, "Input/output error"), factory_jobs.Refusal("broken")):
             with self.subTest(error=error):
-                with mock.patch.object(factory_ledger, "git", side_effect=error):
-                    warning = factory_ledger.cleanup(self.main, job)
+                with mock.patch.object(factory_jobs, "git", side_effect=error):
+                    warning = factory_jobs.cleanup(self.main, job)
                 self.assertIsInstance(warning, str)
                 self.assertEqual(len(warning.splitlines()), 1)
-        with mock.patch.object(factory_ledger, "git", side_effect=OSError(5, "I/O error")):
+        with mock.patch.object(factory_jobs, "git", side_effect=OSError(5, "I/O error")):
             code, out, err = self.run_main("move", job, "rejected")
         self.assertEqual((code, out), (0, f"{job}: rejected (round 0)\n"))
         self.assertEqual(len(err.splitlines()), 1, err)
@@ -420,14 +421,14 @@ class WorkspacesTest(unittest.TestCase):
     def test_an_empty_unregistered_folder_is_deleted_quietly(self):
         path = self.workspace("005-gone")
         path.mkdir(parents=True)
-        self.assertIsNone(factory_ledger.cleanup(self.main, "005-gone"))
+        self.assertIsNone(factory_jobs.cleanup(self.main, "005-gone"))
         self.assertFalse(path.exists())
 
     def test_a_non_empty_unregistered_folder_is_kept_with_a_warning(self):
         path = self.workspace("005-kept")
         path.mkdir(parents=True)
         (path / "keep.txt").write_bytes(b"keep\n")
-        warning = factory_ledger.cleanup(self.main, "005-kept")
+        warning = factory_jobs.cleanup(self.main, "005-kept")
         self.assertEqual(len(warning.splitlines()), 1)
         self.assertIn(path.as_posix(), warning)
         self.assertIn("not a registered worktree", warning)
@@ -437,10 +438,10 @@ class WorkspacesTest(unittest.TestCase):
         self.assertEqual((path / "keep.txt").read_bytes(), b"keep\n")
 
     def test_nothing_to_clean_up_does_nothing(self):
-        self.assertIsNone(factory_ledger.cleanup(self.main, "005-none"))
+        self.assertIsNone(factory_jobs.cleanup(self.main, "005-none"))
         plain = self.dir / "plain"
         plain.mkdir()
-        self.assertIsNone(factory_ledger.cleanup(plain, "005-none"))
+        self.assertIsNone(factory_jobs.cleanup(plain, "005-none"))
         self.assertEqual(list(plain.iterdir()), [])
 
     # ---- FR-004 and SC-001: the sweep ------------------------------------------
@@ -480,7 +481,7 @@ class DocsTest(unittest.TestCase):
     def test_agents_md_docstring_and_adr(self):
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("factory_ledger.py cleanup", agents)
-        self.assertIn("cleanup", factory_ledger.__doc__)
+        self.assertIn("cleanup", factory_jobs.__doc__)
         path = ROOT / "docs" / "decisions" / "0018-job-workspaces.md"
         text = path.read_text(encoding="utf-8")
         for heading in ("## Context", "## Decision", "## Consequences"):

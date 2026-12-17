@@ -23,6 +23,7 @@ BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
 import factory_forge
+import factory_jobs
 import factory_ledger
 from tests import test_ledger
 from tests.test_ledger import CONFIG, HOST, ISSUE, JOB, git
@@ -105,7 +106,7 @@ class FeedbackRejectTest(unittest.TestCase):
     def files(self, job=JOB):
         """The job folder's files, without the lock file and the event log."""
         return sorted(p.name for p in (self.jobs / job).iterdir()
-                      if p.name not in (factory_ledger.LOCK, factory_ledger.EVENTS))
+                      if p.name not in (factory_jobs.LOCK, factory_jobs.EVENTS))
 
     def run_main(self, *argv, data=b""):
         out, err = io.StringIO(), io.StringIO()
@@ -239,7 +240,7 @@ class FeedbackRejectTest(unittest.TestCase):
         self.assert_refused(["feedback", JOB], FEEDBACK.encode(), "not newer than decision.md")
         self.assertEqual((folder / "decision.md").read_bytes(), old)
         self.assertEqual([name for name in self.files()
-                          if factory_ledger.DECISION_FILE.match(name)], [])
+                          if factory_jobs.DECISION_FILE.match(name)], [])
 
     def test_failed_decision_rename_keeps_the_move(self):
         folder = self.escalated_job()
@@ -314,7 +315,7 @@ class FeedbackRejectTest(unittest.TestCase):
     # ---- US4.4: refused reject -----------------------------------------------
 
     def test_us4_4_reject_in_a_running_or_terminal_stage_is_refused(self):
-        stages = factory_ledger.RUNNING + ("merged", "rejected")
+        stages = factory_jobs.RUNNING + ("merged", "rejected")
         for n, stage in enumerate(stages, start=1):
             with self.subTest(stage=stage):
                 job = f"{n:03d}-{stage}"

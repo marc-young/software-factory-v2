@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
+import factory_jobs
 import factory_ledger
 from tests.repo_template import no_maintenance
 
@@ -167,18 +168,18 @@ class EventsTest(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def events(self):
-        events, warnings = factory_ledger.read_events(self.jobs / JOB)
+        events, warnings = factory_jobs.read_events(self.jobs / JOB)
         self.assertEqual(warnings, [])
         return events
 
     def log_bytes(self):
-        return (self.jobs / JOB / factory_ledger.EVENTS).read_bytes()
+        return (self.jobs / JOB / factory_jobs.EVENTS).read_bytes()
 
     def other_files(self):
         """Every file in the job folder but the event log and the lock, with its bytes."""
         folder = self.jobs / JOB
         return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*")
-                if p.is_file() and p.name not in (factory_ledger.EVENTS, factory_ledger.LOCK)}
+                if p.is_file() and p.name not in (factory_jobs.EVENTS, factory_jobs.LOCK)}
 
     def assert_moved(self, *argv, data=b""):
         code, out, err = self.run_main(*argv, data=data)
@@ -248,7 +249,7 @@ class EventsTest(unittest.TestCase):
     def test_queue_logs_cause_queue(self):
         self.make_job("review", pr=PR)
         self.forge.merged = True
-        factory_ledger.queue(self.jobs, CONFIG, self.forge, io.StringIO(), self.dir)
+        factory_jobs.queue(self.jobs, CONFIG, self.forge, io.StringIO(), self.dir)
         self.assertEqual(json.loads((self.jobs / JOB / "job.json").read_bytes())["stage"],
                          "merged")
         [event] = self.events()
@@ -327,7 +328,7 @@ class EventsTest(unittest.TestCase):
         self.assertEqual(code, 1)
         code, _, _ = self.run_main("move", "999-none", "build")
         self.assertEqual(code, 2)
-        self.assertFalse((self.jobs / JOB / factory_ledger.EVENTS).exists())
+        self.assertFalse((self.jobs / JOB / factory_jobs.EVENTS).exists())
 
     # ---- 7: append-only and robust ------------------------------------------
 
@@ -343,22 +344,22 @@ class EventsTest(unittest.TestCase):
 
     def test_a_broken_last_line_is_kept_and_skipped(self):
         folder = self.make_job("intake", round=0, files={"intake.md": "DECISION: NEEDS-INFO\n"})
-        (folder / factory_ledger.EVENTS).write_bytes(b'{"broken')
+        (folder / factory_jobs.EVENTS).write_bytes(b'{"broken')
         self.assert_moved("move", JOB, "needs-info")
         data = self.log_bytes()
         self.assertTrue(data.startswith(b'{"broken\n'))
         self.assertEqual(json.loads(data.splitlines()[1])["to"], "needs-info")
-        events, warnings = factory_ledger.read_events(folder)
+        events, warnings = factory_jobs.read_events(folder)
         self.assertEqual([e["to"] for e in events], ["needs-info"])
         self.assertEqual(len(warnings), 1)
-        self.assertIn(factory_ledger.EVENTS, warnings[0])
+        self.assertIn(factory_jobs.EVENTS, warnings[0])
         self.assertIn("line 1", warnings[0])
 
     def test_read_events_skips_bad_lines_and_empty_lines(self):
         folder = self.make_job("intake")
-        (folder / factory_ledger.EVENTS).write_bytes(
+        (folder / factory_jobs.EVENTS).write_bytes(
             b'{"kind": "a"}\n\n[1, 2]\n\xff\xfe\n{"kind": "b"}\n')
-        events, warnings = factory_ledger.read_events(folder)
+        events, warnings = factory_jobs.read_events(folder)
         self.assertEqual(events, [{"kind": "a"}, {"kind": "b"}])
         self.assertEqual(len(warnings), 2)
         self.assertIn("line 3", warnings[0])
@@ -366,18 +367,18 @@ class EventsTest(unittest.TestCase):
 
     def test_read_events_without_a_log(self):
         folder = self.make_job("intake")
-        self.assertEqual(factory_ledger.read_events(folder), ([], []))
+        self.assertEqual(factory_jobs.read_events(folder), ([], []))
 
     # ---- 8: a failed append warns and never fails the move -------------------
 
     def test_a_failed_append_warns_and_keeps_the_move(self):
         self.make_job("intake", round=0, files={"intake.md": "DECISION: NEEDS-INFO\n"})
-        with mock.patch.object(factory_ledger, "append_event", side_effect=NO_SPACE):
+        with mock.patch.object(factory_jobs, "append_event", side_effect=NO_SPACE):
             code, out, err = self.run_main("move", JOB, "needs-info")
         self.assertEqual(code, 0, err)
         self.assertEqual(out, f"{JOB}: needs-info (round 0)\n")
         self.assertEqual(len(err.splitlines()), 1, err)
-        self.assertIn(factory_ledger.EVENTS, err)
+        self.assertIn(factory_jobs.EVENTS, err)
         record = json.loads((self.jobs / JOB / "job.json").read_bytes())
         self.assertEqual(record["stage"], "needs-info")
         self.assertEqual(self.forge.writes, [("comment", ISSUE), ("add_label", ISSUE)])
@@ -385,8 +386,8 @@ class EventsTest(unittest.TestCase):
     def test_a_failed_append_on_a_refusal_adds_nothing(self):
         self.make_job("intake", round=0)
         code, out, plain = self.run_main("move", JOB, "build")
-        (self.jobs / JOB / factory_ledger.EVENTS).unlink()
-        with mock.patch.object(factory_ledger, "append_event", side_effect=NO_SPACE):
+        (self.jobs / JOB / factory_jobs.EVENTS).unlink()
+        with mock.patch.object(factory_jobs, "append_event", side_effect=NO_SPACE):
             code, out, err = self.run_main("move", JOB, "build")
         self.assertEqual((code, out, err), (1, "", plain))
         self.assertEqual(len(err.splitlines()), 1)
@@ -395,7 +396,7 @@ class EventsTest(unittest.TestCase):
 
     def test_a_job_without_a_log_syncs_summarizes_and_moves(self):
         self.make_job("spec", round=0, files={"spec.md": SPEC})
-        log = self.jobs / JOB / factory_ledger.EVENTS
+        log = self.jobs / JOB / factory_jobs.EVENTS
         code, _, err = self.run_main("sync", JOB)
         self.assertEqual((code, err), (0, ""))
         code, _, err = self.run_main("summary")
@@ -447,7 +448,7 @@ class CreateEventsTest(unittest.TestCase):
         code, err = self.create(FakeForge())
         self.assertEqual((code, err), (0, ""))
         [folder] = list(self.jobs.iterdir())
-        lines = (folder / factory_ledger.EVENTS).read_bytes().splitlines()
+        lines = (folder / factory_jobs.EVENTS).read_bytes().splitlines()
         self.assertEqual(len(lines), 1)
         event = json.loads(lines[0])
         self.assertRegex(event.pop("time"), TIME)

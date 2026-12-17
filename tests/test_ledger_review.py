@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
+import factory_jobs
 import factory_ledger
 
 JOB = "004-dark-mode"
@@ -289,7 +290,7 @@ class ReviewTest(unittest.TestCase):
         path = folder / "round-1" / "review-code.md"
         results = []
         thread = threading.Thread(target=lambda: results.append(self.review(PASS)))
-        with factory_ledger.job_lock(folder):
+        with factory_jobs.job_lock(folder):
             thread.start()
             time.sleep(0.5)
             self.assertTrue(thread.is_alive())

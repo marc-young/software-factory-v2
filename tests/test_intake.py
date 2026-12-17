@@ -21,7 +21,7 @@ sys.path.insert(0, str(BIN_DIR))
 import factory_config
 import factory_contract
 import factory_hosts
-import factory_ledger
+import factory_jobs
 import factory_render
 
 DEFINITION = factory_render.DEFINITIONS_DIR / "intake.md"
@@ -62,7 +62,7 @@ def expected_lines(case):
 
 
 def expected_header(case):
-    return factory_ledger.header(read(FIXTURES / case / "expected.md"))
+    return factory_jobs.header(read(FIXTURES / case / "expected.md"))
 
 
 def snapshot(case):
@@ -174,7 +174,7 @@ class ScenarioTest(IntakeTestCase):
 
     def test_us1_6_follow_up(self):
         earlier = read(FIXTURES / "follow-up" / "intake-1.md")
-        self.assertEqual(factory_ledger.header(earlier).get("DECISION"), "NEEDS-INFO")
+        self.assertEqual(factory_jobs.header(earlier).get("DECISION"), "NEEDS-INFO")
         self.assertIn("\n## Questions\n1. ", earlier)
         self.assertRegex(snapshot("follow-up"), r"\n### @dana at [^\n]+\n\n> Only unfinished ones")
         self.assert_expects("follow-up", DECISION="ACCEPT")

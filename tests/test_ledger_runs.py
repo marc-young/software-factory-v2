@@ -25,6 +25,7 @@ BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
 import factory_config
+import factory_jobs
 import factory_ledger
 
 JOB = "001-a"
@@ -537,8 +538,8 @@ class RunsTest(RunsFixture):
 
     def test_us2_9_a_log_that_cannot_be_written_is_a_note(self):
         self.make_job()
-        refusal = factory_ledger.Refusal("agent-runs.json: cannot write: denied")
-        with mock.patch.object(factory_ledger, "write_text", side_effect=refusal):
+        refusal = factory_jobs.Refusal("agent-runs.json: cannot write: denied")
+        with mock.patch.object(factory_jobs, "write_text", side_effect=refusal):
             record = self.sync([self.handback_only()])
         self.assertEqual(record["metrics_error"],
                          "agent runs: agent-runs.json: cannot write: denied")
@@ -1051,7 +1052,7 @@ class RunCopiesTest(RunsFixture):
                 raise OSError(28, "No space left on device")
             return real(src, dst)
 
-        with mock.patch.object(factory_ledger.os, "replace", side_effect=replace):
+        with mock.patch.object(factory_jobs.os, "replace", side_effect=replace):
             record = self.sync([self.tool_error("r1")])
         self.assertEqual(record["metrics_error"], "runs: r1: No space left on device")
         self.assertEqual(list((self.jobs / JOB / "runs").iterdir()), [])
@@ -1086,10 +1087,10 @@ class RunCopiesTest(RunsFixture):
 
     def test_a_finished_run_at_the_loop_threshold_is_saved(self):
         self.make_job()
-        record = self.sync([self.looping("loop", factory_ledger.LOOP_THRESHOLD),
+        record = self.sync([self.looping("loop", factory_jobs.LOOP_THRESHOLD),
                             self.builder("clean")])
         rows = {row["id"]: row for row in self.rows()}
-        self.assertEqual(rows["loop"]["loop_repeats"], factory_ledger.LOOP_THRESHOLD)
+        self.assertEqual(rows["loop"]["loop_repeats"], factory_jobs.LOOP_THRESHOLD)
         self.assertEqual(record["metrics_error"], "")
         self.assertTrue(self.copy_path("loop").is_file())
         self.assertFalse(self.copy_path("clean").exists())
@@ -1103,8 +1104,8 @@ class RunCopiesTest(RunsFixture):
                                           (True, 1, False), ("9", 1, False), (None, 1, False)):
             with self.subTest(repeats=repeats, threshold=threshold):
                 row = dict(clean, loop_repeats=repeats)
-                self.assertIs(factory_ledger.fails_a_kind(folder, row, threshold), fails)
-        self.assertIs(factory_ledger.fails_a_kind(folder, clean, 1), False)
+                self.assertIs(factory_jobs.fails_a_kind(folder, row, threshold), fails)
+        self.assertIs(factory_jobs.fails_a_kind(folder, clean, 1), False)
 
     def test_fails_a_kind_leaves_out_a_limit_end(self):
         folder = self.make_job()
@@ -1112,7 +1113,7 @@ class RunCopiesTest(RunsFixture):
                  "denials": 0, "tool_errors": 0, "looked_at": None, "agent": "builder"}
         for end, fails in (("limit", False), ("api-error", True), ("interrupted", True)):
             with self.subTest(end=end):
-                self.assertIs(factory_ledger.fails_a_kind(folder, dict(clean, end_kind=end), 5),
+                self.assertIs(factory_jobs.fails_a_kind(folder, dict(clean, end_kind=end), 5),
                               fails)
 
     def test_a_bad_health_setting_is_a_note_and_other_copies_are_saved(self):
