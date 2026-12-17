@@ -57,7 +57,9 @@
       "Bash(python3 -B factory/bin/factory_browse.py:*)",
       "Bash(python -B factory/bin/factory_browse.py:*)",
       "Bash(python3 -B factory/bin/factory_jobs.py:*)",
-      "Bash(python -B factory/bin/factory_jobs.py:*)"
+      "Bash(python -B factory/bin/factory_jobs.py:*)",
+      "Bash(python3 -B factory/bin/factory_runs.py:*)",
+      "Bash(python -B factory/bin/factory_runs.py:*)"
     ]
   }
 }

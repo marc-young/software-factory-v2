@@ -60,6 +60,7 @@ import factory_gate
 import factory_hosts
 import factory_jobs as jobs
 import factory_route
+import factory_runs as runs
 
 TOOL = jobs.TOOL
 RESUME = "H6"
@@ -193,9 +194,9 @@ class NextAction:
             with jobs.job_lock(self.job_dir):
                 record = jobs.refresh(self.job_dir, jobs.read_record(self.job_dir))
                 log = factory_hosts.run_log(self.adapter, self.project_root)
-                rows = jobs.agent_runs(self.job_dir, record, self.adapter, log, self.config)
-                record["cost_usd"] = jobs.runs_cost(log, rows)
-                record["machine_seconds"], record["machine_phases"] = jobs.machine_time(
+                rows = runs.agent_runs(self.job_dir, record, self.adapter, log, self.config)
+                record["cost_usd"] = runs.runs_cost(log, rows)
+                record["machine_seconds"], record["machine_phases"] = runs.machine_time(
                     self.job_dir, rows)
                 state = next_of(record)
                 for name in self.spawned + self.resumed:
@@ -321,13 +322,13 @@ class NextAction:
                            for m in map(jobs.DECISION_FILE.match, self.file_names()) if m)
         names += [name for _, name in decisions]
         rounds = sorted((int(name.split("-", 1)[1]), name) for name in self.file_names()
-                        if jobs.ROUND_FOLDER.match(name) and (self.job_dir / name).is_dir())
+                        if runs.ROUND_FOLDER.match(name) and (self.job_dir / name).is_dir())
         for _, folder in rounds:
             if (self.job_dir / folder / "checks.md").is_file():
                 names.append(f"{folder}/checks.md")
             names += [f"{folder}/{path.name}"
                       for path in sorted((self.job_dir / folder).iterdir(), key=lambda p: p.name)
-                      if jobs.REVIEW_FILE.match(path.name) and path.is_file()]
+                      if runs.REVIEW_FILE.match(path.name) and path.is_file()]
         return names, bool(feedback)
 
     def approver_prompt(self):

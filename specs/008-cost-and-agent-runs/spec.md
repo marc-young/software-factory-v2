@@ -4,7 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 002, 024
-**Governs**: `factory/bin/factory_ledger.py`, `factory/bin/factory_jobs.py`
+**Governs**: `factory/bin/factory_ledger.py`, `factory/bin/factory_jobs.py`, `factory/bin/factory_runs.py`
 
 ## User Scenarios & Testing *(mandatory)*
 

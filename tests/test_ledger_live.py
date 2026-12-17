@@ -17,7 +17,7 @@ from unittest import mock
 
 from tests.test_ledger_runs import JOB, OTHER, FakeAdapter, RunsFixture, call, prompt, run
 
-import factory_jobs
+import factory_runs
 
 NOW = "2026-11-30T10:30:00Z"
 DEFAULTS = {"elapsed_seconds": 5400, "idle_seconds": 900}
@@ -32,7 +32,7 @@ def message(time, calls=()):
 class LiveFixture(RunsFixture):
     def setUp(self):
         super().setUp()
-        clock = mock.patch.object(factory_jobs, "utc_now", return_value=NOW)
+        clock = mock.patch.object(factory_runs, "utc_now", return_value=NOW)
         clock.start()
         self.addCleanup(clock.stop)
 
@@ -145,7 +145,7 @@ class SnapshotTest(LiveFixture):
     def test_a_snapshot_error_clears_it_and_is_a_note(self):
         leftover = {"taken_at": NOW, "stuck_after": DEFAULTS, "runs": [{"name": "x"}]}
         self.make_job(next=self.running(self.builder_name()), running_agents=leftover)
-        with mock.patch.object(factory_jobs, "running_entries",
+        with mock.patch.object(factory_runs, "running_entries",
                                side_effect=ValueError("broken")):
             record = self.sync_record([self.in_progress()])
         self.assertNotIn("running_agents", record)

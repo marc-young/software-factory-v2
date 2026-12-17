@@ -29,6 +29,7 @@ import factory_config
 import factory_gate
 import factory_jobs
 import factory_ledger
+import factory_runs
 
 JOB = "001-a"
 ISSUE = 1
@@ -396,8 +397,8 @@ class MetricsTest(unittest.TestCase):
             events.append("script")
             return None, None
 
-        with mock.patch.object(factory_jobs, "project_metrics", side_effect=metrics), \
-                mock.patch.object(factory_jobs, "job_lock", side_effect=lock):
+        with mock.patch.object(factory_runs, "project_metrics", side_effect=metrics), \
+                mock.patch.object(factory_runs, "job_lock", side_effect=lock):
             self.sync()
         self.assertEqual(events, ["script", "lock"])
 
