@@ -55,6 +55,10 @@ output, time out or fail, and check `metrics` and `metrics_error`.
 - **FR-004**: The timeout MUST be adjustable in tests.
 - **FR-005**: The Gate MUST protect the metrics script (005), so a branch can't
   change how its own job is measured.
+- **FR-006**: The Ledger MUST run the script with the bash found by the shared
+  shell lookup, `factory_config.find_shell` (001), the same lookup as the
+  Gate's (005). When it finds none, the error is
+  `metrics.sh: no bash found on PATH`.
 
 ## Success Criteria *(mandatory)*
 

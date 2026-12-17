@@ -4,10 +4,14 @@ Every factory tool reads its configuration through load() or load_or_exit():
 the shipped config.json, with the optional project-owned config.local.json
 merged over it, then validated. The installed host adapters come from a
 registry object, which tests replace with a fake.
+
+It also holds the shared shell lookup, find_shell(), which the Gate, the
+finish nudge and the Ledger's metrics script use.
 """
 
 import copy
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -230,3 +234,28 @@ def load_or_exit(tool, shipped_path=None, local_path=None, registry=None):
     except ConfigError as e:
         print(e, file=sys.stderr)
         sys.exit(1)
+
+
+def find_shell(path, windows, system_root):
+    """The first bash on the PATH string, or None.
+
+    On Windows, candidates inside <system_root>\\System32 are skipped: that bash
+    launches a different environment. The comparison ignores case.
+    """
+    names = ("bash.exe",) if windows else ("bash",)
+    system = None
+    if windows and system_root:
+        system = (system_root.replace("\\", "/").rstrip("/") + "/System32").casefold()
+    for entry in path.split(os.pathsep):
+        entry = entry.strip().strip('"')
+        if not entry:
+            continue
+        if system is not None:
+            folder = entry.replace("\\", "/").rstrip("/").casefold()
+            if folder == system or folder.startswith(system + "/"):
+                continue
+        for name in names:
+            candidate = os.path.join(entry, name)
+            if os.path.isfile(candidate):
+                return candidate
+    return None

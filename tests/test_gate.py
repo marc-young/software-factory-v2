@@ -698,13 +698,14 @@ class GateTest(GateFixture):
             for name in ("bash.exe", "bash"):
                 (folder / name).write_bytes(b"")
         path = os.pathsep.join([str(system), str(other)])
-        self.assertEqual(factory_gate.find_shell(path, True, str(root)),
+        self.assertEqual(factory_config.find_shell(path, True, str(root)),
                          str(other / "bash.exe"))
-        self.assertEqual(factory_gate.find_shell(path, False, str(root)), str(system / "bash"))
-        self.assertEqual(factory_gate.find_shell(path, True, str(root).upper()),
+        self.assertEqual(factory_config.find_shell(path, False, str(root)),
+                         str(system / "bash"))
+        self.assertEqual(factory_config.find_shell(path, True, str(root).upper()),
                          str(other / "bash.exe"))
-        self.assertIsNone(factory_gate.find_shell(str(system), True, str(root)))
-        self.assertIsNone(factory_gate.find_shell("", False, None))
+        self.assertIsNone(factory_config.find_shell(str(system), True, str(root)))
+        self.assertIsNone(factory_config.find_shell("", False, None))
 
     def test_no_shell_exits_2(self):
         empty = self.dir / "empty"

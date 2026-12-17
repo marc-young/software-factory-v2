@@ -139,3 +139,7 @@ single error line and the non-zero exit.
   the price rows are the only settings that name host models, so they are the
   only settings that change when the host changes. Price rows use full model
   ids, because run records carry full ids (024 FR-006).
+- The configuration module also holds the shared shell lookup
+  (`factory_config.find_shell`), used by the Gate, the finish nudge (005) and
+  the Ledger's metrics script (009). Every tool already imports the module, and
+  it imports no other factory module, so no tool imports another tool for it.

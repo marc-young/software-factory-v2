@@ -10,6 +10,8 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import ast
+import inspect
 import io
 import json
 import os
@@ -23,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BIN_DIR = ROOT / "factory" / "bin"
 sys.path.insert(0, str(BIN_DIR))
 
+import factory_config
 import factory_gate
 import factory_ledger
 
@@ -45,8 +48,8 @@ NO_RUN_RECORDS = "agent runs: the host provides no run records"
 HOOKS = ('{"groups":[{"name":"Hooks","metrics":{"caught":7,"genuine":[5,6]},'
          '"card":["genuine"],"breakdown":{"S3776":3}}]}')
 VALID = '{"groups":[{"name":"Hooks","metrics":{"caught":7}}]}'
-BASH = factory_gate.find_shell(os.environ.get("PATH", ""), os.name == "nt",
-                               os.environ.get("SystemRoot"))
+BASH = factory_config.find_shell(os.environ.get("PATH", ""), os.name == "nt",
+                                 os.environ.get("SystemRoot"))
 NEEDS_BASH = unittest.skipIf(BASH is None, "no bash on PATH to run fixture metrics scripts")
 
 
@@ -331,7 +334,7 @@ class MetricsTest(unittest.TestCase):
     def test_no_bash_is_a_metrics_failure(self):
         self.make_job()
         self.script("exit 0\n")
-        with mock.patch.object(factory_gate, "find_shell", return_value=None):
+        with mock.patch.object(factory_config, "find_shell", return_value=None):
             record = self.sync()
         self.assertEqual(record["metrics_error"], "metrics.sh: no bash found on PATH")
         self.assertEqual(self.names(record), ["Factory"])
@@ -339,11 +342,21 @@ class MetricsTest(unittest.TestCase):
     def test_a_script_that_cannot_start_is_a_metrics_failure(self):
         self.make_job()
         self.script("exit 0\n")
-        with mock.patch.object(factory_gate, "find_shell", return_value="bash"), \
+        with mock.patch.object(factory_config, "find_shell", return_value="bash"), \
                 mock.patch.object(factory_ledger.subprocess, "Popen",
                                   side_effect=OSError(13, "denied")):
             record = self.sync()
         self.assertEqual(record["metrics_error"], "metrics.sh: cannot start: denied")
+
+    def test_the_metrics_runner_does_not_import_the_gate(self):
+        source = inspect.getsource(factory_ledger.run_metrics_script)
+        found = []
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Import):
+                found += [a.name for a in node.names if a.name == "factory_gate"]
+            elif isinstance(node, ast.ImportFrom) and node.module == "factory_gate":
+                found.append(node.module)
+        self.assertEqual(found, [])
 
     @NEEDS_BASH
     def test_an_exception_while_validating_never_fails_the_sync(self):

@@ -67,7 +67,8 @@ def prepare(jobs_dir, job, config, project_root, env):
     if not script.is_file():
         raise factory_gate.GateError(f"the main checkout has no {factory_gate.CHECKS}: "
                                      f"{script.as_posix()}")
-    shell = factory_gate.find_shell(env.get("PATH", ""), os.name == "nt", env.get("SystemRoot"))
+    shell = factory_config.find_shell(env.get("PATH", ""), os.name == "nt",
+                                      env.get("SystemRoot"))
     if shell is None:
         raise factory_gate.GateError("no POSIX shell: no bash found on PATH")
     return shell, script, workspace, environment

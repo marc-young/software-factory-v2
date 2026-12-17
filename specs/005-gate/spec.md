@@ -80,7 +80,9 @@ nudge only. The Gate still decides.
 - The checks' output may not be valid UTF-8. It is decoded with replacement,
   never crashing the Gate.
 - On Windows, the POSIX shell must be the one found on the PATH (for example
-  Git Bash), not a system shell that runs a different environment.
+  Git Bash), not a system shell that runs a different environment. The lookup
+  lives in `factory_config.find_shell` (001), shared by the Gate, the finish
+  nudge and the Ledger's metrics script (009).
 - The adapter gives the nudge the job id, from the `Job: <id>.` line of the
   builder's first prompt (024 US4.1). The nudge itself reads no host format.
 - On a host without H7, there is no nudge. Nothing else changes.
