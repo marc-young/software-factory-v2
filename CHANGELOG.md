@@ -5,7 +5,7 @@ Changes that installed projects must act on, newest first. Head each entry
 and ignore lines, which the updater makes) and `### Manual steps` (anything
 else). The updater reads the entries newer than a project's pin.
 
-## #PRNUM: The Ledger's job core moves to factory_jobs.py
+## #219: The Ledger's job core moves to factory_jobs.py
 
 ### Applied steps
 - allow `Bash(python3 -B factory/bin/factory_jobs.py:*)`
