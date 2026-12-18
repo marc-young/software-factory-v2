@@ -139,6 +139,10 @@ Light or Dark, and the browser remembers the choice.
 The job record fields the page reads are listed in spec 017's Job record
 fields table, and `python3 -B -m unittest tests.test_dashboard_fields` checks
 that table against the page, a Ledger-written record and the fixtures.
+The agent-run row's keys are listed in spec 008's Agent-run row fields table,
+and `python3 -B -m unittest tests.test_agent_run_fields` checks that table
+against a row the run tool writes and against the row keys health and the
+OpenTelemetry export read.
 
 The Job Ledger moves jobs: `python3 -B factory/bin/factory_ledger.py move <job> <stage>`.
 After a move is saved, moves post factory comments and set labels on the forge's issue and PR.
