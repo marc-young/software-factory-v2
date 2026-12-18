@@ -2,8 +2,10 @@
 
 Each specs/<folder>/spec.md declares the files it governs in one **Governs**:
 header line. The check fails when a declaration is malformed, when a governed
-path is missing, when a file under factory/bin/ or factory/agents/ has no
-governing spec, when origin/<base_branch> is missing, or when the branch
+path is missing, when a file under factory/bin/ or factory/agents/, or a
+Python file directly in a host adapter folder factory/hosts/<adapter>/ (every
+adapter, matched by that pattern, never by name), has no governing spec, when
+origin/<base_branch> is missing, or when the branch
 changes a governed file but none of the specs that govern it. A job's build
 report excuses that last rule, and only it, with one line
 `No spec change needed: <reason>`.
@@ -36,6 +38,7 @@ from tests.test_ledger_create import git
 GOVERNS = "**Governs**:"
 REASON = "No spec change needed:"
 COVERED = ("factory/bin", "factory/agents")
+HOSTS = "factory/hosts"
 PATH_ITEM = re.compile(r"`([^`]*)`")
 DRIVE = re.compile(r"[A-Za-z]:")
 
@@ -113,18 +116,30 @@ def specs_by_file(governs):
     return {path: sorted(names) for path, names in specs.items()}
 
 
+def is_adapter_python(path):
+    """Whether path is a Python file directly in an adapter folder factory/hosts/<adapter>/."""
+    parts = path.split("/")
+    return len(parts) == 4 and "/".join(parts[:2]) == HOSTS and parts[3].endswith(".py")
+
+
 def staleness_problems(root, governs):
-    """Missing governed paths and tracked factory/bin and factory/agents files no spec governs."""
+    """Missing governed paths and tracked covered files no spec governs.
+
+    Covered: every file under factory/bin and factory/agents, and every Python
+    file directly in an adapter folder factory/hosts/<adapter>/.
+    """
     problems = []
     for spec, paths in sorted(governs.items()):
         for path in paths:
             if not (root / path).is_file():
                 problems.append(f"{path}: governed by {spec}, but no such file")
-    code, out = run_git(root, "ls-files", "-z", "--", *COVERED)
+    code, out = run_git(root, "ls-files", "-z", "--", *COVERED, HOSTS)
     if code:
-        return problems + [f"git ls-files {' '.join(COVERED)} failed in {root}"]
+        return problems + [f"git ls-files {' '.join(COVERED)} {HOSTS} failed in {root}"]
     governed = specs_by_file(governs)
-    for path in sorted(p for p in out.decode("utf-8").split("\0") if p):
+    listed = [p for p in out.decode("utf-8").split("\0") if p]
+    covered = [p for p in listed if not p.startswith(HOSTS + "/") or is_adapter_python(p)]
+    for path in sorted(covered):
         if path not in governed:
             problems.append(f"{path}: no spec governs it")
     return problems
@@ -213,6 +228,9 @@ SPEC_B = "specs/002-beta/spec.md"
 TOOL = "factory/bin/tool_a.py"
 SHARED = "factory/bin/shared.py"
 AGENT = "factory/agents/agent_b.md"
+SPEC_C = "specs/003-gamma/spec.md"
+ADAPTER = "factory/hosts/fake-host"
+ADAPTER_LOG = f"{ADAPTER}/run_log.py"
 
 
 def spec_text(*governs_lines):
@@ -255,7 +273,9 @@ class FakeRepoTest(unittest.TestCase):
             "README.md": "base\n",
             SPEC_A: spec_text(governs_line(TOOL, SHARED)),
             SPEC_B: spec_text(governs_line(SHARED, AGENT)),
+            SPEC_C: spec_text(governs_line(ADAPTER_LOG)),
             TOOL: "print('a')\n",
+            ADAPTER_LOG: "print('log')\n",
             SHARED: "print('shared')\n",
             AGENT: "# Agent B\n",
         })
@@ -349,6 +369,22 @@ class DiffRuleTest(FakeRepoTest):
         git(self.workspace, "add", "--", TOOL)
         self.assertEqual(self.run_check(), ([], ""))
 
+    def test_adapter_file_changed_without_its_spec_fails(self):
+        self.commit({ADAPTER_LOG: "print('log2')\n"})
+        self.assertEqual(self.run_check(), (
+            [f"{ADAPTER_LOG}: changed, but none of its specs changed: {SPEC_C}"], ""))
+
+    def test_adapter_file_changed_with_reason_passes(self):
+        self.commit({ADAPTER_LOG: "print('log2')\n"})
+        self.write_report("STATUS: READY (round 1)\n\nNo spec change needed: a comment\n")
+        self.assertEqual(self.run_check(),
+                         ([], "spec governance: no spec change needed: a comment\n"))
+
+    def test_adapter_file_changed_with_its_spec_passes(self):
+        self.commit({ADAPTER_LOG: "print('log2')\n",
+                     SPEC_C: spec_text(governs_line(ADAPTER_LOG)) + "More.\n"})
+        self.assertEqual(self.run_check(), ([], ""))
+
     def test_missing_base_ref_fails_naming_it(self):
         git(self.main, "update-ref", "-d", f"refs/remotes/origin/{BASE}")
         failures, _ = self.run_check()
@@ -372,6 +408,21 @@ class StalenessRuleTest(FakeRepoTest):
         failures, _ = self.run_check()
         self.assertEqual(failures, ["factory/agents/new.md: no spec governs it",
                                     "factory/bin/new_tool.py: no spec governs it"])
+
+    def test_ungoverned_adapter_python_file_fails_even_with_reason(self):
+        self.commit({f"{ADAPTER}/new_hook.py": "x = 1\n",
+                     "factory/hosts/other-host/status.py": "y = 2\n"})
+        self.write_report(self.REPORT)
+        failures, _ = self.run_check()
+        self.assertEqual(failures, [f"{ADAPTER}/new_hook.py: no spec governs it",
+                                    "factory/hosts/other-host/status.py: no spec governs it"])
+
+    def test_adapter_tests_non_python_and_fixture_adapter_files_are_not_covered(self):
+        self.commit({f"{ADAPTER}/tests/test_hook.py": "z = 3\n",
+                     f"{ADAPTER}/adapter.json": "{}\n",
+                     f"{ADAPTER}/notes/limits.md": "# Notes\n",
+                     "tests/fixtures/hosts/fake-host/run_log.py": "w = 4\n"})
+        self.assertEqual(self.run_check(), ([], ""))
 
 
 class DeclarationTest(FakeRepoTest):
