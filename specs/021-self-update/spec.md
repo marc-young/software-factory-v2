@@ -129,9 +129,14 @@ the updater makes them in its own commit; **manual steps** go to a human.
 - **FR-001**: The updater MUST never write, or delete, a gate-protected file,
   and MUST never write a project-owned file other than the upstream pin.
 - **FR-002**: The gate-protected list it uses MUST equal the Gate's
-  factory-owned list. A test keeps the two in step.
+  factory-owned list. A test keeps the two in step. The updater takes it from
+  the Gate, which it imports; the Gate never imports the updater (ADR 0223).
 - **FR-003**: The upstream MUST be `--from`, else `upstream_url` from config,
-  else the built-in default. The ref defaults to `main`.
+  else the built-in default. The ref defaults to `main`. The default and this
+  rule (`factory_config.upstream_url`), the pin path, the changelog path, the
+  short SHA length, the regular file modes and the old-pin pattern live in the
+  configuration module (001), which the updater and the Gate's US6 allowance
+  share; the updater binds them to its own names.
 - **FR-004**: Files MUST be written through version control's line-ending
   rules, so that checkouts stay consistent.
 - **FR-005**: The update off-switch file MUST make `/factory run` skip the

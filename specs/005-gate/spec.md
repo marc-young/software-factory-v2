@@ -3,7 +3,7 @@
 **Feature Branch**: `005-gate`
 **Created**: 2026-11-27
 **Status**: Draft
-**Depends on**: 001, 002, 024; 021 for US6 only (the shared changelog parser)
+**Depends on**: 001 (also for US6's shared upstream names), 002, 024; 021 for US6 only (the shared changelog parser)
 **Governs**: `factory/bin/factory_gate.py`, `factory/bin/factory_nudge.py`
 
 ## User Scenarios & Testing *(mandatory)*
@@ -189,7 +189,8 @@ lacks. Check the verdict and the hit.
    and the Summary says the file only adds upstream's applied steps.
 2. **Given** the allowed list, **Then** the Gate derived it itself: it fetched
    `main` from `upstream_url` (from the main checkout's configuration, else
-   the updater's default), checked that the branch's new pin is a full
+   the default upstream the updater uses too, from the configuration module,
+   001), checked that the branch's new pin is a full
    40-character SHA on that history and that the old pin (at the merge base)
    resolves to a commit, read the changelog from both upstream commits in the
    object store, and parsed it with the same parser the updater uses (021).
@@ -293,7 +294,10 @@ and the hit.
 - **FR-009**: The verdict is PASS only when no protected file changed **and**
   the checks exit 0 or every test they named passed on a rerun (US5).
 - **FR-010**: The changelog parser that US6 uses MUST be the updater's own
-  (021 FR-008), so the Gate allows exactly what the updater applies.
+  (021 FR-008), so the Gate allows exactly what the updater applies. The pin
+  path, changelog path, default upstream and `upstream_url` rule that US6
+  shares with the updater come from the configuration module (001), so the
+  Gate never imports the updater; the updater imports the Gate (ADR 0223).
 
 ## Success Criteria *(mandatory)*
 
