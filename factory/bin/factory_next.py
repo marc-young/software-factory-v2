@@ -59,6 +59,7 @@ import factory_forge
 import factory_gate
 import factory_hosts
 import factory_jobs as jobs
+import factory_moves as moves
 import factory_route
 import factory_runs as runs
 
@@ -219,8 +220,8 @@ class NextAction:
     def move(self, to, what=None):
         """One locked Ledger move, then one MOVED line; its warnings go to stderr."""
         before = self.stage
-        _, failed, warning = jobs.make_move(self.job_dir, to, self.config, self.forge,
-                                            self.project_root)
+        _, failed, warning = moves.make_move(self.job_dir, to, self.config, self.forge,
+                                             self.project_root)
         self.load()
         if what is None:
             what = f"{before} {ARROW} {to}"
@@ -455,7 +456,7 @@ class NextAction:
         root, number = self.project_root, self.record.get("issue")
         author = self.forge.issue(root, number)["author"]
         comments = self.forge.issue_comments(root, number)
-        return jobs.author_replied(self.record, comments, author, self.forge.operator(root))
+        return moves.author_replied(self.record, comments, author, self.forge.operator(root))
 
     def step_agents(self):
         """The names of the current step's agents: name -> (agent type, reviewer or None)."""

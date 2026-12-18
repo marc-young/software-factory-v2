@@ -1,14 +1,18 @@
-"""Tests for the Ledger's layers: the job core sits below the Gate and next (ADR 0214), and
-the agent-run layer sits between the core and the Ledger's command line (ADR 0215), and
-for the rule that no tool imports upward from inside a function (ADR 0223).
+"""Tests for the Ledger's layers: the job core sits below the Gate and next (ADR 0214),
+the agent-run layer sits between the core and the Ledger's command line (ADR 0215), the
+moves layer sits between the core and the Ledger's command line, the Gate and next
+(ADR 0227), and for the rule that no tool imports upward from inside a function (ADR 0223).
 
 The tests parse the source with ast and import none of the tools they check.
-factory_ledger.py, factory_jobs.py and factory_runs.py hold no import of
-factory_gate or factory_next inside a function or method, and factory_jobs.py
-imports neither anywhere. factory_runs.py never imports factory_ledger,
-factory_gate, factory_next or factory_route, and no function, method or lambda
-in it imports any factory_* module. factory_jobs.py never imports
-factory_runs. No function, method or lambda in any *.py file directly in
+factory_ledger.py, factory_jobs.py, factory_runs.py and factory_moves.py hold no
+import of factory_gate or factory_next inside a function or method, and
+factory_jobs.py imports neither anywhere. factory_runs.py never imports
+factory_ledger, factory_gate, factory_next or factory_route, and no function,
+method or lambda in it imports any factory_* module. factory_jobs.py never
+imports factory_runs or factory_moves, at the top or in a function.
+factory_moves.py never imports factory_ledger, factory_gate or factory_next. In
+factory_jobs.py and factory_moves.py no section uses a name a later section
+defines (ADR 0224). No function, method or lambda in any *.py file directly in
 factory/bin/ imports a factory_* module: each tool imports what it needs at the
 top, so a dependency can only point down.
 """
@@ -26,6 +30,8 @@ BIN_DIR = ROOT / "factory" / "bin"
 UPWARD = ("factory_gate", "factory_next")
 ABOVE_RUNS = ("factory_ledger", "factory_gate", "factory_next", "factory_route")
 RUNS_LAYER = ("factory_runs",)
+ABOVE_MOVES = ("factory_ledger", "factory_gate", "factory_next")
+MOVES_LAYER = ("factory_moves",)
 FACTORY_PREFIX = "factory_"
 SECTION_PREFIX = "# ---- "
 
@@ -179,6 +185,23 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(upward_imports(source, False, RUNS_LAYER),
                          [(2, "factory_runs"), (6, "factory_runs")])
 
+    def test_it_finds_an_import_of_the_moves_layer(self):
+        source = ("import json\nfrom factory_moves import move\n\n\ndef f():\n"
+                  "    import factory_moves\n")
+        self.assertEqual(upward_imports(source, False, MOVES_LAYER),
+                         [(2, "factory_moves"), (6, "factory_moves")])
+        self.assertEqual(upward_imports(source, True, MOVES_LAYER), [(6, "factory_moves")])
+
+    def test_it_finds_every_module_above_the_moves_layer(self):
+        source = ("import json\nimport factory_ledger\nfrom factory_gate import GateError\n"
+                  "\n\ndef f():\n    import factory_next as nxt\n")
+        self.assertEqual(upward_imports(source, False, ABOVE_MOVES),
+                         [(2, "factory_ledger"), (3, "factory_gate"), (7, "factory_next")])
+
+    def test_the_moves_layer_may_import_the_core(self):
+        source = "import factory_forge\nfrom factory_jobs import TOOL, git\n"
+        self.assertEqual(upward_imports(source, False, ABOVE_MOVES), [])
+
     def test_it_finds_any_factory_import_in_a_function_or_method(self):
         source = ("import factory_config\n\n\ndef f():\n    import factory_jobs\n"
                   "    from factory_hosts import run_log\n    import json\n\n\n"
@@ -216,7 +239,8 @@ class CheckerTest(unittest.TestCase):
 
 class LayersTest(unittest.TestCase):
     def test_no_in_function_import_of_the_gate_or_next(self):
-        for name in ("factory_ledger.py", "factory_jobs.py", "factory_runs.py"):
+        for name in ("factory_ledger.py", "factory_jobs.py", "factory_runs.py",
+                     "factory_moves.py"):
             with self.subTest(file=name):
                 self.assertEqual(upward_imports(tool_source(name), True), [])
 
@@ -231,6 +255,17 @@ class LayersTest(unittest.TestCase):
 
     def test_the_job_core_never_imports_the_run_layer(self):
         self.assertEqual(upward_imports(tool_source("factory_jobs.py"), False, RUNS_LAYER), [])
+
+    def test_the_job_core_never_imports_the_moves_layer(self):
+        self.assertEqual(upward_imports(tool_source("factory_jobs.py"), False, MOVES_LAYER), [])
+
+    def test_the_moves_layer_never_imports_the_ledger_the_gate_or_next(self):
+        self.assertEqual(upward_imports(tool_source("factory_moves.py"), False, ABOVE_MOVES), [])
+
+    def test_no_section_of_the_core_or_the_moves_layer_uses_a_later_section(self):
+        for name in ("factory_jobs.py", "factory_moves.py"):
+            with self.subTest(file=name):
+                self.assertEqual(forward_links(tool_source(name)), [])
 
     def test_no_tool_imports_a_factory_module_in_a_function(self):
         paths = sorted(BIN_DIR.glob("*.py"))

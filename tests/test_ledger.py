@@ -30,6 +30,7 @@ sys.path.insert(0, str(BIN_DIR))
 import factory_forge
 import factory_jobs
 import factory_ledger
+import factory_moves
 from tests.repo_template import from_template, no_maintenance
 
 HOST = "fake-host"
@@ -1153,7 +1154,7 @@ class LedgerTest(unittest.TestCase):
     def test_every_failed_write_is_named_and_the_cleanup_warning_stays_its_own_line(self):
         self.forge = FakeForge(fail={"comment", "remove_label"})
         self.intake_job("REJECT")
-        with mock.patch.object(factory_jobs, "cleanup", return_value="cleanup warning"):
+        with mock.patch.object(factory_moves, "cleanup", return_value="cleanup warning"):
             code, out, err = self.run_main("move", JOB, "rejected")
         self.assertEqual((code, out), (0, f"{JOB}: rejected (round 1)\n"))
         lines = err.splitlines()
@@ -1302,8 +1303,9 @@ class DecisionRecordTest(unittest.TestCase):
             self.assertIn(phrase, text)
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("post factory comments and set labels", agents)
-        for phrase in ("forge writes after the save", "needs-human label", "intake-<k>.md"):
-            self.assertIn(phrase, factory_jobs.__doc__)
+        for phrase in ("forge writes after the save", "needs-human label"):
+            self.assertIn(phrase, factory_moves.__doc__)
+        self.assertIn("intake-<k>.md", factory_jobs.__doc__)
         for phrase in ("comment", "marker", "label", "ready for review"):
             self.assertIn(phrase, factory_forge.__doc__)
 

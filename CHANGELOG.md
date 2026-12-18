@@ -5,6 +5,12 @@ Changes that installed projects must act on, newest first. Head each entry
 and ignore lines, which the updater makes) and `### Manual steps` (anything
 else). The updater reads the entries newer than a project's pin.
 
+## #228: The job store's moves and queue move to factory_moves.py
+
+### Applied steps
+- allow `Bash(python3 -B factory/bin/factory_moves.py:*)`
+- allow `Bash(python -B factory/bin/factory_moves.py:*)`
+
 ## #220: Spec 008's run sections move to factory_runs.py
 
 ### Applied steps

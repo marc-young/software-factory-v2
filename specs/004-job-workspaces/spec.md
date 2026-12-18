@@ -4,7 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 002
-**Governs**: `factory/bin/factory_jobs.py`
+**Governs**: `factory/bin/factory_jobs.py`, `factory/bin/factory_moves.py`
 
 ## User Scenarios & Testing *(mandatory)*
 

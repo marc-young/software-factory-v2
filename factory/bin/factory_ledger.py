@@ -80,12 +80,12 @@ import factory_gate
 import factory_hosts
 import factory_next
 from factory_jobs import (
-    ISSUE_NUMBER, JOBS_DIR, REMOTE, TOOL, Move, Refusal, UsageError, answer, config_label,
-    create, find_job, git, git_text, head_commit, header, is_int, job_lock, log_refusal,
-    make_move, move, one_line, operator_move, push, queue, read_record, read_text,
-    refresh_snapshot, refusal_line, remote_branch_commit, request, round_number, run_cleanup,
-    run_review, run_summary, write_text,
+    ISSUE_NUMBER, JOBS_DIR, REMOTE, TOOL, Refusal, UsageError, config_label, create, find_job,
+    git, git_text, head_commit, header, is_int, job_lock, log_refusal, one_line, push,
+    read_record, read_text, refresh_snapshot, refusal_line, remote_branch_commit, round_number,
+    run_cleanup, run_review, run_summary, write_text,
 )
+from factory_moves import Move, answer, make_move, move, operator_move, queue, request
 from factory_runs import run_live, run_run_end, run_run_start, run_sync
 
 

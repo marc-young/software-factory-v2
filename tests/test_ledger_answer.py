@@ -22,6 +22,7 @@ sys.path.insert(0, str(BIN_DIR))
 import factory_forge
 import factory_jobs
 import factory_ledger
+import factory_moves
 from tests import test_ledger
 from tests.test_ledger import CONFIG, HOST, ISSUE, JOB
 
@@ -175,9 +176,9 @@ class AnswerRequestTest(unittest.TestCase):
              "body": f"{factory_forge.MARKER}\n### Factory intake: NEEDS-INFO\n"},
             {"author": OPERATOR, "created_at": "2026-01-02T00:00:00Z", "body": posted},
         ]
-        self.assertTrue(factory_jobs.author_replied(record, comments, AUTHOR, OPERATOR))
+        self.assertTrue(factory_moves.author_replied(record, comments, AUTHOR, OPERATOR))
         marked = [comments[0], dict(comments[1], body=f"{factory_forge.MARKER}\n{posted}")]
-        self.assertFalse(factory_jobs.author_replied(record, marked, AUTHOR, OPERATOR))
+        self.assertFalse(factory_moves.author_replied(record, marked, AUTHOR, OPERATOR))
 
     # ---- request (US3.6) ---------------------------------------------------
 
