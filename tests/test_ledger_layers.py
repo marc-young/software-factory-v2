@@ -27,6 +27,7 @@ UPWARD = ("factory_gate", "factory_next")
 ABOVE_RUNS = ("factory_ledger", "factory_gate", "factory_next", "factory_route")
 RUNS_LAYER = ("factory_runs",)
 FACTORY_PREFIX = "factory_"
+SECTION_PREFIX = "# ---- "
 
 
 def imported_modules(node):
@@ -63,6 +64,75 @@ def upward_imports(source, in_functions_only, modules=UPWARD):
 def factory_imports_in_functions(source):
     """(line, module) for each import of a factory_* module inside a function or lambda."""
     return matching_imports(source, True, lambda module: module.startswith(FACTORY_PREFIX))
+
+
+def section_name(line):
+    """The name in a section comment line: `# ---- <name> ----`."""
+    return line.strip("#- ")
+
+
+def section_starts(source):
+    """(line, name) for each section comment line, in file order."""
+    return [(number, section_name(line))
+            for number, line in enumerate(source.splitlines(), start=1)
+            if line.startswith(SECTION_PREFIX)]
+
+
+def defined_names(node):
+    """The top-level names a module-level statement defines."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return [node.name]
+    if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        return [n.id for target in targets for n in ast.walk(target) if isinstance(n, ast.Name)]
+    return []
+
+
+def bound_names(node):
+    """The names a top-level function or class binds itself, inside its own body."""
+    bound = set()
+    for inner in ast.walk(node):
+        if isinstance(inner, ast.Name) and not isinstance(inner.ctx, ast.Load):
+            bound.add(inner.id)
+        elif isinstance(inner, ast.arg):
+            bound.add(inner.arg)
+        elif isinstance(inner, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if inner is not node:
+                bound.add(inner.name)
+        elif isinstance(inner, (ast.Import, ast.ImportFrom)):
+            bound.update((alias.asname or alias.name).split(".")[0] for alias in inner.names)
+        elif isinstance(inner, ast.ExceptHandler) and inner.name:
+            bound.add(inner.name)
+        elif isinstance(inner, (ast.Global, ast.Nonlocal)):
+            bound.update(inner.names)
+    return bound
+
+
+def forward_links(source):
+    """(from section, to section, name) for each top-level function or class that uses a name
+    a later section defines; names above the first section comment are in section ""."""
+    starts = section_starts(source)
+    names = [""] + [name for _, name in starts]
+
+    def section_of(line):
+        return sum(1 for start, _ in starts if start < line)
+
+    tree = ast.parse(source)
+    defined = {}
+    for node in tree.body:
+        for name in defined_names(node):
+            defined.setdefault(name, section_of(node.lineno))
+    found = set()
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        own = section_of(node.lineno)
+        bound = bound_names(node)
+        for inner in ast.walk(node):
+            if (isinstance(inner, ast.Name) and isinstance(inner.ctx, ast.Load)
+                    and inner.id not in bound and defined.get(inner.id, own) > own):
+                found.add((names[own], names[defined[inner.id]], inner.id))
+    return sorted(found)
 
 
 def tool_source(name):
@@ -120,6 +190,28 @@ class CheckerTest(unittest.TestCase):
         source = ("import factory_jobs\nfrom factory_hosts import run_log\n\n\ndef f():\n"
                   "    return factory_jobs, run_log\n")
         self.assertEqual(factory_imports_in_functions(source), [])
+
+    def test_it_finds_a_use_of_a_later_section(self):
+        source = ("# ---- first ----\n\ndef f():\n    return g() + LIMIT\n\n\n"
+                  "# ---- second ----\n\nLIMIT = 3\n\n\ndef g():\n    return 1\n")
+        self.assertEqual(forward_links(source),
+                         [("first", "second", "LIMIT"), ("first", "second", "g")])
+
+    def test_a_use_of_an_earlier_or_the_same_section_is_not_found(self):
+        source = ("# ---- first ----\n\ndef f():\n    return 1\n\n\n"
+                  "def h():\n    return f()\n\n\n"
+                  "# ---- second ----\n\nclass G:\n    def run(self):\n        return f() + h()\n")
+        self.assertEqual(forward_links(source), [])
+
+    def test_a_name_the_function_binds_itself_is_not_found(self):
+        source = ("# ---- first ----\n\ndef f(g):\n    LIMIT = 2\n    return g + LIMIT\n\n\n"
+                  "# ---- second ----\n\nLIMIT = 3\n\n\ndef g():\n    return 1\n")
+        self.assertEqual(forward_links(source), [])
+
+    def test_a_name_above_the_first_section_is_not_found(self):
+        source = ("LIMIT = 3\n\n\ndef base():\n    return LIMIT\n\n\n"
+                  "# ---- first ----\n\ndef f():\n    return base() + LIMIT\n")
+        self.assertEqual(forward_links(source), [])
 
 
 class LayersTest(unittest.TestCase):
