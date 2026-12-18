@@ -52,8 +52,9 @@ permission settings, each by its exact path; otherwise nothing is fetched and
 the file is factory-owned as above. The Gate takes nothing from the branch on
 trust. It reads the new pin (factory/UPSTREAM at HEAD, a full 40-character
 SHA) and the old pin (at the merge base, hex) from git objects, fetches main
-from upstream_url (the main checkout's merged configuration, else the
-updater's DEFAULT_UPSTREAM) with git fetch --no-tags --quiet <url> main,
+from upstream_url (the main checkout's merged configuration, else
+factory_config's DEFAULT_UPSTREAM, which the updater uses too) with
+git fetch --no-tags --quiet <url> main,
 checks that the new pin is FETCH_HEAD or an ancestor of it and that the old
 pin resolves to a commit, and parses CHANGELOG.md at both pins with the
 updater's own parser, factory_changelog. The allowed values are the `allow`
@@ -207,8 +208,8 @@ RERUN_ATTEMPTS = 2
 RERUN_LIMIT = 20
 FIRST_FAILURE = 200
 # 005 US6: the applied-step allowance fetches this upstream branch, and the new
-# pin must be a full SHA on it. The pin, changelog and URL names are the
-# updater's (allowance_names).
+# pin must be a full SHA on it. The pin, changelog and URL names are
+# factory_config's, shared with the updater (ADR 0223).
 UPSTREAM_BRANCH = "main"
 FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
 # 005 US7: the new-tool allowance's tool paths (case-sensitive; a name of letters,
@@ -347,12 +348,6 @@ class NoAllowance(Exception):
     """The allowance was considered and doesn't apply. Its message is the reason."""
 
 
-def allowance_names():
-    """The updater's module, imported here because factory_update imports this one."""
-    import factory_update
-    return factory_update
-
-
 def git_ok(workspace, *args):
     """(exit code, stdout bytes) of git; a git that can't start is a NoAllowance."""
     try:
@@ -367,30 +362,30 @@ def commit_of(workspace, name):
     return out.decode("utf-8", "replace").strip() if code == 0 else None
 
 
-def pin_at(workspace, commit, where, update):
+def pin_at(workspace, commit, where):
     """factory/UPSTREAM at commit from the object store, stripped."""
-    code, out = git_ok(workspace, "cat-file", "blob", f"{commit}:{update.PIN}")
+    code, out = git_ok(workspace, "cat-file", "blob", f"{commit}:{factory_config.PIN}")
     if code != 0:
-        raise NoAllowance(f"no {update.PIN} at {where}")
+        raise NoAllowance(f"no {factory_config.PIN} at {where}")
     try:
         return out.decode("utf-8").strip()
     except UnicodeDecodeError:
-        raise NoAllowance(f"{update.PIN} at {where} is not UTF-8") from None
+        raise NoAllowance(f"{factory_config.PIN} at {where} is not UTF-8") from None
 
 
-def changelog_at(workspace, commit, update):
+def changelog_at(workspace, commit):
     """The changelog's entries at an upstream commit, or None when it has none."""
-    code, out = git_ok(workspace, "cat-file", "blob", f"{commit}:{update.CHANGELOG}")
+    code, out = git_ok(workspace, "cat-file", "blob", f"{commit}:{factory_config.CHANGELOG}")
     if code != 0:
         return None
     try:
         return factory_changelog.parse(out.decode("utf-8"))
     except UnicodeDecodeError:
-        raise NoAllowance(f"{update.CHANGELOG} at upstream {commit[:update.SHORT]} "
-                          f"is not UTF-8") from None
+        raise NoAllowance(f"{factory_config.CHANGELOG} at upstream "
+                          f"{commit[:factory_config.SHORT]} is not UTF-8") from None
 
 
-def settings_at(workspace, commit, path, where, update):
+def settings_at(workspace, commit, path, where):
     """The permission settings at commit as parsed JSON, checked (US6.4)."""
     code, out = git_ok(workspace, "ls-tree", "-z", commit, "--", path)
     entry = None
@@ -400,7 +395,7 @@ def settings_at(workspace, commit, path, where, update):
             entry = meta.decode("ascii", "replace").split(" ")
     if entry is None:
         raise NoAllowance(f"{path} is missing at {where}")
-    if len(entry) != 3 or entry[1] != "blob" or entry[0] not in update.REGULAR_MODES:
+    if len(entry) != 3 or entry[1] != "blob" or entry[0] not in factory_config.REGULAR_MODES:
         raise NoAllowance(f"{path} at {where} is not a regular file")
     code, data = git_ok(workspace, "cat-file", "blob", entry[2])
     if code != 0:
@@ -520,18 +515,18 @@ def appended_entries(path, old, new, allowed,
     return appended
 
 
-def allowed_change(workspace, merge_base, head, permissions, config, update):
+def allowed_change(workspace, merge_base, head, permissions, config):
     """(appended entries, short new pin) of a valid allowance; raise NoAllowance otherwise."""
-    new_pin = pin_at(workspace, head, "HEAD", update)
-    old_pin = pin_at(workspace, merge_base, "the merge base", update)
+    new_pin = pin_at(workspace, head, "HEAD")
+    old_pin = pin_at(workspace, merge_base, "the merge base")
     if not FULL_SHA.fullmatch(new_pin):
         raise NoAllowance(f"new pin {factory_config.quote(new_pin)} is not a full "
                           f"40-character SHA")
-    if not update.HEX.fullmatch(old_pin):
+    if not factory_config.HEX.fullmatch(old_pin):
         raise NoAllowance(f"old pin {factory_config.quote(old_pin)} is not hex")
     try:
-        url = update.upstream_url(None, config)
-    except update.UpdateError as e:
+        url = factory_config.upstream_url(None, config)
+    except factory_config.ConfigError as e:
         raise NoAllowance(str(e)) from None
     if url.startswith("-"):
         raise NoAllowance(f"upstream_url {url} starts with -")
@@ -548,17 +543,17 @@ def allowed_change(workspace, merge_base, head, permissions, config, update):
     if old is None:
         raise NoAllowance(f"old pin {old_pin} is not a commit after fetching "
                           f"{UPSTREAM_BRANCH} from {url}")
-    short = new[:update.SHORT]
-    entries = changelog_at(workspace, new, update)
-    fresh = factory_changelog.new_entries(entries or [], changelog_at(workspace, old, update))
+    short = new[:factory_config.SHORT]
+    entries = changelog_at(workspace, new)
+    fresh = factory_changelog.new_entries(entries or [], changelog_at(workspace, old))
     allowed = []
     for entry in fresh:
         if entry.malformed:
             raise NoAllowance(f"malformed applied step in #{entry.pr} at upstream {short}: "
                               f"{factory_config.quote(entry.malformed[0])}")
         allowed += [value for kind, value in entry.applied if kind == "allow"]
-    before = settings_at(workspace, merge_base, permissions, "the merge base", update)
-    after = settings_at(workspace, head, permissions, "HEAD", update)
+    before = settings_at(workspace, merge_base, permissions, "the merge base")
+    after = settings_at(workspace, head, permissions, "HEAD")
     return appended_entries(permissions, before, after, allowed), short
 
 
@@ -569,13 +564,11 @@ def update_allowance(workspace, merge_base, head, changes, permissions, config):
     permission settings, each by its exact path; nothing is fetched otherwise.
     Any failure is a reason, never an exception (fail closed).
     """
-    update = allowance_names()
     paths = [path for _, path in changes]
-    if update.PIN not in paths or permissions not in paths:
+    if factory_config.PIN not in paths or permissions not in paths:
         return None
     try:
-        entries, short = allowed_change(workspace, merge_base, head, permissions, config,
-                                        update)
+        entries, short = allowed_change(workspace, merge_base, head, permissions, config)
     except NoAllowance as e:
         return Allowance(permissions, None, None, one_line(str(e)))
     except RecursionError:
@@ -604,9 +597,8 @@ def tool_entries(workspace, merge_base, head, changes, permissions, adapter, too
             raise NoAllowance(f"the branch deletes the factory tool {path}")
     derived = [template.replace(TOOL_PLACEHOLDER, tool) for tool in tools
                for template in templates]
-    update = allowance_names()
-    before = settings_at(workspace, merge_base, permissions, "the merge base", update)
-    after = settings_at(workspace, head, permissions, "HEAD", update)
+    before = settings_at(workspace, merge_base, permissions, "the merge base")
+    after = settings_at(workspace, head, permissions, "HEAD")
     appended = appended_entries(permissions, before, after, derived,
                                 "which is not an entry for a new tool")
     for entry in derived:
@@ -624,7 +616,7 @@ def new_tool_allowance(workspace, merge_base, head, changes, permissions, adapte
     """
     paths = [path for _, path in changes]
     tools = [path for status, path in changes if status == "A" and NEW_TOOL.fullmatch(path)]
-    if permissions not in paths or allowance_names().PIN in paths or not tools:
+    if permissions not in paths or factory_config.PIN in paths or not tools:
         return None
     try:
         entries = tool_entries(workspace, merge_base, head, changes, permissions, adapter, tools)

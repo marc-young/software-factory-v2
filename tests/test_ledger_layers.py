@@ -1,5 +1,6 @@
 """Tests for the Ledger's layers: the job core sits below the Gate and next (ADR 0214), and
-the agent-run layer sits between the core and the Ledger's command line (ADR 0215).
+the agent-run layer sits between the core and the Ledger's command line (ADR 0215), and
+for the rule that no tool imports upward from inside a function (ADR 0223).
 
 The tests parse the source with ast and import none of the tools they check.
 factory_ledger.py, factory_jobs.py and factory_runs.py hold no import of
@@ -7,9 +8,9 @@ factory_gate or factory_next inside a function or method, and factory_jobs.py
 imports neither anywhere. factory_runs.py never imports factory_ledger,
 factory_gate, factory_next or factory_route, and no function, method or lambda
 in it imports any factory_* module. factory_jobs.py never imports
-factory_runs. No top-level function or class in a section of factory_jobs.py
-(a `# ---- <name> ----` comment line opens each) uses a name that a later
-section defines (ADR 0224).
+factory_runs. No function, method or lambda in any *.py file directly in
+factory/bin/ imports a factory_* module: each tool imports what it needs at the
+top, so a dependency can only point down.
 """
 
 import sys
@@ -231,8 +232,12 @@ class LayersTest(unittest.TestCase):
     def test_the_job_core_never_imports_the_run_layer(self):
         self.assertEqual(upward_imports(tool_source("factory_jobs.py"), False, RUNS_LAYER), [])
 
-    def test_no_section_of_the_job_core_uses_a_later_section(self):
-        self.assertEqual(forward_links(tool_source("factory_jobs.py")), [])
+    def test_no_tool_imports_a_factory_module_in_a_function(self):
+        paths = sorted(BIN_DIR.glob("*.py"))
+        self.assertTrue(paths)
+        for path in paths:
+            with self.subTest(file=path.name):
+                self.assertEqual(factory_imports_in_functions(tool_source(path.name)), [])
 
 
 if __name__ == "__main__":

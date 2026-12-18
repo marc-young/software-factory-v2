@@ -211,7 +211,7 @@ READY_LINE = re.compile(r"^STATUS: READY \(round (\d+)\)$")
 NO_ROUND_LINE = re.compile(r"^STATUS: READY\s*$")
 HUNK = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 PRNUM_HEADING = b"## #PRNUM:"
-CHANGELOG = "CHANGELOG.md"
+CHANGELOG = factory_config.CHANGELOG
 CHANGELOG_MESSAGE = "Set the PR number in the changelog entry"
 REMOTE = "origin"
 

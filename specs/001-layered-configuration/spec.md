@@ -143,3 +143,9 @@ single error line and the non-zero exit.
   (`factory_config.find_shell`), used by the Gate, the finish nudge (005) and
   the Ledger's metrics script (009). Every tool already imports the module, and
   it imports no other factory module, so no tool imports another tool for it.
+- For the same reason it holds the upstream names the updater (021) and the
+  Gate's applied-step allowance (005 US6) share: the pin path, the changelog
+  path, the short SHA length, the regular file modes, the old-pin pattern, the
+  default upstream and `factory_config.upstream_url` (`--from`, else
+  `upstream_url` from config, else the default; a bad value raises the
+  configuration error). So the Gate never imports the updater (ADR 0223).
