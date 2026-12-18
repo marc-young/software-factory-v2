@@ -29,6 +29,7 @@ sys.path.insert(0, str(BIN_DIR))
 import factory_gate
 import factory_jobs
 import factory_ledger
+import factory_moves
 import factory_next
 import factory_route
 import factory_runs
@@ -1056,7 +1057,7 @@ class NextTest(unittest.TestCase):
     def test_a_job_merged_by_the_queue_is_done(self):
         self.write_record("review", pr=PR)
         self.forge.merged = True
-        factory_jobs.move(self.jobs, JOB, "merged", CONFIG, self.forge)
+        factory_moves.move(self.jobs, JOB, "merged", CONFIG, self.forge)
         self.assertEqual(self.run_next(), ["DONE merged"])
 
     def test_the_approver_file_list_order(self):

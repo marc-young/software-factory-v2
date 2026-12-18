@@ -26,6 +26,7 @@ sys.path.insert(0, str(BIN_DIR))
 
 import factory_jobs
 import factory_ledger
+import factory_moves
 from tests.repo_template import no_maintenance
 
 HOST = "fake-host"
@@ -249,7 +250,7 @@ class EventsTest(unittest.TestCase):
     def test_queue_logs_cause_queue(self):
         self.make_job("review", pr=PR)
         self.forge.merged = True
-        factory_jobs.queue(self.jobs, CONFIG, self.forge, io.StringIO(), self.dir)
+        factory_moves.queue(self.jobs, CONFIG, self.forge, io.StringIO(), self.dir)
         self.assertEqual(json.loads((self.jobs / JOB / "job.json").read_bytes())["stage"],
                          "merged")
         [event] = self.events()
@@ -373,7 +374,7 @@ class EventsTest(unittest.TestCase):
 
     def test_a_failed_append_warns_and_keeps_the_move(self):
         self.make_job("intake", round=0, files={"intake.md": "DECISION: NEEDS-INFO\n"})
-        with mock.patch.object(factory_jobs, "append_event", side_effect=NO_SPACE):
+        with mock.patch.object(factory_moves, "append_event", side_effect=NO_SPACE):
             code, out, err = self.run_main("move", JOB, "needs-info")
         self.assertEqual(code, 0, err)
         self.assertEqual(out, f"{JOB}: needs-info (round 0)\n")

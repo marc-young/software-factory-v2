@@ -32,6 +32,7 @@ import factory_changelog
 import factory_config
 import factory_gate
 import factory_jobs
+import factory_moves
 import factory_nudge
 from tests.repo_template import from_template, no_maintenance, stage_index
 from tests.test_ledger_create import CONFIG, HOST, git
@@ -759,8 +760,8 @@ class GateTest(GateFixture):
         self.assertEqual(self.run_gate()[0], 1)
         fields = factory_jobs.header(self.record_text())
         self.assertEqual((fields["GATE"], fields["COMMIT"]), ("FAIL", head))
-        job, record, failed, warning = factory_jobs.move(self.jobs, JOB, "build", CONFIG,
-                                                         None, project_root=self.main)
+        job, record, failed, warning = factory_moves.move(self.jobs, JOB, "build", CONFIG,
+                                                          None, project_root=self.main)
         self.assertEqual((job, record["stage"], record["round"], failed, warning),
                          (JOB, "build", 2, None, None))
 
