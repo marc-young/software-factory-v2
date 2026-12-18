@@ -272,7 +272,8 @@ then read `job.json`.
   `loop_repeats` (FR-023), `looked_at`, `page_opens` (US2.13),
   `machine_seconds` (FR-010), and
   `usage`, `cost_usd`, `cache_read_ratio`, `turns`, `definition` and
-  `upstream` (FR-012).
+  `upstream` (FR-012). The row's keys are those of the Agent-run row fields
+  table below (FR-034).
 - **FR-004**: The required file MUST be: intake file for intake, spec for the
   spec writer, build report for the builder, decision for the approver,
   `round-<N>/review-<r>.md` for reviewer `r`.
@@ -475,6 +476,48 @@ then read `job.json`.
   only `running_agents` (FR-031) and prints `<id>: <n> running`. A bad
   `stuck_runs` prints its `live:` note once on stderr and still exits 0;
   configuration, adapter and Ledger errors print one line and exit 1.
+- **FR-034**: Every row built from a run record MUST have exactly the keys of
+  the Agent-run row fields table below, and every row key that health (019) or
+  the OpenTelemetry export (027) reads MUST be in that table.
+  `tests.test_agent_run_fields` checks both.
+
+### Agent-run row fields
+
+The keys of an agent-run row (FR-003), each a top-level key of the row. `usage`
+is an object keyed by the active adapter's declared usage categories. A row
+saved before a field existed may lack that field, and code that reads rows
+treats it as null (FR-012). Null when says when the value is null (`never` when
+it can't be). Read by lists, in number order, the specs whose tools read the
+key by name, or `none`. The diagnostician (019) also reads the whole agent-run
+log as data.
+
+| Key | Type | Null when | Meaning | Read by |
+|---|---|---|---|---|
+| `id` | string | never | The run id of the host's run record (024 FR-006); rows merge by it (US2). | 008, 027 |
+| `agent` | string | never | The agent type, the run record's definition name (FR-003). | 008, 019, 027 |
+| `model` | string | the run has no agent message with a model | The model most of the run's agent messages used (FR-003, Edge Cases). | 008, 019, 027 |
+| `round` | integer | the first prompt has no `Build round N`, `Review round N` or `Final round: N` | The round from the first prompt (FR-003). | 008, 019, 027 |
+| `start` | string | never | The run's start time, from the run record (FR-003). | 008, 019, 027 |
+| `end` | string | never | The run's end time, from the run record (FR-003). | 008, 019, 027 |
+| `machine_seconds` | number | never | The run's end minus its start, less its usage-limit waits (FR-010). | 008, 027 |
+| `tool_calls` | integer | never | The run's distinct tool calls (FR-003). | 019, 027 |
+| `resumes` | integer | never | The prompts after the first that start with the job header (FR-003, Edge Cases). | none |
+| `required_file` | string | the agent has no required file (FR-004), or the agent is a reviewer and the run has no round | The required file's path in the job folder (FR-004). | 008, 019 |
+| `file_first_try` | boolean | `required_file` is null | The required file was saved before the first hand-back (FR-005, US2.1, US2.3); sticky (US2.8). | 008, 019 |
+| `recovered` | boolean | `required_file` is null | The required file was saved only after the first hand-back (US2.2); sticky (US2.8). | 008 |
+| `end_kind` | string | never | How the run ended: `handback`, `limit`, `api-error` or `interrupted` (FR-003, US2.4). | 008, 019, 027 |
+| `reply_verdict` | string | the agent is not a reviewer, or its last hand-back holds no `VERDICT: PASS` or `VERDICT: CHANGES` | The reviewer's reply verdict, `PASS` or `CHANGES` (FR-003, US2.5). | 008, 019 |
+| `tool_errors` | integer | never | The run's tool results with `ok: false` (FR-003, US2.6). | 008, 019 |
+| `denials` | integer | never | The tool errors whose first line holds a denial phrase (FR-008, US2.6). | 008, 019 |
+| `loop_repeats` | integer | never | The largest number of failing calls that share one key (FR-023, US2.12). | 008, 019 |
+| `looked_at` | string | the agent is not `reviewer-ux` or `reviewer-ui`, or its required file is null, can't be read or has no `LOOKED AT:` header | The saved review's `LOOKED AT:` header (US2.7). | 008, 019 |
+| `page_opens` | integer | the agent is not `builder` | The builder's successful browser `open` calls (US2.13). | 019 |
+| `usage` | object | never | Tokens per declared category over the messages with a model (FR-012). | 027 |
+| `cost_usd` | number | never | The run's API-equivalent price (FR-002, FR-012). | 008, 027 |
+| `cache_read_ratio` | number | no declared category is named `cache_read`, or the ratio's denominator is 0 (FR-012) | The `cache_read` tokens over the tokens of every category but `output` (FR-012). | none |
+| `turns` | integer | never | The run's agent messages with a model (FR-012). | 027 |
+| `definition` | string | the agent name is not a definition name, the workspace is unknown, or the definition file can't be read (FR-012) | The git blob hash of the agent's definition in the workspace (FR-012); sticky. | 008 |
+| `upstream` | string | the workspace is unknown, or `factory/UPSTREAM` is missing, unreadable, not UTF-8 or empty (FR-012) | The workspace's upstream pin (FR-012, 021); sticky. | 008 |
 
 ### Key Entities
 
