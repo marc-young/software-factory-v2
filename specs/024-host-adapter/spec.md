@@ -4,7 +4,7 @@
 **Created**: 2026-11-28
 **Status**: Draft
 **Depends on**: 001
-**Governs**: `factory/bin/factory_hosts.py`, `factory/bin/factory_render.py`, `factory/hosts/claude-code/finish_hook.py`, `factory/hosts/claude-code/limits_status.py`, `factory/hosts/claude-code/run_log.py`
+**Governs**: `factory/bin/factory_hosts.py`, `factory/bin/factory_render.py`, `factory/hosts/claude-code/finish_hook.py`, `factory/hosts/claude-code/limits_status.py`, `factory/hosts/claude-code/run_log.py`, `factory/agents/factory.md`
 
 ## Overview
 
