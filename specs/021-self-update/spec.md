@@ -4,7 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 001, 005, 024
-**Governs**: `factory/bin/factory_update.py`, `factory/bin/factory_changelog.py`
+**Governs**: `factory/bin/factory_update.py`, `factory/bin/factory_changelog.py`, `factory/agents/factory.md`
 
 ## User Scenarios & Testing *(mandatory)*
 

@@ -4,7 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 016, 024
-**Governs**: `factory/bin/factory_limits.py`, `factory/bin/factory_resume.py`
+**Governs**: `factory/bin/factory_limits.py`, `factory/bin/factory_resume.py`, `factory/agents/factory.md`
 
 ## User Scenarios & Testing *(mandatory)*
 

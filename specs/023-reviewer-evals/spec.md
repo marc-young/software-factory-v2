@@ -4,7 +4,7 @@
 **Created**: 2026-11-27
 **Status**: Draft
 **Depends on**: 014, 008
-**Governs**: `evals/bin/eval_cases.py`, `evals/bin/eval_prepare.py`, `evals/bin/eval_grade.py`
+**Governs**: `evals/bin/eval_cases.py`, `evals/bin/eval_prepare.py`, `evals/bin/eval_grade.py`, `factory/agents/factory.md`
 
 ## Overview
 
