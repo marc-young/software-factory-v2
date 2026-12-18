@@ -5,7 +5,7 @@ Changes that installed projects must act on, newest first. Head each entry
 and ignore lines, which the updater makes) and `### Manual steps` (anything
 else). The updater reads the entries newer than a project's pin.
 
-## #PRNUM: The job store's moves and queue move to factory_moves.py
+## #228: The job store's moves and queue move to factory_moves.py
 
 ### Applied steps
 - allow `Bash(python3 -B factory/bin/factory_moves.py:*)`
