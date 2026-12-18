@@ -41,6 +41,7 @@ factory/bin/factory_install.py
 factory/bin/factory_jobs.py
 factory/bin/factory_ledger.py
 factory/bin/factory_limits.py
+factory/bin/factory_moves.py
 factory/bin/factory_next.py
 factory/bin/factory_nudge.py
 factory/bin/factory_otel.py
