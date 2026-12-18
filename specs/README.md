@@ -15,8 +15,9 @@ The one exception to the "no file names of code" rule is each spec's
 `**Governs**:` header line, which lists the files the spec governs, as
 backticked repository paths. It is the one place a spec names code files.
 `tests.test_spec_governance` checks it: every governed file exists, every
-factory tool and agent definition is governed, and a branch that changes a
-governed file also changes a spec that governs it.
+factory tool and agent definition is governed, the Python files directly in
+each host adapter folder `factory/hosts/<adapter>/` are governed, and a branch
+that changes a governed file also changes a spec that governs it.
 
 The specs are derived from the reference implementation at
 `software-factory` commit `1817fb7` (2026-12-02). They were first written

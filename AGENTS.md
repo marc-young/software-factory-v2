@@ -90,7 +90,9 @@ on its own with `python3 -B -m unittest tests.test_spec_governance`. It fails
 when a spec has no `**Governs**:` line, more than one, or a malformed one
 (a path that is empty, absolute, has a backslash or a `..` component, or is
 listed twice); when a governed path doesn't exist; when a file git tracks
-under `factory/bin/` or `factory/agents/` has no governing spec; when
+under `factory/bin/` or `factory/agents/`, or a Python file git tracks
+directly in a host adapter folder `factory/hosts/<adapter>/` (every adapter;
+not its subfolders or non-Python files), has no governing spec; when
 `origin/<base_branch>` doesn't resolve; and when the branch's commits (since
 the merge base with `origin/<base_branch>`) change a governed file but none of
 the specs that govern it. A job excuses that last rule, the diff rule, with
