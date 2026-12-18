@@ -117,11 +117,15 @@ import factory_gate
 import factory_hosts
 
 TOOL = "factory_update"
-DEFAULT_UPSTREAM = "https://github.com/marc-young/software-factory-v2.git"
+# The upstream names shared with the Gate live in factory_config (ADR 0223).
+DEFAULT_UPSTREAM = factory_config.DEFAULT_UPSTREAM
 DEFAULT_REF = "main"
 MANIFEST = "factory/manifest.txt"
-PIN = "factory/UPSTREAM"
-CHANGELOG = "CHANGELOG.md"
+PIN = factory_config.PIN
+CHANGELOG = factory_config.CHANGELOG
+# --from, else upstream_url from the configuration, else the default (FR-003);
+# a bad upstream_url raises factory_config.ConfigError, which main catches.
+upstream_url = factory_config.upstream_url
 GITIGNORE = ".gitignore"
 AGENT_FILE = re.compile(r"factory/agents/([^/]+)\.md")
 LOCAL_FOLDER = "factory/local"
@@ -132,9 +136,9 @@ FACTORY_FOLDER = "factory"
 # shipped config and the adapter's permission settings (manual when changed).
 SHIPPED_CONFIG = "factory/config.json"
 BRANCH_PREFIX = "factory-update/"
-SHORT = 7
-REGULAR_MODES = ("100644", "100755")
-HEX = re.compile(r"[0-9a-fA-F]{4,40}")
+SHORT = factory_config.SHORT
+REGULAR_MODES = factory_config.REGULAR_MODES
+HEX = factory_config.HEX
 SHORT_NAME = re.compile(r"~[0-9]")
 DRIVE = re.compile(r"[A-Za-z]:")
 REMOTE = "origin"
@@ -585,19 +589,6 @@ def local_rules(root, base, new):
 
 
 # ---- the run -----------------------------------------------------------------------
-
-def upstream_url(from_url, config):
-    """--from, else upstream_url from the configuration, else the default (FR-003)."""
-    if from_url is not None:
-        return from_url
-    value = config.get("upstream_url")
-    if value is not None:
-        if not isinstance(value, str) or not value:
-            raise UpdateError(f"upstream_url must be a non-empty string, found "
-                              f"{factory_config.quote(value)}")
-        return value
-    return DEFAULT_UPSTREAM
-
 
 def check_ref(root, ref):
     if ":" in ref or "*" in ref or ref.startswith("+"):

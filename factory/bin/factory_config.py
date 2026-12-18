@@ -6,12 +6,16 @@ merged over it, then validated. The installed host adapters come from a
 registry object, which tests replace with a fake.
 
 It also holds the shared shell lookup, find_shell(), which the Gate, the
-finish nudge and the Ledger's metrics script use.
+finish nudge and the Ledger's metrics script use, and the upstream names the
+updater and the Gate's applied-step allowance share (ADR 0223): the pin, the
+changelog, the short SHA length, the regular file modes, the base pattern, the
+default upstream and upstream_url().
 """
 
 import copy
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -23,6 +27,14 @@ HOSTS_DIR = FACTORY_DIR / "hosts"
 TIERS = ("small", "medium", "large")
 MERGE_GATES = ("changed", "always")
 GATE_CHECKS_MODES = ("full", "auto")
+
+# The upstream names the updater and the Gate's US6 allowance share (ADR 0223).
+DEFAULT_UPSTREAM = "https://github.com/marc-young/software-factory-v2.git"
+PIN = "factory/UPSTREAM"
+CHANGELOG = "CHANGELOG.md"
+SHORT = 7
+REGULAR_MODES = ("100644", "100755")
+HEX = re.compile(r"[0-9a-fA-F]{4,40}")
 
 
 class ConfigError(Exception):
@@ -225,6 +237,19 @@ def resolve_tier(config, tier):
             one_line(f"unknown model tier {quote(tier)}; tiers: {', '.join(TIERS)}")
         )
     return config["models"][tier]
+
+
+def upstream_url(from_url, config):
+    """--from, else upstream_url from the configuration, else the default (021 FR-003)."""
+    if from_url is not None:
+        return from_url
+    value = config.get("upstream_url")
+    if value is not None:
+        if not isinstance(value, str) or not value:
+            raise ConfigError(f"upstream_url must be a non-empty string, found "
+                              f"{quote(value)}")
+        return value
+    return DEFAULT_UPSTREAM
 
 
 def load_or_exit(tool, shipped_path=None, local_path=None, registry=None):

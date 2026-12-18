@@ -26,7 +26,6 @@ import factory_changelog
 import factory_config
 import factory_gate
 import factory_jobs
-import factory_update
 from tests.repo_template import from_template
 from tests.test_gate import HOST_FOLDER, JOB, PERMISSIONS, GateFixture
 from tests.test_ledger_create import git
@@ -195,7 +194,7 @@ class GateUpdateTest(GateFixture):
         self.make_upstream(url=False)
         self.update_branch(self.settings(["Old(a)", "Old(b)", "New(x)"]))
         calls = self.recorded_git()
-        with mock.patch.object(factory_update, "DEFAULT_UPSTREAM", str(self.upstream)):
+        with mock.patch.object(factory_config, "DEFAULT_UPSTREAM", str(self.upstream)):
             self.assert_update_allowed("New(x)")
         fetches = [args for args in calls if args[0] == "fetch"]
         self.assertEqual(fetches, [("fetch", "--no-tags", "--quiet", str(self.upstream), "main")])
@@ -204,7 +203,7 @@ class GateUpdateTest(GateFixture):
         self.make_upstream()
         self.update_branch(self.settings(["Old(a)", "Old(b)", "New(x)"]))
         calls = self.recorded_git()
-        with mock.patch.object(factory_update, "DEFAULT_UPSTREAM", str(self.dir / "nowhere")):
+        with mock.patch.object(factory_config, "DEFAULT_UPSTREAM", str(self.dir / "nowhere")):
             self.assert_update_allowed("New(x)")
         self.assertIn(("fetch", "--no-tags", "--quiet", str(self.upstream), "main"), calls)
 

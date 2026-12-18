@@ -368,8 +368,8 @@ def propose(root, config, forge, path, out):
 def forge_repo(config):
     """<owner>/<repo> of the configured upstream, a forge repository URL (ADR 0050)."""
     try:
-        url = factory_update.upstream_url(None, config)
-    except factory_update.UpdateError as e:
+        url = factory_config.upstream_url(None, config)
+    except factory_config.ConfigError as e:
         raise Refusal(f"no usable upstream URL: {e}") from None
     match = FORGE_REPO.fullmatch(url)
     if not match or {match.group(1), match.group(2)} & {".", ".."}:
