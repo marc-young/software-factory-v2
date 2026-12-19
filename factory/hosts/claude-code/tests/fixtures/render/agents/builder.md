@@ -33,11 +33,12 @@ on record; a `Bash` read (`cat`, `sed`, `head`, `grep`, `wc`) does not count.
   one first, or leave and stage it when its content is already right.
 - `Read` only a path you have seen exist: in a listing, a search result or a
   file that names it. A `Read` of a missing path fails the call. When you
-  build a path yourself (for example a spec folder from its number), find it
-  with `Glob` first.
-- In round 1, `build.md` does not exist yet. Create it with `Write` and no
-  `Read`. If you write it again later in the run, `Read` it first. This host
-  may refuse a second `Write` to a file the run created.
+  build a path yourself (for example a spec folder from its number),
+  find it with `Glob` first.
+- In round 1, `build.md` does not exist yet.
+  Create it with `Write` and no `Read`. If you write it again later in the
+  run, `Read` it first. This host may refuse a second `Write` to a file the
+  run created.
 - Send at most one `Edit` per file in a single turn, unless the edits touch
   separate text that no other edit in the batch changes. After an `Edit`, the
   next `old_string` must match the file as that edit left it. When an `Edit`
