@@ -128,6 +128,16 @@ class RenderTest(TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
 
+    def test_intake_gets_the_finding_files_notes(self):
+        # The neutral fixtures have no intake definition, so this reads the real rendered file.
+        text = (ROOT / ".claude" / "agents" / "intake.md").read_text(encoding="utf-8")
+        notes = (ADAPTER_DIR / "notes" / "intake.md").read_text(encoding="utf-8")
+        self.assertTrue(text.endswith("\n\n" + notes))
+        for phrase in ("## Host notes: finding files in the worktree", "files_with_matches",
+                       "`**/specs/*/spec.md`", ".worktrees/", "specs/README.md"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
     def test_us1_1_orchestrator_gets_the_spawn_message_and_stop_notes(self):
         # Spec 016 US2: the host terms for carrying out next actions live in the notes.
         _, _, target = self.render()
