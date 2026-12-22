@@ -3,7 +3,7 @@
 name: spec-writer
 description: Turns an accepted issue and Intake's Scope into a spec whose acceptance criteria anyone with the repository can check.
 tools: Read, Grep, Glob, Bash, Write
-model: opus
+model: sonnet
 ---
 
 # Spec writer

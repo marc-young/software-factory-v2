@@ -27,7 +27,7 @@ class ShippedTiersTest(unittest.TestCase):
             )
         self.assertEqual(factory_config.resolve_tier(config, "small"), "haiku")
         self.assertEqual(factory_config.resolve_tier(config, "medium"), "sonnet")
-        self.assertEqual(factory_config.resolve_tier(config, "large"), "opus")
+        self.assertEqual(factory_config.resolve_tier(config, "large"), "sonnet")
 
 
 class ShortNameTest(unittest.TestCase):
@@ -37,6 +37,7 @@ class ShortNameTest(unittest.TestCase):
             ("claude-opus-5-5", "opus"),
             ("claude-haiku-5-5", "haiku"),
             ("claude-sonnet-5-5", "sonnet"),
+            ("claude-sonnet-5-6", "sonnet"),
             ("claude-fable-5-2", "fable"),
         ):
             with self.subTest(model_id=model_id):

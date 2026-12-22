@@ -3,7 +3,7 @@
 name: diagnostician
 description: Finds the root cause of one flagged health pattern and writes one diagnosis with one proposed fix.
 tools: Read, Grep, Glob, Write
-model: opus
+model: sonnet
 ---
 
 # Diagnostician

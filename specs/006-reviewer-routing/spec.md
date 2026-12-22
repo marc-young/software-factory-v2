@@ -22,7 +22,7 @@ check the recorded reviewer set and the printed line.
 1. **Given** risk `medium` and surfaces `ui, security` with default config,
    **When** routing runs, **Then** the reviewers are code: medium, ux: medium,
    ui: small, security: large, and it prints
-   `<id>: reviewers code medium (sonnet), ux medium (sonnet), ui small (haiku), security large (opus)`,
+   `<id>: reviewers code medium (sonnet), ux medium (sonnet), ui small (haiku), security large (sonnet)`,
    where each model in brackets is the `models` mapping's short name.
 2. **Given** risk `low` and no surfaces, **Then** the only reviewer is code:
    small.
