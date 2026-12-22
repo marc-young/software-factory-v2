@@ -142,8 +142,8 @@ mapping and the price rows name host models.
 
 **Acceptance Scenarios**:
 
-1. **Given** `models: {small: haiku, medium: sonnet, large: opus}`, **When**
-   the tier `large` is resolved, **Then** the result is `opus`. **Given** a
+1. **Given** `models: {small: haiku, medium: sonnet, large: sonnet}`, **When**
+   the tier `large` is resolved, **Then** the result is `sonnet`. **Given** a
    name that isn't a tier, **Then** resolving it fails with one line that
    lists the tiers.
 2. **Given** a local override `models: {medium: <other model>}`, **Then**

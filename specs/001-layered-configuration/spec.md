@@ -103,7 +103,7 @@ single error line and the non-zero exit.
   | `labels.needs_info` | `factory:needs-info` | The factory asked the author |
   | `labels.needs_human` | `factory:needs-human` | A human must decide |
   | `host` | `claude-code` | The active host adapter (024) |
-  | `models` | `{small: haiku, medium: sonnet, large: opus}` | Model tier → host model (024) |
+  | `models` | `{small: haiku, medium: sonnet, large: sonnet}` | Model tier → host model (024) |
   | `routing` | low → code: small; medium → code: medium; high → code: medium | Risk → reviewers and tiers |
   | `surface_reviewers` | ui → ux: medium, ui: small; security → security: large | Surface → extra reviewers |
   | `protected_paths` | the permission settings, the checks script, the shipped config | Extra patterns no branch may modify or delete |

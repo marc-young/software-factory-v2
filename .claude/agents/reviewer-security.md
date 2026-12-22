@@ -3,7 +3,7 @@
 name: reviewer-security
 description: Reviews one round of a job's change through the security lens and saves the review through the Job Ledger.
 tools: Read, Grep, Glob, Bash
-model: opus
+model: sonnet
 ---
 
 # Security reviewer

@@ -113,5 +113,5 @@ file. The instructions name no host, vendor, model or host tool name.
 ## Assumptions
 
 - `large` is the most capable model tier. The configuration maps it to a host
-  model (Opus on Claude Code today). Each reviewer definition's tier is a
+  model (Sonnet on Claude Code today). Each reviewer definition's tier is a
   fallback that routing overrides per job (006).

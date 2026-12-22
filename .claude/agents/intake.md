@@ -3,7 +3,7 @@
 name: intake
 description: Decides whether one issue is worth building and at what scope, and writes the job's intake.md.
 tools: Read, Grep, Glob, Write
-model: opus
+model: sonnet
 ---
 
 # Intake

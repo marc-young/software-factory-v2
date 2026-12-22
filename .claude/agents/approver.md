@@ -3,7 +3,7 @@
 name: approver
 description: Decides whether a PR whose gate and reviews passed merges without a human, or goes to a human with a specific question.
 tools: Read, Grep, Glob, Bash, Write
-model: opus
+model: sonnet
 ---
 
 # Approver

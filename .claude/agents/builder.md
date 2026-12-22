@@ -3,7 +3,7 @@
 name: builder
 description: Builds a job's spec on the job branch in its workspace, verifies every acceptance criterion, commits, and writes the build report.
 tools: Read, Grep, Glob, Bash, Edit, Write
-model: opus
+model: sonnet
 hooks:
   Stop:
     - hooks:
