@@ -351,9 +351,12 @@ guide then starts with its New project path, which bootstraps the repository,
 writes starter files with a skeleton checks script, sets up the checks after
 the first push and offers a first few issues to seed the queue.
 
-Then label an issue `factory` and run `/factory run`. Later, `python3 -B
-factory/bin/factory_update.py` merges newer factory versions into your project
-on a branch and lists the manual steps from the changelog.
+Then label an issue `factory` and run `/factory run`. Later, run
+`/factory update`: it checks upstream for a newer factory, files the update
+issue (or picks the open one) and builds just that issue. You can also run
+`python3 -B factory/bin/factory_update.py` yourself: it merges newer factory
+versions into your project on a branch and lists the manual steps from the
+changelog.
 
 ## What's next
 

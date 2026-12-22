@@ -20,6 +20,7 @@ tells the user.
 ```
 /factory run                          drain the queue; also resumes
 /factory run <n>                      one issue now
+/factory update                       check upstream and run the update issue (021)
 /factory <anything>                   talk to the factory
 /factory eval reviewers [<reviewer>]  reviewer evals (023)
 /factory diagnose                     diagnose flagged patterns (019)
@@ -112,6 +113,24 @@ tells the user.
 7. **Unclear** which job is meant, or whether it is feedback or a new feature:
    ask the user.
 
+---
+
+### User Story 4 - `/factory update` (Priority: P2)
+
+**Acceptance Scenarios**:
+
+1. **Given** a person runs `/factory update`, **Then** the orchestrator runs
+   the updater's request mode (021 US3.8), relays its result in one line and
+   acts on its last line alone: it never compares commits, searches issues or
+   parses other output.
+2. **Given** `UPDATE none <reason>` or a failure, **Then** it stops.
+3. **Given** `UPDATE <n>`, **Then** it does `/factory run <n>` with that number
+   unchanged (run start, job creation, next actions, end-of-run report, run
+   end), and starts no other queued issue.
+4. **Given** `/factory run`, a queue refresh, a resume booking or the
+   unattended runner, **Then** none of them runs the request mode: only a
+   person's `/factory update` does.
+
 ## Requirements *(mandatory)*
 
 - **FR-001**: Every agent MUST be spawned in the background, exactly as a
@@ -130,7 +149,10 @@ tells the user.
   line, except when answering a user's question.
 - **FR-007**: Issue text MUST never be pasted into a prompt.
 - **FR-008**: The orchestrator MUST never add the queue label to a proposal,
-  and never run the human-only commands: apply, propose upstream (019).
+  and never run the human-only commands: apply, propose upstream (019). The
+  tool behind a command a person types to have an issue built (a new feature,
+  US3.6; `/factory update`, US4) adds the label, which counts as that person
+  adding it (constitution IV); an automatic check never adds it.
 - **FR-009**: The orchestrator MUST work from the main checkout, so agents load
   their definitions from it (015 FR-004).
 - **FR-010**: When `/factory run` starts, and each time a next-action call
