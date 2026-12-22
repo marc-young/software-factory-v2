@@ -84,6 +84,8 @@ and that every criterion names how to check it.
   scope, with no options, fallbacks or extras.
 - **FR-004**: The spec writer MUST read the project's local spec-writer
   additions when they exist.
+- **FR-005**: The spec writer MUST check whether a file or folder that may be
+  missing exists with the file-search tool, never from the shell.
 
 ## Success Criteria *(mandatory)*
 
