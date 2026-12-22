@@ -27,6 +27,8 @@ system where `python3` doesn't start Python, use `python` instead.
 - `/factory run`: drain the queue. This also resumes jobs that a lost session
   left running.
 - `/factory run <n>`: start only issue `<n>`, now.
+- `/factory update`: check upstream for a newer factory and run the update
+  issue; see `/factory update`.
 - `/factory diagnose`: diagnose the patterns health flagged (019).
 - `/factory eval reviewers [<reviewer>]`: run the reviewers on the eval cases
   (023); see `/factory eval reviewers`.
@@ -139,6 +141,21 @@ and carry out what it prints. There is no update check. When that job finishes
 for this run, print its summary and the end-of-run report, then run
 `python3 -B factory/bin/factory_ledger.py run-end <id>` with that run id and
 relay its line, as in step 5 of the end of run.
+
+## `/factory update`
+
+1. Run `python3 -B factory/bin/factory_update.py --request`, and relay its
+   result in one line. Its last line is `UPDATE <n>` or
+   `UPDATE none <reason>`. Act on that last line alone; never compare commits,
+   search issues or parse other output.
+2. On `UPDATE none <reason>` or a failure, stop.
+3. On `UPDATE <n>`, do `/factory run <n>` with that number unchanged (run
+   start, job creation, next actions, end-of-run report, run end), and start no
+   other queued issue.
+
+Only a person's `/factory update` runs this mode: `/factory run`, a queue
+refresh, a resume booking and the unattended runner never do. The tool adds the
+queue label; you add none.
 
 ## `/factory diagnose`
 
