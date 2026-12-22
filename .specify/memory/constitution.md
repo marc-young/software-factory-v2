@@ -48,6 +48,8 @@ a snapshot file, never inside a prompt. The snapshot keeps only comments from
 the issue's author and the factory's operator. The agent that reads issue text
 first (Intake) has no shell. Anything the factory proposes for itself never
 carries the queue label: only a human adds it.
+A command a person types to have an issue built counts as that person adding
+the queue label, and an automatic check never does.
 
 *Why:* issue text and the host's run records are attacker-controllable.
 
