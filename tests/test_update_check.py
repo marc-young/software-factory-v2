@@ -24,6 +24,46 @@ from tests.test_ledger_create import git
 from tests.test_update import PERMS_PATH, PIN, FakeForge, UpdateFixture, changelog, entry
 
 
+class RequestForge(FakeForge):
+    """FakeForge that keeps the issues it creates and can label them.
+
+    A listed issue may name its author and labels; the listing carries neither.
+    """
+
+    OPERATOR = "operator"
+
+    def issues(self, cwd, state):
+        self._call("issues", state)
+        return [{key: issue[key] for key in ("number", "title", "state", "body")}
+                for issue in self.listed]
+
+    def create_issue(self, cwd, title, body):
+        filed = super().create_issue(cwd, title, body)
+        self.listed.append({"number": filed["number"], "title": title, "state": "open",
+                            "body": body})
+        return filed
+
+    def found(self, number):
+        return next(issue for issue in self.listed if issue["number"] == number)
+
+    def issue(self, cwd, number):
+        self._call("issue", number)
+        issue = self.found(number)
+        return dict(issue, author=issue.get("author", self.OPERATOR),
+                    labels=list(issue.get("labels", [])))
+
+    def operator(self, cwd):
+        self._call("operator")
+        return self.OPERATOR
+
+    def add_label(self, cwd, number, label):
+        self._call("add_label", number, label)
+        self.found(number).setdefault("labels", []).append(label)
+
+    def writes(self):
+        return [call for call in self.calls if call[0] in ("create_issue", "add_label")]
+
+
 class CheckTest(UpdateFixture):
     TITLE = "Update the factory from software-factory"
 
@@ -199,7 +239,8 @@ class CheckTest(UpdateFixture):
 
     def test_usage_errors(self):
         self.simple_scenario()
-        for args in (["--pr", "--check"], ["--force"]):
+        for args in (["--pr", "--check"], ["--force"], ["--request", "--check"],
+                     ["--request", "--pr"], ["--request", "--force"]):
             with self.subTest(args):
                 forge = FakeForge()
                 before = self.state()
@@ -208,6 +249,164 @@ class CheckTest(UpdateFixture):
                 self.assertEqual(len(err.splitlines()), 1, err)
                 self.assertEqual(forge.calls, [])
                 self.assertEqual(self.state(), before)
+
+    # ---- --request (US3.8 to US3.14) -----------------------------------------
+
+    def open_issue(self, **fields):
+        return dict({"number": 5, "title": self.TITLE, "state": "open", "body": ""}, **fields)
+
+    def request(self, forge, *args):
+        """(exit code, stdout lines, stderr); the project's files and branches are unchanged."""
+        before = self.state()
+        result = self.run_update("--request", *args, forge=forge)
+        self.assertEqual(self.state(), before)
+        return result
+
+    def assert_request_refused(self, forge, *expected):
+        code, lines, err = self.request(forge)
+        self.assertEqual((code, lines), (2, []), err)
+        self.assertEqual(len(err.splitlines()), 1, err)
+        for text in expected:
+            self.assertIn(text, err)
+
+    def add_job(self, issue):
+        folder = self.project / "factory/jobs/001-update"
+        folder.mkdir(parents=True)
+        (folder / "job.json").write_text(json.dumps({"issue": issue}), encoding="utf-8")
+        # Job folders are gitignored in a project.
+        (self.project / ".git/info/exclude").write_text("factory/jobs/\n", encoding="utf-8")
+
+    def test_request_up_to_date(self):
+        _, new = self.simple_scenario()
+        forge = RequestForge([self.open_issue()])
+        code, lines, err = self.request(forge, "--base", new)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(lines[-1], f"UPDATE none already up to date at {new[:7]}")
+        self.assertEqual(forge.calls, [])
+
+    def test_request_files_and_labels_a_new_issue(self):
+        _, new = self.simple_scenario()
+        forge = RequestForge([
+            {"number": 6, "title": self.TITLE, "state": "closed", "body": "- New: 0000000\n"}])
+        code, lines, err = self.request(forge)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(lines, ["UPDATE 77"])
+        self.assertEqual(forge.writes(), [("create_issue", self.TITLE),
+                                          ("add_label", 77, "factory")])
+        self.assertIn(f"- New: {new[:7]}", forge.created[0][1].split("\n"))
+
+    def test_request_returns_the_open_issue_that_has_a_job(self):
+        self.simple_scenario()
+        self.add_job(5)
+        forge = RequestForge([self.open_issue(author="stranger")])
+        code, lines, err = self.request(forge)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(lines, ["UPDATE 5"])
+        self.assertEqual(forge.writes(), [])
+
+    def test_request_returns_the_open_labeled_issue(self):
+        self.simple_scenario()
+        self.add_job(4)
+        forge = RequestForge([self.open_issue(author="stranger", labels=["factory"])])
+        code, lines, err = self.request(forge)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(lines, ["UPDATE 5"])
+        self.assertEqual(forge.writes(), [])
+
+    def test_request_labels_the_operators_open_issue(self):
+        self.simple_scenario()
+        forge = RequestForge([self.open_issue()])
+        code, lines, err = self.request(forge)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(lines, ["UPDATE 5"])
+        self.assertEqual(forge.writes(), [("add_label", 5, "factory")])
+
+    def test_request_refuses_another_authors_unlabeled_issue(self):
+        self.simple_scenario()
+        forge = RequestForge([self.open_issue(author="stranger")])
+        self.assert_request_refused(forge, "#5", "add the label by hand")
+        self.assertEqual(forge.writes(), [])
+
+    def test_request_closed_issue_for_the_same_new(self):
+        _, new = self.simple_scenario()
+        forge = RequestForge([{"number": 6, "title": self.TITLE, "state": "closed",
+                               "body": f"Text.\r\n- New: {new[:7]}\r\n"}])
+        code, lines, err = self.request(forge)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("UPDATE none "), lines)
+        self.assertIn("#6", lines[0])
+        self.assertEqual(forge.writes(), [])
+
+    def test_request_twice_files_one_issue(self):
+        self.simple_scenario()
+        forge = RequestForge()
+        first = self.request(forge)
+        second = self.request(forge)
+        self.assertEqual(first, (0, ["UPDATE 77"], ""))
+        self.assertEqual(second, first)
+        self.assertEqual(len(forge.created), 1)
+        self.assertEqual(forge.writes(), [("create_issue", self.TITLE),
+                                          ("add_label", 77, "factory")])
+
+    def test_request_label_failure_names_the_issue_and_a_rerun_recovers(self):
+        self.simple_scenario()
+        forge = RequestForge(fail="add_label")
+        self.assert_request_refused(forge, "#77", "the label factory")
+        self.assertEqual(len(forge.created), 1)
+        self.assert_request_refused(forge, "#77", "the label factory")
+        forge.fail = None
+        forge.calls.clear()
+        self.assertEqual(self.request(forge), (0, ["UPDATE 77"], ""))
+        self.assertEqual(forge.writes(), [("add_label", 77, "factory")])
+
+    def test_request_forge_failures(self):
+        self.simple_scenario()
+        for name, issues in (("issues", []), ("create_issue", []),
+                             ("issue", [self.open_issue()]),
+                             ("operator", [self.open_issue()])):
+            with self.subTest(name):
+                forge = RequestForge(issues, fail=name)
+                self.assert_request_refused(forge, f"{name} failed")
+                self.assertNotIn("add_label", [call[0] for call in forge.calls])
+
+    def test_request_failed_fetch_or_refusal(self):
+        self.simple_scenario()
+        forge = RequestForge()
+        code, lines, err = self.request(forge, "--from", str(self.dir / "no-such-repo"))
+        self.assertEqual((code, lines), (2, []), err)
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertIn("cannot fetch", err)
+        self.assertEqual(forge.calls, [])
+        self.local.write_text(json.dumps({"labels": {"queue": "-x"}}), encoding="utf-8")
+        self.assert_request_refused(forge, "labels.queue")
+        self.assertEqual(forge.calls, [])
+
+    def test_request_uses_the_configured_label(self):
+        self.simple_scenario()
+        self.local.write_text(json.dumps({"labels": {"queue": "build-me"}}), encoding="utf-8")
+        forge = RequestForge()
+        self.assertEqual(self.request(forge), (0, ["UPDATE 77"], ""))
+        self.assertEqual(forge.writes()[-1], ("add_label", 77, "build-me"))
+
+    def test_request_ignores_the_off_switch_and_check_does_not(self):
+        self.simple_scenario()
+        (self.project / "factory/update.off").write_bytes(b"")
+        forge = RequestForge()
+        code, lines, _ = self.run_update("--check", forge=forge)
+        self.assertEqual(code, 0)
+        self.assertIn("factory/update.off", lines[0])
+        self.assertEqual(forge.calls, [])
+        self.assertEqual(self.request(forge), (0, ["UPDATE 77"], ""))
+
+    def test_check_writes_no_label(self):
+        self.simple_scenario()
+        for issues in ([], [self.open_issue()]):
+            with self.subTest(issues=issues):
+                forge = RequestForge(issues)
+                code, _, err = self.run_update("--check", forge=forge)
+                self.assertEqual((code, err), (0, ""))
+                self.assertNotIn("add_label", [call[0] for call in forge.calls])
 
     def test_redact(self):
         self.assertEqual(factory_update.redact("https://u:p@h/x"), "https://h/x")

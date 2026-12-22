@@ -81,6 +81,18 @@ says so and files nothing. Otherwise it files the issue, with no label
 (constitution IV), and prints `filed issue #<n>: <url>`. The plain run and
 --pr never read the off-switch.
 
+With --request, which a person's `/factory update` runs, it compares as
+--check does, with the same refusals, base, fetch, duplicate rules and issue
+body, changes no file and ignores the off-switch. It ends with the line
+`UPDATE <n>`, the update issue to run, or `UPDATE none <reason>` (up to date,
+or a closed issue already proposed the new commit). A newer upstream with no
+such issue: it files one and adds the queue label (labels.queue). An open one
+with a job in factory/jobs/ or with the label is returned as it is. An open
+one with neither is labeled only when the operator opened it; one that anyone
+else opened is refused, for a person to read and label. A label that can't be
+added exits 2 naming the issue, and a rerun adds it. --request with --check,
+--pr or --force is a usage error.
+
 The issue and PR bodies name the upstream, `- Base: <short>` and
 `- New: <short>`, say the factory builds the issue by running the updater,
 hold the upstream log in a fence longer than any backtick run in it, and list
@@ -91,9 +103,9 @@ credentials of every scheme:// URL removed. All forge calls go through
 factory_forge.
 
     python3 -B factory_update.py [--ref REF] [--from URL] [--base SHA]
-                                 [--check [--force] | --pr]
+                                 [--check [--force] | --pr | --request]
 
-Exit codes: 0 updated, up to date, filed or skipped, 1 a conflict was
+Exit codes: 0 updated, up to date, filed, requested or skipped, 1 a conflict was
 committed, 2 a refusal or an error (one line on stderr).
 """
 
@@ -115,6 +127,7 @@ import factory_config
 import factory_forge
 import factory_gate
 import factory_hosts
+import factory_jobs
 
 TOOL = "factory_update"
 # The upstream names shared with the Gate live in factory_config (ADR 0223).
@@ -833,6 +846,44 @@ def update(cwd, ref, from_url, base, config, hosts_dir, out, forge=None):
     return 1 if conflicts else 0
 
 
+def compare_upstream(root, ref, from_url, base, config, hosts_dir, out):
+    """What --check and --request share: (upstream short sha, draft); change no file.
+
+    draft is None when upstream is the base, else it returns the update
+    issue's body. Raise UpdateError on refusals.
+    """
+    permissions, host_folder = host_paths(config, hosts_dir)
+    url, ref = upstream_and_ref(root, from_url, ref, config)
+    project, name = fetch_base_branch(root, config)
+    base = read_committed_pin(root, project, name) if base is None else base
+    check_base(base)
+
+    new, base_commit = fetch_upstream(root, url, ref, base)
+    short = new[:SHORT]
+    if base_commit == new:
+        return short, None
+    fresh = new_changelog_entries(root, base_commit, new, short)
+    # The same refusals as the update: settings an allow step can't append to.
+    applied_steps(root, fresh, permissions, project)
+    steps = plan(root, base_commit, new, short, host_folder, permissions, out, project)
+
+    def draft():
+        return body(root, url, base_commit, new,
+                    [path for status, path, _ in steps if status == "manual"],
+                    step_list(fresh), manual_step_list(fresh))
+
+    return short, draft
+
+
+def matching_issues(issues, short):
+    """(open update issue, closed one that proposed short), each the first or None (US3.2)."""
+    ours = [issue for issue in issues if issue["title"] == ISSUE_TITLE]
+    opened = next((issue for issue in ours if issue["state"] == "open"), None)
+    proposed = next((issue for issue in ours if f"- New: {short}" in (
+        line.rstrip("\r") for line in issue["body"].split("\n"))), None)
+    return opened, None if opened else proposed
+
+
 def check(cwd, ref, from_url, base, force, config, hosts_dir, forge, out):
     """File the update issue unless one exists (US3.1, US3.2); change no file.
 
@@ -843,42 +894,65 @@ def check(cwd, ref, from_url, base, force, config, hosts_dir, forge, out):
     if (root / OFF_SWITCH).exists() and not force:
         print(f"update check skipped: {OFF_SWITCH} exists (--force runs it)", file=out)
         return 0
-    permissions, host_folder = host_paths(config, hosts_dir)
-    url, ref = upstream_and_ref(root, from_url, ref, config)
-    project, name = fetch_base_branch(root, config)
-    base = read_committed_pin(root, project, name) if base is None else base
-    check_base(base)
-
-    new, base_commit = fetch_upstream(root, url, ref, base)
-    short = new[:SHORT]
-    if base_commit == new:
+    short, draft = compare_upstream(root, ref, from_url, base, config, hosts_dir, out)
+    if draft is None:
         print(f"already up to date at {short}", file=out)
         return 0
-    fresh = new_changelog_entries(root, base_commit, new, short)
-    # The same refusals as the update: settings an allow step can't append to.
-    applied_steps(root, fresh, permissions, project)
-    steps = plan(root, base_commit, new, short, host_folder, permissions, out, project)
+    opened, closed = matching_issues(forge.issues(str(root), "all"), short)
+    if opened:
+        print(f"update issue #{opened['number']} is already open; nothing filed", file=out)
+    elif closed:
+        print(f"closed update issue #{closed['number']} already proposed {short}; "
+              f"nothing filed", file=out)
+    else:
+        filed = forge.create_issue(str(root), ISSUE_TITLE, draft())
+        print(f"filed issue #{filed['number']}: {filed['url']}", file=out)
+    return 0
 
+
+def add_queue_label(forge, root, number, label, what):
     try:
-        issues = forge.issues(str(root), "all")
-        for issue in issues:
-            if issue["title"] == ISSUE_TITLE and issue["state"] == "open":
-                print(f"update issue #{issue['number']} is already open; nothing filed",
-                      file=out)
-                return 0
-        for issue in issues:
-            if issue["title"] == ISSUE_TITLE and f"- New: {short}" in (
-                    line.rstrip("\r") for line in issue["body"].split("\n")):
-                print(f"closed update issue #{issue['number']} already proposed {short}; "
-                      f"nothing filed", file=out)
-                return 0
-        text = body(root, url, base_commit, new,
-                    [path for status, path, _ in steps if status == "manual"],
-                    step_list(fresh), manual_step_list(fresh))
-        filed = forge.create_issue(str(root), ISSUE_TITLE, text)
+        forge.add_label(str(root), number, label)
     except factory_forge.ForgeError as e:
-        raise UpdateError(str(e)) from None
-    print(f"filed issue #{filed['number']}: {filed['url']}", file=out)
+        raise UpdateError(f"{what} #{number}, but could not add the label {label}: {e}; "
+                          f"run --request again or add the label by hand") from None
+
+
+def request(cwd, ref, from_url, base, config, hosts_dir, forge, out):
+    """File or pick the update issue to run and label it (US3.8 to US3.14); change no file.
+
+    The last line printed is `UPDATE <n>` or `UPDATE none <reason>`. It never
+    reads the off-switch: a person asked. Return the exit code 0; raise
+    UpdateError on refusals.
+    """
+    check_values(ref, from_url, base)
+    label = factory_jobs.config_label(config, "queue")
+    root = project_root(cwd)
+    short, draft = compare_upstream(root, ref, from_url, base, config, hosts_dir, out)
+    if draft is None:
+        print(f"UPDATE none already up to date at {short}", file=out)
+        return 0
+    opened, closed = matching_issues(forge.issues(str(root), "all"), short)
+    if opened:
+        number = opened["number"]
+        records = factory_jobs.job_records(root / FACTORY_FOLDER / "jobs")
+        if not any(record.get("issue") == number for record in records):
+            issue = forge.issue(str(root), number)
+            if label not in issue["labels"]:
+                # Anyone may open an issue with this title (constitution IV).
+                if issue["author"] != forge.operator(str(root)):
+                    raise UpdateError(
+                        f"update issue #{number} was opened by someone else and has no "
+                        f"{label} label; read it and add the label by hand")
+                add_queue_label(forge, root, number, label, "found update issue")
+    elif closed:
+        print(f"UPDATE none closed update issue #{closed['number']} already proposed {short}",
+              file=out)
+        return 0
+    else:
+        number = forge.create_issue(str(root), ISSUE_TITLE, draft())["number"]
+        add_queue_label(forge, root, number, label, "filed issue")
+    print(f"UPDATE {number}", file=out)
     return 0
 
 
@@ -913,8 +987,13 @@ def main(argv=None, cwd=None, shipped_path=None, local_path=None, hosts_dir=None
                         help="with --check, run it although the off-switch exists")
     parser.add_argument("--pr", action="store_true",
                         help="push the update branch and open a PR to the current branch")
+    parser.add_argument("--request", action="store_true",
+                        help="file or pick the update issue to run, label it and print "
+                             "UPDATE <n>; change no file")
     try:
         args = parser.parse_args(argv)
+        if args.request and (args.check or args.pr or args.force):
+            parser.error("--request can't be used with --check, --pr or --force")
         if args.force and not args.check:
             parser.error("--force needs --check")
         if args.pr and args.check:
@@ -923,7 +1002,7 @@ def main(argv=None, cwd=None, shipped_path=None, local_path=None, hosts_dir=None
         return e.code
     hosts_dir = factory_config.HOSTS_DIR if hosts_dir is None else hosts_dir
     cwd = os.getcwd() if cwd is None else cwd
-    if forge is None and (args.check or args.pr):
+    if forge is None and (args.check or args.pr or args.request):
         forge = factory_forge.Forge()
     try:
         config = factory_config.load(TOOL, shipped_path, local_path,
@@ -931,10 +1010,13 @@ def main(argv=None, cwd=None, shipped_path=None, local_path=None, hosts_dir=None
         if args.check:
             return check(cwd, args.ref, args.from_url, args.base, args.force, config,
                          hosts_dir, forge, out)
+        if args.request:
+            return request(cwd, args.ref, args.from_url, args.base, config, hosts_dir,
+                           forge, out)
         return update(cwd, args.ref, args.from_url, args.base, config, hosts_dir, out,
                       forge if args.pr else None)
     except (UpdateError, factory_config.ConfigError, factory_hosts.HostError,
-            factory_gate.GateError, factory_forge.ForgeError) as e:
+            factory_gate.GateError, factory_forge.ForgeError, factory_jobs.Refusal) as e:
         message = str(e)
         if not message.startswith(f"{TOOL}: "):
             message = f"{TOOL}: {message}"
