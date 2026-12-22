@@ -125,27 +125,30 @@ the updater makes them in its own commit; **manual steps** go to a human.
    `origin` and refuses to start (exit 2) when HEAD is missing any of its
    commits: pull first. It ignores the off-switch.
 8. **Given** `--request` (what `/factory update` runs, 016 US4), **Then** it
-   has `--check`'s refusals, base, upstream fetch, duplicate rules and issue
-   body, changes no file and makes no branch, and on success exits 0 with
-   `UPDATE <n>` (the issue to run) or `UPDATE none <reason>` as its last line.
+   has `--check`'s refusals, base, upstream fetch, duplicate rules (over the
+   issues that count, US3.10) and issue body, changes no file and makes no
+   branch, and on success exits 0 with `UPDATE <n>` (the issue to run) or
+   `UPDATE none <reason>` as its last line.
    `--ref`, `--from` and `--base` work as with `--check`. `--request` with
    `--check`, `--pr` or `--force` is a usage error.
 9. **Given** `--request` and upstream equals the base, **Then** it prints
    `UPDATE none already up to date at <short>` and writes nothing to the forge.
-10. **Given** `--request`, a newer upstream, no open update issue and no closed
-    one for the same commit, **Then** it files the issue, adds the queue label
-    (`labels.queue`) and prints `UPDATE <n>`.
-11. **Given** `--request` and an open update issue that has a job (a record in
-    the jobs folder with its number) or carries the queue label, **Then** it
-    prints `UPDATE <n>`, changes no label and files nothing.
-12. **Given** `--request` and an open update issue with no job and no queue
-    label, **Then** when the operator (003 FR-010) opened it, it adds the label
-    and prints `UPDATE <n>`; when anyone else opened it, it exits 2 with one
-    line that names the issue and says to read it and add the label by hand.
-13. **Given** `--request`, no open update issue and a closed one with the line
-    `- New: <new short sha>`, **Then** it prints `UPDATE none` with a reason
-    that names that issue, and files nothing.
-14. **Given** `--request` and any refusal or failed fetch or forge call,
+10. **Given** `--request`, **Then** an update issue, open or closed, counts
+    only when it has a job (a record in the jobs folder with its number),
+    carries the queue label (`labels.queue`) or was opened by the operator
+    (003 FR-010). Any other is ignored; `--check` still counts it.
+11. **Given** `--request`, a newer upstream, no open update issue that counts
+    and no closed one that counts for the same commit, **Then** it files the
+    issue, adds the queue label and prints `UPDATE <n>`.
+12. **Given** `--request` and an open update issue that has a job or carries
+    the queue label, **Then** it prints `UPDATE <n>`, changes no label and
+    files nothing.
+13. **Given** `--request` and an open update issue the operator opened, with no
+    job and no queue label, **Then** it adds the label and prints `UPDATE <n>`.
+14. **Given** `--request`, no open update issue that counts and a closed one
+    that does with the line `- New: <new short sha>`, **Then** it prints
+    `UPDATE none` with a reason that names that issue, and files nothing.
+15. **Given** `--request` and any refusal or failed fetch or forge call,
     **Then** it exits 2 with one line on stderr and no `UPDATE` line. The label
     name is checked before an issue is filed. When the label can't be added,
     the line names the issue and the label, and running it again picks up the

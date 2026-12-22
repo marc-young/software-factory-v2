@@ -85,13 +85,13 @@ With --request, which a person's `/factory update` runs, it compares as
 --check does, with the same refusals, base, fetch, duplicate rules and issue
 body, changes no file and ignores the off-switch. It ends with the line
 `UPDATE <n>`, the update issue to run, or `UPDATE none <reason>` (up to date,
-or a closed issue already proposed the new commit). A newer upstream with no
-such issue: it files one and adds the queue label (labels.queue). An open one
-with a job in factory/jobs/ or with the label is returned as it is. An open
-one with neither is labeled only when the operator opened it; one that anyone
-else opened is refused, for a person to read and label. A label that can't be
-added exits 2 naming the issue, and a rerun adds it. --request with --check,
---pr or --force is a usage error.
+or a closed issue already proposed the new commit). Only an issue with a job in
+factory/jobs/, with the queue label (labels.queue) or opened by the operator
+counts, open or closed; any other is ignored. A newer upstream with no such
+issue: it files one and adds the label. An open one with a job or with the
+label is returned as it is, and the operator's own without either is labeled.
+A label that can't be added exits 2 naming the issue, and a rerun adds it.
+--request with --check, --pr or --force is a usage error.
 
 The issue and PR bodies name the upstream, `- Base: <short>` and
 `- New: <short>`, say the factory builds the issue by running the updater,
@@ -875,13 +875,21 @@ def compare_upstream(root, ref, from_url, base, config, hosts_dir, out):
     return short, draft
 
 
-def matching_issues(issues, short):
-    """(open update issue, closed one that proposed short), each the first or None (US3.2)."""
+def matching_issues(issues, short, counts=lambda issue: True):
+    """(open update issue, closed one that proposed short), each the first or None (US3.2).
+
+    An issue that counts() rejects is passed over.
+    """
     ours = [issue for issue in issues if issue["title"] == ISSUE_TITLE]
-    opened = next((issue for issue in ours if issue["state"] == "open"), None)
-    proposed = next((issue for issue in ours if f"- New: {short}" in (
-        line.rstrip("\r") for line in issue["body"].split("\n"))), None)
-    return opened, None if opened else proposed
+    opened = next((issue for issue in ours if issue["state"] == "open" and counts(issue)),
+                  None)
+    if opened:
+        return opened, None
+    proposed = next((issue for issue in ours
+                     if issue["state"] == "closed" and f"- New: {short}" in (
+                         line.rstrip("\r") for line in issue["body"].split("\n"))
+                     and counts(issue)), None)
+    return None, proposed
 
 
 def check(cwd, ref, from_url, base, force, config, hosts_dir, forge, out):
@@ -919,8 +927,10 @@ def add_queue_label(forge, root, number, label, what):
 
 
 def request(cwd, ref, from_url, base, config, hosts_dir, forge, out):
-    """File or pick the update issue to run and label it (US3.8 to US3.14); change no file.
+    """File or pick the update issue to run and label it (US3.8 to US3.15); change no file.
 
+    Anyone may open an issue with the update title (constitution IV), so only an
+    issue with a job, with the queue label or opened by the operator counts.
     The last line printed is `UPDATE <n>` or `UPDATE none <reason>`. It never
     reads the off-switch: a person asked. Return the exit code 0; raise
     UpdateError on refusals.
@@ -932,19 +942,27 @@ def request(cwd, ref, from_url, base, config, hosts_dir, forge, out):
     if draft is None:
         print(f"UPDATE none already up to date at {short}", file=out)
         return 0
-    opened, closed = matching_issues(forge.issues(str(root), "all"), short)
+    jobs = {record.get("issue")
+            for record in factory_jobs.job_records(root / FACTORY_FOLDER / "jobs")}
+    unlabeled = set()  # the operator's own issues that still need the queue label
+
+    def counts(issue):
+        number = issue["number"]
+        if number in jobs:
+            return True
+        found = forge.issue(str(root), number)
+        if label in found["labels"]:
+            return True
+        if found["author"] != forge.operator(str(root)):
+            return False
+        unlabeled.add(number)
+        return True
+
+    opened, closed = matching_issues(forge.issues(str(root), "all"), short, counts)
     if opened:
         number = opened["number"]
-        records = factory_jobs.job_records(root / FACTORY_FOLDER / "jobs")
-        if not any(record.get("issue") == number for record in records):
-            issue = forge.issue(str(root), number)
-            if label not in issue["labels"]:
-                # Anyone may open an issue with this title (constitution IV).
-                if issue["author"] != forge.operator(str(root)):
-                    raise UpdateError(
-                        f"update issue #{number} was opened by someone else and has no "
-                        f"{label} label; read it and add the label by hand")
-                add_queue_label(forge, root, number, label, "found update issue")
+        if number in unlabeled:
+            add_queue_label(forge, root, number, label, "found update issue")
     elif closed:
         print(f"UPDATE none closed update issue #{closed['number']} already proposed {short}",
               file=out)

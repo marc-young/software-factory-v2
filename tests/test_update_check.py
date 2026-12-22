@@ -250,7 +250,7 @@ class CheckTest(UpdateFixture):
                 self.assertEqual(forge.calls, [])
                 self.assertEqual(self.state(), before)
 
-    # ---- --request (US3.8 to US3.14) -----------------------------------------
+    # ---- --request (US3.8 to US3.15) -----------------------------------------
 
     def open_issue(self, **fields):
         return dict({"number": 5, "title": self.TITLE, "state": "open", "body": ""}, **fields)
@@ -321,10 +321,43 @@ class CheckTest(UpdateFixture):
         self.assertEqual(lines, ["UPDATE 5"])
         self.assertEqual(forge.writes(), [("add_label", 5, "factory")])
 
-    def test_request_refuses_another_authors_unlabeled_issue(self):
+    def test_request_ignores_another_authors_unlabeled_issue(self):
+        _, new = self.simple_scenario()
+        for state, body in (("open", ""), ("closed", f"- New: {new[:7]}\n")):
+            with self.subTest(state):
+                forge = RequestForge([
+                    self.open_issue(author="stranger", state=state, body=body)])
+                self.assertEqual(self.request(forge), (0, ["UPDATE 77"], ""))
+                self.assertEqual(forge.writes(), [("create_issue", self.TITLE),
+                                                  ("add_label", 77, "factory")])
+
+    def test_request_passes_over_a_strangers_issue_to_the_operators(self):
+        self.simple_scenario()
+        forge = RequestForge([self.open_issue(number=9, author="stranger"), self.open_issue()])
+        self.assertEqual(self.request(forge), (0, ["UPDATE 5"], ""))
+        self.assertEqual(forge.writes(), [("add_label", 5, "factory")])
+
+    def test_request_counts_a_closed_labeled_or_job_backed_issue(self):
+        _, new = self.simple_scenario()
+        self.add_job(5)
+        for number, labels in ((5, []), (6, ["factory"])):
+            with self.subTest(number=number):
+                forge = RequestForge([self.open_issue(
+                    number=number, author="stranger", labels=labels, state="closed",
+                    body=f"- New: {new[:7]}\n")])
+                code, lines, err = self.request(forge)
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(
+                    lines,
+                    [f"UPDATE none closed update issue #{number} already proposed {new[:7]}"])
+                self.assertEqual(forge.writes(), [])
+
+    def test_check_still_counts_another_authors_issue(self):
         self.simple_scenario()
         forge = RequestForge([self.open_issue(author="stranger")])
-        self.assert_request_refused(forge, "#5", "add the label by hand")
+        code, lines, err = self.run_update("--check", forge=forge)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("#5", lines[0])
         self.assertEqual(forge.writes(), [])
 
     def test_request_closed_issue_for_the_same_new(self):

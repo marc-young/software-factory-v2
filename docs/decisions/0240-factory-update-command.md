@@ -16,12 +16,16 @@ which issue to run.
    `UPDATE none <reason>`, and the orchestrator acts on that line alone. The
    prefix does not collide with the `RUN <id>` line the run summary searches
    for.
-3. **Author rule.** An open update issue with no job and no queue label is
-   labeled only when the operator opened it, because anyone can open an issue
-   with that title. One that already carries the label is run whoever opened
-   it: a person with triage access added it, which is the trust boundary.
-4. **Several open issues.** The first in the forge's listing is used, as
-   `--check` matches them.
+3. **Author rule.** Anyone can open an issue with that title, so `--request`
+   counts an update issue, open or closed, only when it has a job, carries the
+   queue label or was opened by the operator. It ignores any other, and files
+   its own when no issue counts, so a stranger can neither block nor suppress
+   an update. A labeled one is run whoever opened it: a person with triage
+   access added the label, which is the trust boundary. This follows the
+   operator's feedback on the pull request and replaces the first design, which
+   refused on a stranger's open issue.
+4. **Several open issues.** The first in the forge's listing that counts is
+   used.
 5. **Up to date wins.** When upstream equals the base the result is
    `UPDATE none`, even with an update issue still open.
 6. **Off-switch and flags.** `--request` ignores `factory/update.off`, since a
@@ -36,7 +40,11 @@ which issue to run.
 
 ## Consequences
 
-- `--check` is unchanged: it files with no label and respects the off-switch.
+- `--check` is unchanged: it files with no label, respects the off-switch and
+  counts every issue with the title, whoever opened it.
+- An unlabeled update issue with no job that another account filed, for
+  example a `--check` run under another login, is ignored, so `--request` files
+  a second one.
 - An open update issue whose `- New:` commit is older than upstream's newest is
   run as it is, not replaced.
 - No new permission entry: `factory_update.py` is already allowed with any
