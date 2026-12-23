@@ -95,9 +95,9 @@ the updater makes them in its own commit; **manual steps** go to a human.
 
 **Acceptance Scenarios**:
 
-1. **Given** `--check` and a newer upstream, **When** no open issue with the
-   queue label is titled `Update the factory from software-factory`, **Then**
-   it files one with the queue label. The body lists the base and new
+1. **Given** `--check` and a newer upstream, **When** no open issue, labeled
+   or not, is titled `Update the factory from software-factory`, **Then**
+   it files one with no queue label (constitution IV). The body lists the base and new
    commits (as `- Base: <short>` and `- New: <short>` lines), the upstream
    commit log in a code fence longer than any backtick run in the log,
    `## Manual files`, `## Applied steps`, `## Manual steps` (or a `None: ...`
@@ -120,9 +120,39 @@ the updater makes them in its own commit; **manual steps** go to a human.
 6. **Given** the update off-switch file exists, **When** `--check` runs,
    **Then** it prints one line and exits 0 without fetching anything.
    `--force` runs it anyway. `--force` without `--check` is a usage error.
+   `--request` ignores the off-switch: a person asked.
 7. **Given** a plain run or `--pr`, **Then** it fetches `base_branch` from
    `origin` and refuses to start (exit 2) when HEAD is missing any of its
    commits: pull first. It ignores the off-switch.
+8. **Given** `--request` (what `/factory update` runs, 016 US4), **Then** it
+   has `--check`'s refusals, base, upstream fetch, duplicate rules (over the
+   issues that count, US3.10) and issue body, changes no file and makes no
+   branch, and on success exits 0 with `UPDATE <n>` (the issue to run) or
+   `UPDATE none <reason>` as its last line.
+   `--ref`, `--from` and `--base` work as with `--check`. `--request` with
+   `--check`, `--pr` or `--force` is a usage error.
+9. **Given** `--request` and upstream equals the base, **Then** it prints
+   `UPDATE none already up to date at <short>` and writes nothing to the forge.
+10. **Given** `--request`, **Then** an update issue, open or closed, counts
+    only when it has a job (a record in the jobs folder with its number),
+    carries the queue label (`labels.queue`) or was opened by the operator
+    (003 FR-010). Any other is ignored; `--check` still counts it.
+11. **Given** `--request`, a newer upstream, no open update issue that counts
+    and no closed one that counts for the same commit, **Then** it files the
+    issue, adds the queue label and prints `UPDATE <n>`.
+12. **Given** `--request` and an open update issue that has a job or carries
+    the queue label, **Then** it prints `UPDATE <n>`, changes no label and
+    files nothing.
+13. **Given** `--request` and an open update issue the operator opened, with no
+    job and no queue label, **Then** it adds the label and prints `UPDATE <n>`.
+14. **Given** `--request`, no open update issue that counts and a closed one
+    that does with the line `- New: <new short sha>`, **Then** it prints
+    `UPDATE none` with a reason that names that issue, and files nothing.
+15. **Given** `--request` and any refusal or failed fetch or forge call,
+    **Then** it exits 2 with one line on stderr and no `UPDATE` line. The label
+    name is checked before an issue is filed. When the label can't be added,
+    the line names the issue and the label, and running it again picks up the
+    issue and adds the label.
 
 ## Requirements *(mandatory)*
 
@@ -141,7 +171,7 @@ the updater makes them in its own commit; **manual steps** go to a human.
   rules, so that checkouts stay consistent.
 - **FR-005**: The update off-switch file MUST make `/factory run` skip the
   check (016), and MUST make `--check` itself skip, wherever it is run from,
-  unless `--force`.
+  unless `--force`. It MUST NOT affect `--request`.
 - **FR-006**: The shipping manifest MUST list every shipped file and only
   those. The project checks script, the metrics script, the eval harness, the
   tests and the developer docs are never listed. A test checks that every

@@ -167,6 +167,42 @@ class OrchestratorTest(unittest.TestCase):
         self.assertIn(factory_contract.normalize(self.RUN_START), rendered)
         self.assertIn(factory_contract.normalize(self.RUN_END), rendered)
 
+    REQUEST = "python3 -B factory/bin/factory_update.py --request"
+
+    def test_update_is_a_command(self):
+        commands = self.section("## Commands")
+        self.assertIn(factory_contract.normalize(
+            "`/factory update`: check upstream for a newer factory and run the update issue; "
+            "see `/factory update`."), commands)
+        self.assertLess(commands.index("`/factory update`"), commands.index("Any other words"))
+
+    def test_update_runs_only_the_returned_issue(self):
+        update = self.section("## `/factory update`")
+        position = -1
+        for phrase in (
+            f"Run `{self.REQUEST}`, and relay its result in one line.",
+            "Its last line is `UPDATE <n>` or `UPDATE none <reason>`.",
+            "Act on that last line alone; never compare commits, search issues or parse "
+            "other output.",
+            "On `UPDATE none <reason>` or a failure, stop.",
+            "On `UPDATE <n>`, do `/factory run <n>` with that number unchanged (run start, "
+            "job creation, next actions, end-of-run report, run end), and start no other "
+            "queued issue.",
+            "Only a person's `/factory update` runs this mode: `/factory run`, a queue "
+            "refresh, a resume booking and the unattended runner never do.",
+        ):
+            with self.subTest(phrase=phrase):
+                found = update.find(factory_contract.normalize(phrase), position + 1)
+                self.assertGreater(found, position, f"{phrase!r} missing or out of order")
+                position = found
+        self.assertEqual(self.text.count(self.REQUEST), 1)
+        self.assertIn(update, factory_contract.normalize(rendered_orchestrator()))
+
+    def test_run_does_not_use_request(self):
+        for heading in ("## `/factory run`", "## Refresh", "## `/factory run <n>`"):
+            with self.subTest(section=heading):
+                self.assertNotIn("--request", self.section(heading))
+
     def test_eval_is_a_command(self):
         commands = self.section("## Commands")
         self.assertIn(factory_contract.normalize(
