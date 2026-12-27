@@ -13,7 +13,8 @@ ports.base + ports.step * <job number> + the lens's offset (`builder`,
 configuration. So the session and the localhost URL on that port (spec 010
 FR-008) hold in code, not only in the agent's instructions.
 
-Commands, each one call (open two) to the browser backend BROWSER_CLI, always
+Commands, each one call (open two, more when retried; eval two when run again)
+to the browser backend BROWSER_CLI, always
 `[BROWSER_CLI, "--session", <session>, ...]` as an argument list, no shell:
 
     open <path> <width> <height>   set viewport, then open http://localhost:<port><path>
@@ -25,8 +26,15 @@ Commands, each one call (open two) to the browser backend BROWSER_CLI, always
     press <key>                    print PRESSED <key>
     close
 
-The eval block gives each call its own scope, so a top-level `const` or `let`
-never clashes with a later call on the same page. The path is non-empty and
+When the `open` call fails and its output holds `ERR_CONNECTION_REFUSED` (the
+dev server is not listening yet), it is made again after a pause of OPEN_PAUSE
+(0.5) seconds; no pause starts that would reach OPEN_LIMIT (10) seconds from
+just before the first `open` call, and the last attempt's error is reported.
+`set viewport` runs once. The eval block gives each call its own scope, so a
+top-level `const` or `let` never clashes with a later call on the same page.
+When that call fails and its output holds `Illegal return statement`, one more
+`eval` runs "(() => {\\n" + expression + "\\n})()", so a top-level `return`
+works; its output, or its error, is the command's. The path is non-empty and
 has no whitespace or control character; a path without a leading `/` is taken
 as `/<path>`, and a drive path (`C:...`, the form Git Bash makes of
 `/dashboard.html`) is refused with a hint to drop the `/`. Width and height
@@ -45,7 +53,8 @@ any of `" & | < > ^ % !` or a line break is a usage error, refused before any
 backend call; the wrapped eval argument holds line breaks, so such a backend
 refuses every eval.
 
-Exit codes: 0 done; 1 the backend can't be run or exits non-zero (a failing
+Exit codes: 0 done; 1 the backend can't be run or exits non-zero, after the
+`open` retry or the second `eval` above where they apply (a failing
 `set viewport` makes no `open` call); 2 a usage or configuration error, with no
 backend call. Every error is one line on stderr, starting `factory_browse: `.
 """
@@ -59,6 +68,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import factory_config
@@ -77,6 +87,10 @@ ARGUMENTS = {"open": 3, "wait": 1, "screenshot": 1, "eval": 1, "click": 1, "focu
              "press": 1, "close": 0}
 SIZE = (100, 4000)
 WAIT_MS = (1, 60000)
+OPEN_LIMIT = 10  # seconds
+OPEN_PAUSE = 0.5
+REFUSED = "ERR_CONNECTION_REFUSED"
+ILLEGAL_RETURN = "Illegal return statement"
 SCREENSHOT_DIR = "factory-browse"
 BATCH_SUFFIXES = (".bat", ".cmd")
 BATCH_UNSAFE = frozenset("\"&|<>^%!\r\n")
@@ -91,7 +105,12 @@ class UsageError(Exception):
 
 
 class BrowseError(Exception):
-    """The backend can't be run or failed (exit 1). Its message is one line."""
+    """The backend can't be run or failed (exit 1). Its message is one line;
+    output is what a failed call wrote to stderr and stdout."""
+
+    def __init__(self, message, output=""):
+        super().__init__(message)
+        self.output = output
 
 
 def one_line(text):
@@ -271,11 +290,38 @@ class Browser:
         if code != 0:
             detail = stderr.strip() or stdout.strip() or f"exit {code}"
             name = " ".join(words[:2]) if words[0] == "set" else words[0]
-            raise BrowseError(one_line(f"{BROWSER_CLI} {name} failed: {detail}"))
+            raise BrowseError(one_line(f"{BROWSER_CLI} {name} failed: {detail}"),
+                              f"{stderr}\n{stdout}")
         return stdout
 
 
-def browse(parsed, config, runner, temp_root, out):
+def open_page(browser, url, clock, sleep):
+    """Open url, again while the connection is refused, up to OPEN_LIMIT."""
+    start = clock()
+    while True:
+        try:
+            browser.call("open", url)
+            return
+        except BrowseError as e:
+            if REFUSED not in e.output or clock() - start + OPEN_PAUSE >= OPEN_LIMIT:
+                raise
+        sleep(OPEN_PAUSE)
+
+
+def evaluate(browser, expression):
+    """The output of expression run in a block, or, when it has a top-level
+    return, in a function."""
+    block = "{\n" + expression + "\n}"
+    browser.check(("eval", block))
+    try:
+        return browser.call("eval", block)
+    except BrowseError as e:
+        if ILLEGAL_RETURN not in e.output:
+            raise
+    return browser.call("eval", "(() => {\n" + expression + "\n})()")
+
+
+def browse(parsed, config, runner, temp_root, out, clock, sleep):
     job_id, lens, command, args = parsed
     session = session_name(job_id, lens)
     url_base = f"http://localhost:{port(config, job_id, lens)}"
@@ -285,7 +331,7 @@ def browse(parsed, config, runner, temp_root, out):
         viewport = ("set", "viewport", str(width), str(height))
         browser.check(viewport, ("open", url_base + path))
         browser.call(*viewport)
-        browser.call("open", url_base + path)
+        open_page(browser, url_base + path, clock, sleep)
         print(f"OPENED {url_base}{path} {width}x{height}", file=out)
     elif command == "wait":
         browser.check(("wait", str(args[0])))
@@ -302,9 +348,7 @@ def browse(parsed, config, runner, temp_root, out):
         browser.call("screenshot", str(target))
         print(target, file=out)
     elif command == "eval":
-        block = "{\n" + args[0] + "\n}"
-        browser.check(("eval", block))
-        out.write(browser.call("eval", block))
+        out.write(evaluate(browser, args[0]))
     elif command in ("click", "focus", "press"):
         browser.check((command, args[0]))
         browser.call(command, args[0])
@@ -317,18 +361,20 @@ def browse(parsed, config, runner, temp_root, out):
 
 
 def main(argv=None, shipped_path=None, local_path=None, hosts_dir=None, runner=None,
-         temp_root=None, out=None, err=None):
+         temp_root=None, out=None, err=None, clock=None, sleep=None):
     argv = sys.argv[1:] if argv is None else argv
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
     hosts_dir = factory_config.HOSTS_DIR if hosts_dir is None else hosts_dir
     runner = run_command if runner is None else runner
     temp_root = tempfile.gettempdir() if temp_root is None else temp_root
+    clock = time.monotonic if clock is None else clock
+    sleep = time.sleep if sleep is None else sleep
     try:
         parsed = parse(argv)
         config = factory_config.load(TOOL, shipped_path, local_path,
                                      factory_config.HostRegistry(hosts_dir))
-        browse(parsed, config, runner, temp_root, out)
+        browse(parsed, config, runner, temp_root, out, clock, sleep)
     except (UsageError, factory_config.ConfigError) as e:
         print(prefixed(e), file=err)
         return 2
