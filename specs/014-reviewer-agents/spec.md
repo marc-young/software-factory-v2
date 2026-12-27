@@ -151,7 +151,12 @@ config files and a temporary temp root; no test starts a browser.
    on success:
    - `open <path> <width> <height>`: `set viewport <width> <height>`, then
      `open http://localhost:<port><path>`; prints
-     `OPENED http://localhost:<port><path> <width>x<height>`. The path may be
+     `OPENED http://localhost:<port><path> <width>x<height>`. The viewport is set
+     once. When the `open` call exits non-zero and its stderr or stdout holds
+     `ERR_CONNECTION_REFUSED`, the tool pauses 0.5 seconds and makes the same
+     call again, for at most 10 seconds in total from just before the first
+     `open` call: no pause or further call starts that would pass that limit.
+     The path may be
      given with or without its leading `/`; without one, it is taken as
      `/<path>`, so an empty path is `/`. Git Bash rewrites `/<page>` into
      `<root>/<page>` and `#/<page>` into `#<root>/<page>`, `<root>` being its
@@ -173,7 +178,12 @@ config files and a temporary temp root; no test starts a browser.
    - `eval <expression>`: `eval` with the one argument `{`, a line break, the
      expression, a line break, `}`, so each call runs in its own block and a
      top-level `const` or `let` never clashes with a later call on the same
-     page; prints the backend's output unchanged.
+     page; prints the backend's output unchanged. When that call exits non-zero
+     and its stderr or stdout holds `Illegal return statement`, the tool makes
+     one more `eval` call with the expression in the function form `(() => {`,
+     a line break, the expression, a line break, `})()`, prints nothing from the
+     first call and prints the second call's output unchanged. The function
+     form is never tried first.
    - `click <selector>`: prints `CLICKED <selector>`.
    - `focus <selector>`: `focus <selector>`; prints `FOCUSED <selector>`.
    - `press <key>`: `press <key>`, the key matching
@@ -190,8 +200,13 @@ config files and a temporary temp root; no test starts a browser.
    `factory_browse: cannot run agent-browser: <reason>`. **Given** a backend
    that exits non-zero, **Then** it exits 1 with
    `factory_browse: agent-browser <command> failed: <detail>` (the first
-   non-empty of stderr, stdout or `exit <n>`, on one line). A failing
-   `set viewport` makes no `open` call. Every stderr line starts
+   non-empty of stderr, stdout or `exit <n>`, on one line), except where
+   scenario 2 repeats a refused `open` or runs `eval` again after
+   `Illegal return statement`. An `open` still refused at the limit exits 1
+   with the last attempt's detail and prints no `OPENED` line; a failing second
+   `eval` call exits 1 with its own detail, with no third call. Any other
+   failure exits 1 after that one call. A failing `set viewport` is never
+   retried and makes no `open` call. Every stderr line starts
    `factory_browse: `.
 5. **Given** the tool's tests, **Then** the backend runs through one command
    runner that they replace with a fake, as the forge client's tests do.

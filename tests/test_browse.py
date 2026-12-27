@@ -47,6 +47,21 @@ class FakeRunner:
         return self.answers.pop(0) if self.answers else (0, "", "")
 
 
+class FakeClock:
+    """A clock that only sleep moves; records each sleep."""
+
+    def __init__(self):
+        self.now = 100.0
+        self.sleeps = []
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
 class BrowseTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -57,13 +72,15 @@ class BrowseTest(unittest.TestCase):
         self.local = self.dir / "config.local.json"
         self.temp_root = self.dir / "temp"
         self.runner = FakeRunner()
+        self.clock = FakeClock()
 
     def run_main(self, *argv, runner=None):
         out, err = io.StringIO(), io.StringIO()
         code = factory_browse.main(list(argv), shipped_path=self.shipped,
                                    local_path=self.local, hosts_dir=HOSTS,
                                    runner=self.runner if runner is None else runner,
-                                   temp_root=self.temp_root, out=out, err=err)
+                                   temp_root=self.temp_root, out=out, err=err,
+                                   clock=self.clock, sleep=self.clock.sleep)
         return code, out.getvalue(), err.getvalue()
 
     def session(self, lens="ui"):
@@ -352,6 +369,85 @@ class BrowseTest(unittest.TestCase):
         code, out, err = self.run_main(JOB, "ui", "close", runner=runner)
         self.assert_one_line_error(code, out, err, 1)
         self.assertEqual(err, "factory_browse: cannot run agent-browser: gone\n")
+
+    # ---- open retries a refused connection ----------------------------------
+
+    REFUSAL = (1, "", "page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:5142/\n")
+    OPEN = ["open", "http://localhost:5142/"]
+
+    def test_open_retries_while_the_connection_is_refused(self):
+        refused_on_stdout = (1, "net::ERR_CONNECTION_REFUSED\n", "")
+        runner = FakeRunner([(0, "", ""), self.REFUSAL, refused_on_stdout])
+        code, out, err = self.run_main(JOB, "ui", "open", "/", "1280", "900", runner=runner)
+        self.assertEqual((code, out, err), (0, "OPENED http://localhost:5142/ 1280x900\n", ""))
+        self.assertEqual(runner.calls, [self.session() + ["set", "viewport", "1280", "900"]]
+                         + [self.session() + self.OPEN] * 3)
+        self.assertEqual(self.clock.sleeps, [0.5, 0.5])
+
+    def test_open_gives_up_at_the_limit_with_the_last_error(self):
+        calls = []
+
+        def runner(args):
+            calls.append(args[3])
+            self.clock.now += 1  # each call takes time too
+            if args[3] == "set":
+                return 0, "", ""
+            return 1, "", f"net::ERR_CONNECTION_REFUSED attempt {calls.count('open')}"
+
+        start = self.clock.now
+        code, out, err = self.run_main(JOB, "ui", "open", "/", "1280", "900", runner=runner)
+        self.assert_one_line_error(code, out, err, 1)
+        attempts = calls.count("open")
+        self.assertGreater(attempts, 1)
+        self.assertEqual(err, f"factory_browse: agent-browser open failed: "
+                              f"net::ERR_CONNECTION_REFUSED attempt {attempts}\n")
+        self.assertLessEqual(sum(self.clock.sleeps), 10)
+        self.assertEqual(len(self.clock.sleeps), attempts - 1)
+        # the last call starts within 10 seconds of the first one
+        self.assertLessEqual(self.clock.now - 1 - (start + 1), 10)
+
+    def test_open_does_not_retry_another_error(self):
+        runner = FakeRunner([(0, "", ""), (1, "", "net::ERR_NAME_NOT_RESOLVED")])
+        code, out, err = self.run_main(JOB, "ui", "open", "/", "1280", "900", runner=runner)
+        self.assert_one_line_error(code, out, err, 1)
+        self.assertEqual(runner.calls[1:], [self.session() + self.OPEN])
+        self.assertEqual(self.clock.sleeps, [])
+
+    def test_refused_viewport_is_not_retried(self):
+        runner = FakeRunner([self.REFUSAL])
+        code, out, err = self.run_main(JOB, "ui", "open", "/", "1280", "900", runner=runner)
+        self.assert_one_line_error(code, out, err, 1)
+        self.assertEqual(runner.calls, [self.session() + ["set", "viewport", "1280", "900"]])
+        self.assertEqual(self.clock.sleeps, [])
+
+    # ---- eval accepts a top-level return ------------------------------------
+
+    ILLEGAL = (1, "", "SyntaxError: Illegal return statement\n")
+
+    def test_eval_with_a_return_runs_again_as_a_function(self):
+        for first in (self.ILLEGAL, (1, self.ILLEGAL[2], "")):
+            with self.subTest(first=first):
+                runner = FakeRunner([first, (0, "1\n", "")])
+                code, out, err = self.run_main(JOB, "ui", "eval", "return 1", runner=runner)
+                self.assertEqual((code, out, err), (0, "1\n", ""))
+                self.assertEqual(runner.calls, [
+                    self.session() + ["eval", "{\nreturn 1\n}"],
+                    self.session() + ["eval", "(() => {\nreturn 1\n})()"],
+                ])
+
+    def test_eval_does_not_run_again_after_another_error(self):
+        runner = FakeRunner([(1, "", "ReferenceError: x is not defined")])
+        code, out, err = self.run_main(JOB, "ui", "eval", "x", runner=runner)
+        self.assert_one_line_error(code, out, err, 1)
+        self.assertEqual(len(runner.calls), 1)
+
+    def test_eval_reports_the_second_calls_error(self):
+        runner = FakeRunner([self.ILLEGAL, self.ILLEGAL[:2] + ("second: Illegal return statement",)])
+        code, out, err = self.run_main(JOB, "ui", "eval", "return 1", runner=runner)
+        self.assert_one_line_error(code, out, err, 1)
+        self.assertEqual(err, "factory_browse: agent-browser eval failed: "
+                              "second: Illegal return statement\n")
+        self.assertEqual(len(runner.calls), 2)
 
     # ---- the default runner and a batch-file backend -------------------------
 
