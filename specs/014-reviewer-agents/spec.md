@@ -153,12 +153,18 @@ config files and a temporary temp root; no test starts a browser.
      `open http://localhost:<port><path>`; prints
      `OPENED http://localhost:<port><path> <width>x<height>`. The path may be
      given with or without its leading `/`; without one, it is taken as
-     `/<path>`. A path matching `^[A-Za-z]:` (a drive path, the form Git Bash
-     makes of `/dashboard.html`) is refused with one line that says to write
-     the page path without the leading `/`, for example
-     `open dashboard.html <width> <height>`. An empty path, whitespace and
-     control characters are refused. Width and height are integers from 100 to
-     4000.
+     `/<path>`, so an empty path is `/`. Git Bash rewrites `/<page>` into
+     `<root>/<page>` and `#/<page>` into `#<root>/<page>`, `<root>` being its
+     install folder, the folder that holds `usr/bin/msys-2.0.dll` (found by
+     that file, never by a fixed location). When the path, after one optional
+     leading `#`, starts with a drive path to such a folder, the folder and
+     its following `/` are replaced with `/` and the `#` is kept, so
+     `#<root>/runs/x` opens `/#/runs/x`. Every other path that, after one
+     optional leading `#`, matches `^[A-Za-z]:` (a drive path) is refused with
+     one line that says to write the page path without the leading `/`, for
+     example `open dashboard.html <width> <height>`. Whitespace and control
+     characters are refused, checked on the restored path. Width and height
+     are integers from 100 to 4000.
    - `wait <ms>`: `wait <ms>`, an integer from 1 to 60000; prints
      `WAITED <ms>`.
    - `screenshot <name>`: the name matches `^[A-Za-z0-9][A-Za-z0-9_-]*$`; the

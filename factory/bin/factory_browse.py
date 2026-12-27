@@ -26,10 +26,14 @@ Commands, each one call (open two) to the browser backend BROWSER_CLI, always
     close
 
 The eval block gives each call its own scope, so a top-level `const` or `let`
-never clashes with a later call on the same page. The path is non-empty and
-has no whitespace or control character; a path without a leading `/` is taken
-as `/<path>`, and a drive path (`C:...`, the form Git Bash makes of
-`/dashboard.html`) is refused with a hint to drop the `/`. Width and height
+never clashes with a later call on the same page. A path without a leading `/`
+is taken as `/<path>`, so an empty path is `/`. Git Bash turns `/<page>` into
+`<root>/<page>` and `#/<page>` into `#<root>/<page>`, where `<root>` is its
+install folder, an MSYS root: the folder that holds `usr/bin/msys-2.0.dll`.
+Such a `<root>/`, at the start or after one leading `#`, is turned back into
+`/`, so `#<root>/runs/x` opens `/#/runs/x`. Any other drive path (`C:...`, also
+after a leading `#`) is refused with a hint to drop the `/`. The path, once
+restored, has no whitespace or control character. Width and height
 are integers from 100 to 4000; a name is letters, digits, `_` and `-`,
 starting with a letter or digit; an expression or a selector is one non-empty
 argument that does not start with `-`; a key is letters and digits, or such
@@ -55,6 +59,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import contextlib
+import os
 import re
 import shutil
 import subprocess
@@ -181,14 +186,34 @@ def number(value, what, bounds):
     return int(value)
 
 
+def is_msys_root(folder):
+    """Whether folder, a path ending in `/`, is where MSYS (Git Bash) is installed."""
+    return os.path.isfile(folder + "usr/bin/msys-2.0.dll")
+
+
+def restore_msys_path(path):
+    """`/<rest>` when path is `<MSYS root>/<rest>` with a drive, else None."""
+    if path[2:3] != "/":
+        return None
+    for i, char in enumerate(path):
+        if char == "/" and is_msys_root(path[:i + 1]):
+            return path[i:]
+    return None
+
+
 def page_path(value):
-    if DRIVE_PATH.match(value):
-        raise UsageError(f"the path {value!r} is a drive path (a shell may have turned "
-                         f"/<page> into one); write the page path without the leading /, "
-                         f"for example open dashboard.html <width> <height>")
-    if not value or any(c.isspace() or not c.isprintable() for c in value):
-        raise UsageError(f"the path must be non-empty and have no whitespace or "
-                         f"control character, found {value!r}")
+    mark = "#" if value.startswith("#") else ""
+    path = value[len(mark):]
+    if DRIVE_PATH.match(path):
+        restored = restore_msys_path(path)
+        if restored is None:
+            raise UsageError(f"the path {value!r} is a drive path (a shell may have turned "
+                             f"/<page> into one); write the page path without the leading /, "
+                             f"for example open dashboard.html <width> <height>")
+        value = mark + restored
+    if any(c.isspace() or not c.isprintable() for c in value):
+        raise UsageError(f"the path must have no whitespace or control character, "
+                         f"found {value!r}")
     return value if value.startswith("/") else "/" + value
 
 
