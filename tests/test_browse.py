@@ -193,7 +193,7 @@ class BrowseTest(unittest.TestCase):
     # ---- refusals: exit 2, one line, no backend call ------------------------
 
     def test_bad_paths_are_refused(self):
-        for path in ("/a b", "/a\tb", "/a\x01b", "a b", ""):
+        for path in ("/a b", "/a\tb", "/a\x01b", "a b"):
             with self.subTest(path=path):
                 self.assert_refused(JOB, "ui", "open", path, "1280", "900")
 
@@ -220,8 +220,50 @@ class BrowseTest(unittest.TestCase):
                 self.assertEqual((code, err), (0, ""))
                 self.assertEqual(self.runner.calls[1], self.session() + ["open", url])
 
+    def msys_root(self):
+        """A temporary MSYS root with a space in its name, written with `/` and
+        ending in one. Where the system has no drive paths, a made-up drive
+        path whose file check is substituted."""
+        folder = self.dir / "Fake Git"
+        (folder / "usr" / "bin").mkdir(parents=True)
+        (folder / "usr" / "bin" / "msys-2.0.dll").write_text("", encoding="utf-8")
+        if self.dir.drive:
+            return folder.as_posix() + "/"
+        root = "C:/Fake Git/"
+        check = mock.patch.object(factory_browse, "is_msys_root",
+                                  side_effect=lambda found: found == root)
+        check.start()
+        self.addCleanup(check.stop)
+        return root
+
+    def assert_opens(self, path, url_path):
+        self.runner = FakeRunner()
+        code, out, err = self.run_main(JOB, "ui", "open", path, "1280", "900")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.runner.calls[1],
+                         self.session() + ["open", "http://localhost:5142" + url_path])
+
+    def test_empty_path_and_slash_open_the_root_page(self):
+        for path in ("", "/"):
+            with self.subTest(path=path):
+                self.assert_opens(path, "/")
+
+    def test_rewritten_msys_paths_are_restored(self):
+        root = self.msys_root()
+        for path, url_path in ((root, "/"), (root + "runs/x", "/runs/x"),
+                               ("#" + root + "runs/x", "/#/runs/x"),
+                               ("#/runs/x", "/#/runs/x")):
+            with self.subTest(path=path):
+                self.assert_opens(path, url_path)
+
+    def test_restored_path_with_a_space_is_refused(self):
+        self.assert_refused(JOB, "ui", "open", self.msys_root() + "a b", "1280", "900")
+
     def test_drive_path_is_refused_with_a_hint(self):
-        for path in ("C:/Program Files/Git/dashboard.html", "c:dashboard.html"):
+        root = self.msys_root()
+        outside = root.replace("Fake Git", "other") + "dashboard.html"
+        no_slash = root.rstrip("/")
+        for path in (outside, "#" + outside, no_slash, "c:dashboard.html", "#C:/x"):
             with self.subTest(path=path):
                 code, out, err = self.run_main(JOB, "ui", "open", path, "1280", "900")
                 self.assert_one_line_error(code, out, err, 2)
