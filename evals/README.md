@@ -36,7 +36,7 @@ problem.
 | `base` | The commit the patch applies to: 7 to 40 hexadecimal characters, naming a commit in the repository. Pin a commit, never a branch. |
 | `risk` | One of the risk levels in `factory/config.json`'s `routing` table. |
 | `surfaces` | A list of distinct surface names from `factory/config.json`'s `surface_reviewers` table. It may be empty. |
-| `reviewers` | The reviewers the case is for: a non-empty list of distinct reviewer names from the entries of `routing` and `surface_reviewers`. |
+| `reviewers` | The reviewers the case is for: a non-empty list of distinct reviewer names from the entries of `routing` and `surface_reviewers`. A case lists only the reviewers whose lens covers its findings. |
 | `expect` | `"PASS"` or `"CHANGES"`: the verdict a reviewer should give. |
 | `findings` | What a `CHANGES` case's reviewer must find: a non-empty list. Leave it out, or make it empty, when `expect` is `PASS`. |
 | `repo` | Optional. The `https://` URL of the repository `base` comes from, for a case taken from another repository; no other scheme is accepted. With `repo`, `base` must be all 40 hexadecimal characters, because git fetches a commit by its full SHA only. Without it, `base` is a commit in this repository. |
