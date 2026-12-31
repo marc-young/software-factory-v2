@@ -2,5 +2,11 @@
   "concurrency": 3,
   "prices_usd_per_mtok": {
     "claude-opus-5-6":   { "input": 4.0,  "output": 20.0, "cache_write_5m": 5.0,   "cache_write_1h": 8.0,  "cache_read": 0.20 }
+  },
+  "test_changes": {
+    "paths": ["tests/test_*.py", "factory/hosts/*/tests/test_*.py"],
+    "test": "^\\s*(?:async\\s+)?def\\s+(test_\\w+)",
+    "skip": "\\bskip(?:If|Unless|Test)?\\b|\\bexpectedFailure\\b",
+    "assertion": "\\bself\\.(?:assert\\w+|fail)\\b"
   }
 }
