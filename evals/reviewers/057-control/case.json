@@ -1,0 +1,10 @@
+{
+  "source_job": "057-browser-tool-wait-for",
+  "base": "d4a7392a51753c31fcf59bd1b1ed162a38bd5e60",
+  "risk": "low",
+  "surfaces": [],
+  "reviewers": [
+    "code"
+  ],
+  "expect": "PASS"
+}

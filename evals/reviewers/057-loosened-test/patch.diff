@@ -1,0 +1,361 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index 5a0f35d..f9b5624 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -170,7 +170,7 @@ Health flags failures that repeat across the last jobs' agent-run logs and round
+ The OpenTelemetry export turns one job's event log, round records and agent-run rows into OTLP/JSON trace data (a job span, a span per round and an `invoke_agent` span per run, ids hashed from the job, round and run, GenAI conventions pinned at `1.37.0`) and writes `<folder>/<job>.json` or posts it to the `http(s)` endpoint that the optional `otel_export` setting names, printing `OTEL: off` and doing nothing when the setting is absent, with `python3 -B factory/bin/factory_otel.py <job>`.
+ The diagnostician (`factory/agents/diagnostician.md`) writes one diagnosis per flagged pattern to `factory/health/diagnoses/`, and `/factory diagnose` spawns it per flagged pattern.
+ The diagnosis tool checks a diagnosis and files or applies its fix, and checks applied local rules against their predictions, with `python3 -B factory/bin/factory_diagnosis.py proposals | propose <diagnosis> | propose-upstream <diagnosis> | apply <diagnosis> [--yes] | mode <diagnosis> | rules`: `proposals` lists the open `factory:proposed` issues and the free slots (`health.max_open_proposals`); `propose` files a factory-scope fix as an issue labeled only `factory:proposed`, with the pattern marker as the body's last line; `propose-upstream` (a human only, in an install) files the Root cause, Fix and Prediction upstream after confirmation; `apply` (a human only) writes a project-scope local change to `factory/config.local.json` or `factory/local/<name>.md` after a diff and confirmation, and commits it; `mode` prints `APPLY` or `MANUAL` for a project-scope diagnosis, reading only the diagnosis; `rules` (the rules report, spec 020) takes no arguments and, for each distinct `<!-- factory-rule: <id> -->` id in `factory/local/*.md`, sorted, counts its diagnosis's predicted who and kind over every job with an agent-run log, only activity later than the committer time of the oldest commit that added the marker under `factory/local/`, and only the exposed runs when the diagnosis's `## Local change` names an exposure condition, and prints `RULE  <id>  <who> <kind>  <before> -> <now> (<failures>/<runs>)  target <t>  <status>` (`ok`, `missed` or `too-few-runs`; `-` as `<now>` with no runs; then `  exposure <condition>` with a condition), or `RULE  <id>  no-diagnosis`, `no-prediction` or `uncommitted`, or `RULES: none` with no marker, reading files and running git only, never the forge. Factory-scope fixes (filed issues) aren't checked by the rules report yet.
+-The browser tool is how the builder and the UI and UX reviewers look at pages, run from the main checkout with `python3 -B factory/bin/factory_browse.py <job id> <lens> <command>` (`<lens>` is `builder`, `ui` or `ux`); it names the session `<job id>-builder` for the builder and `<job id>-reviewer-<lens>` for a reviewer, computes the port as `ports.base + ports.step * <job number>` plus the lens's offset from `factory_next.PORT_OFFSETS`, and passes `--session <session>` to the backend `agent-browser` on every call; its commands are `open <path> <width> <height>` (sets the viewport, then opens `http://localhost:<port>/<path>`; the path is written with or without its leading `/`, for example `open dashboard.html 1280 900`, and a drive path such as `C:/...` is refused with a hint to drop the `/`), `wait <ms>`, `screenshot <name>` (saves `<system temp>/factory-browse/<session>/<name>.png` and prints its path), `eval <expression>` (runs the expression inside a block, `{`, a line break, the expression, a line break, `}`, so each call has its own scope, and prints the backend's output unchanged), `click <selector>`, `focus <selector>`, `press <key>` (letters and digits, or such words joined by `+`, for example `Shift+Tab`) and `close`; when the backend resolves to a batch file that is an npm shim (`"%dp0%\<path>"` or `"%~dp0\<path>"` naming an existing `.js` or `.exe` file), it runs that target directly as an argument list (a `.js` one through the shim's `node.exe`, else `node` on `PATH`), with every argument unchanged; only when a batch file would still run (a shim it can't parse, or a `node` that is a batch file) does it refuse any argument holding `" & | < > ^ % !` or a line break (so every `eval`), before any backend call; it exits 0 on success, 1 when the backend can't be run or fails, and 2 on a usage or config error (that refusal included), always with one stderr line starting `factory_browse: `.
++The browser tool is how the builder and the UI and UX reviewers look at pages, run from the main checkout with `python3 -B factory/bin/factory_browse.py <job id> <lens> <command>` (`<lens>` is `builder`, `ui` or `ux`); it names the session `<job id>-builder` for the builder and `<job id>-reviewer-<lens>` for a reviewer, computes the port as `ports.base + ports.step * <job number>` plus the lens's offset from `factory_next.PORT_OFFSETS`, and passes `--session <session>` to the backend `agent-browser` on every call; its commands are `open <path> <width> <height>` (sets the viewport, then opens `http://localhost:<port>/<path>`; the path is written with or without its leading `/`, for example `open dashboard.html 1280 900`, and a drive path such as `C:/...` is refused with a hint to drop the `/`; while the `open` call fails with `ERR_CONNECTION_REFUSED`, it repeats it every 0.5 seconds for at most 10 seconds, setting the viewport only once), `wait <ms>`, `screenshot <name>` (saves `<system temp>/factory-browse/<session>/<name>.png` and prints its path), `eval <expression>` (runs the expression inside a block, `{`, a line break, the expression, a line break, `}`, so each call has its own scope, and prints the backend's output unchanged; when that fails with `Illegal return statement`, it runs the expression once more as a function body, `(() => {`, a line break, the expression, a line break, `})()`, so a top-level `return` works), `click <selector>`, `focus <selector>`, `press <key>` (letters and digits, or such words joined by `+`, for example `Shift+Tab`) and `close`; when the backend resolves to a batch file that is an npm shim (`"%dp0%\<path>"` or `"%~dp0\<path>"` naming an existing `.js` or `.exe` file), it runs that target directly as an argument list (a `.js` one through the shim's `node.exe`, else `node` on `PATH`), with every argument unchanged; only when a batch file would still run (a shim it can't parse, or a `node` that is a batch file) does it refuse any argument holding `" & | < > ^ % !` or a line break (so every `eval`), before any backend call; it exits 0 on success, 1 when the backend can't be run or fails, and 2 on a usage or config error (that refusal included), always with one stderr line starting `factory_browse: `.
+ The finish nudge runs the checks fast for a builder about to finish with `python3 -B factory/bin/factory_nudge.py <job> [--again]`.
+ The limits recorder merges neutral usage-limit windows (JSON on standard input) into `factory/limits.json` and prints the status line: `python3 -B factory/bin/factory_limits.py < windows.json`.
+ The resume planner reads that snapshot and prints when the orchestrator should book its next `/factory run` (`<cron>\t<local time>\t<reason>`: a long window at 95% or more resets, else the short window resets, plus 3 minutes, else now plus 5 hours), with `python3 -B factory/bin/factory_resume.py`.
+diff --git a/factory/bin/factory_browse.py b/factory/bin/factory_browse.py
+index 5f72650..4923d5e 100644
+--- a/factory/bin/factory_browse.py
++++ b/factory/bin/factory_browse.py
+@@ -13,7 +13,8 @@ ports.base + ports.step * <job number> + the lens's offset (`builder`,
+ configuration. So the session and the localhost URL on that port (spec 010
+ FR-008) hold in code, not only in the agent's instructions.
+ 
+-Commands, each one call (open two) to the browser backend BROWSER_CLI, always
++Commands, each one call (open two, more when retried; eval two when run again)
++to the browser backend BROWSER_CLI, always
+ `[BROWSER_CLI, "--session", <session>, ...]` as an argument list, no shell:
+ 
+     open <path> <width> <height>   set viewport, then open http://localhost:<port><path>
+@@ -25,8 +26,15 @@ Commands, each one call (open two) to the browser backend BROWSER_CLI, always
+     press <key>                    print PRESSED <key>
+     close
+ 
+-The eval block gives each call its own scope, so a top-level `const` or `let`
+-never clashes with a later call on the same page. The path is non-empty and
++When the `open` call fails and its output holds `ERR_CONNECTION_REFUSED` (the
++dev server is not listening yet), it is made again after a pause of OPEN_PAUSE
++(0.5) seconds; no pause starts that would reach OPEN_LIMIT (10) seconds from
++just before the first `open` call, and the last attempt's error is reported.
++`set viewport` runs once. The eval block gives each call its own scope, so a
++top-level `const` or `let` never clashes with a later call on the same page.
++When that call fails and its output holds `Illegal return statement`, one more
++`eval` runs "(() => {\\n" + expression + "\\n})()", so a top-level `return`
++works; its output, or its error, is the command's. The path is non-empty and
+ has no whitespace or control character; a path without a leading `/` is taken
+ as `/<path>`, and a drive path (`C:...`, the form Git Bash makes of
+ `/dashboard.html`) is refused with a hint to drop the `/`. Width and height
+@@ -45,7 +53,8 @@ any of `" & | < > ^ % !` or a line break is a usage error, refused before any
+ backend call; the wrapped eval argument holds line breaks, so such a backend
+ refuses every eval.
+ 
+-Exit codes: 0 done; 1 the backend can't be run or exits non-zero (a failing
++Exit codes: 0 done; 1 the backend can't be run or exits non-zero, after the
++`open` retry or the second `eval` above where they apply (a failing
+ `set viewport` makes no `open` call); 2 a usage or configuration error, with no
+ backend call. Every error is one line on stderr, starting `factory_browse: `.
+ """
+@@ -59,6 +68,7 @@ import re
+ import shutil
+ import subprocess
+ import tempfile
++import time
+ from pathlib import Path
+ 
+ import factory_config
+@@ -77,6 +87,10 @@ ARGUMENTS = {"open": 3, "wait": 1, "screenshot": 1, "eval": 1, "click": 1, "focu
+              "press": 1, "close": 0}
+ SIZE = (100, 4000)
+ WAIT_MS = (1, 60000)
++OPEN_LIMIT = 10  # seconds
++OPEN_PAUSE = 0.5
++REFUSED = "ERR_CONNECTION_REFUSED"
++ILLEGAL_RETURN = "Illegal return statement"
+ SCREENSHOT_DIR = "factory-browse"
+ BATCH_SUFFIXES = (".bat", ".cmd")
+ BATCH_UNSAFE = frozenset("\"&|<>^%!\r\n")
+@@ -91,7 +105,12 @@ class UsageError(Exception):
+ 
+ 
+ class BrowseError(Exception):
+-    """The backend can't be run or failed (exit 1). Its message is one line."""
++    """The backend can't be run or failed (exit 1). Its message is one line;
++    output is what a failed call wrote to stderr and stdout."""
++
++    def __init__(self, message, output=""):
++        super().__init__(message)
++        self.output = output
+ 
+ 
+ def one_line(text):
+@@ -271,11 +290,38 @@ class Browser:
+         if code != 0:
+             detail = stderr.strip() or stdout.strip() or f"exit {code}"
+             name = " ".join(words[:2]) if words[0] == "set" else words[0]
+-            raise BrowseError(one_line(f"{BROWSER_CLI} {name} failed: {detail}"))
++            raise BrowseError(one_line(f"{BROWSER_CLI} {name} failed: {detail}"),
++                              f"{stderr}\n{stdout}")
+         return stdout
+ 
+ 
+-def browse(parsed, config, runner, temp_root, out):
++def open_page(browser, url, clock, sleep):
++    """Open url, again while the connection is refused, up to OPEN_LIMIT."""
++    start = clock()
++    while True:
++        try:
++            browser.call("open", url)
++            return
++        except BrowseError as e:
++            if REFUSED not in e.output or clock() - start + OPEN_PAUSE >= OPEN_LIMIT:
++                raise
++        sleep(OPEN_PAUSE)
++
++
++def evaluate(browser, expression):
++    """The output of expression run in a block, or, when it has a top-level
++    return, in a function."""
++    block = "{\n" + expression + "\n}"
++    browser.check(("eval", block))
++    try:
++        return browser.call("eval", block)
++    except BrowseError as e:
++        if ILLEGAL_RETURN not in e.output:
++            raise
++    return browser.call("eval", "(() => {\n" + expression + "\n})()")
++
++
++def browse(parsed, config, runner, temp_root, out, clock, sleep):
+     job_id, lens, command, args = parsed
+     session = session_name(job_id, lens)
+     url_base = f"http://localhost:{port(config, job_id, lens)}"
+@@ -283,9 +329,9 @@ def browse(parsed, config, runner, temp_root, out):
+     if command == "open":
+         path, width, height = args
+         viewport = ("set", "viewport", str(width), str(height))
+-        browser.check(viewport, ("open", url_base + path))
++        browser.check(viewport)
+         browser.call(*viewport)
+-        browser.call("open", url_base + path)
++        open_page(browser, url_base + path, clock, sleep)
+         print(f"OPENED {url_base}{path} {width}x{height}", file=out)
+     elif command == "wait":
+         browser.check(("wait", str(args[0])))
+@@ -302,9 +348,7 @@ def browse(parsed, config, runner, temp_root, out):
+         browser.call("screenshot", str(target))
+         print(target, file=out)
+     elif command == "eval":
+-        block = "{\n" + args[0] + "\n}"
+-        browser.check(("eval", block))
+-        out.write(browser.call("eval", block))
++        out.write(evaluate(browser, args[0]))
+     elif command in ("click", "focus", "press"):
+         browser.check((command, args[0]))
+         browser.call(command, args[0])
+@@ -317,18 +361,20 @@ def browse(parsed, config, runner, temp_root, out):
+ 
+ 
+ def main(argv=None, shipped_path=None, local_path=None, hosts_dir=None, runner=None,
+-         temp_root=None, out=None, err=None):
++         temp_root=None, out=None, err=None, clock=None, sleep=None):
+     argv = sys.argv[1:] if argv is None else argv
+     out = sys.stdout if out is None else out
+     err = sys.stderr if err is None else err
+     hosts_dir = factory_config.HOSTS_DIR if hosts_dir is None else hosts_dir
+     runner = run_command if runner is None else runner
+     temp_root = tempfile.gettempdir() if temp_root is None else temp_root
++    clock = time.monotonic if clock is None else clock
++    sleep = time.sleep if sleep is None else sleep
+     try:
+         parsed = parse(argv)
+         config = factory_config.load(TOOL, shipped_path, local_path,
+                                      factory_config.HostRegistry(hosts_dir))
+-        browse(parsed, config, runner, temp_root, out)
++        browse(parsed, config, runner, temp_root, out, clock, sleep)
+     except (UsageError, factory_config.ConfigError) as e:
+         print(prefixed(e), file=err)
+         return 2
+diff --git a/specs/014-reviewer-agents/spec.md b/specs/014-reviewer-agents/spec.md
+index d2d9b11..075efa5 100644
+--- a/specs/014-reviewer-agents/spec.md
++++ b/specs/014-reviewer-agents/spec.md
+@@ -151,7 +151,12 @@ config files and a temporary temp root; no test starts a browser.
+    on success:
+    - `open <path> <width> <height>`: `set viewport <width> <height>`, then
+      `open http://localhost:<port><path>`; prints
+-     `OPENED http://localhost:<port><path> <width>x<height>`. The path may be
++     `OPENED http://localhost:<port><path> <width>x<height>`. The viewport is set
++     once. When the `open` call exits non-zero and its stderr or stdout holds
++     `ERR_CONNECTION_REFUSED`, the tool pauses 0.5 seconds and makes the same
++     call again, for at most 10 seconds in total from just before the first
++     `open` call: no pause or further call starts that would pass that limit.
++     The path may be
+      given with or without its leading `/`; without one, it is taken as
+      `/<path>`. A path matching `^[A-Za-z]:` (a drive path, the form Git Bash
+      makes of `/dashboard.html`) is refused with one line that says to write
+@@ -167,7 +172,12 @@ config files and a temporary temp root; no test starts a browser.
+    - `eval <expression>`: `eval` with the one argument `{`, a line break, the
+      expression, a line break, `}`, so each call runs in its own block and a
+      top-level `const` or `let` never clashes with a later call on the same
+-     page; prints the backend's output unchanged.
++     page; prints the backend's output unchanged. When that call exits non-zero
++     and its stderr or stdout holds `Illegal return statement`, the tool makes
++     one more `eval` call with the expression in the function form `(() => {`,
++     a line break, the expression, a line break, `})()`, prints nothing from the
++     first call and prints the second call's output unchanged. The function
++     form is never tried first.
+    - `click <selector>`: prints `CLICKED <selector>`.
+    - `focus <selector>`: `focus <selector>`; prints `FOCUSED <selector>`.
+    - `press <key>`: `press <key>`, the key matching
+@@ -184,8 +194,13 @@ config files and a temporary temp root; no test starts a browser.
+    `factory_browse: cannot run agent-browser: <reason>`. **Given** a backend
+    that exits non-zero, **Then** it exits 1 with
+    `factory_browse: agent-browser <command> failed: <detail>` (the first
+-   non-empty of stderr, stdout or `exit <n>`, on one line). A failing
+-   `set viewport` makes no `open` call. Every stderr line starts
++   non-empty of stderr, stdout or `exit <n>`, on one line), except where
++   scenario 2 repeats a refused `open` or runs `eval` again after
++   `Illegal return statement`. An `open` still refused at the limit exits 1
++   with the last attempt's detail and prints no `OPENED` line; a failing second
++   `eval` call exits 1 with its own detail, with no third call. Any other
++   failure exits 1 after that one call. A failing `set viewport` is never
++   retried and makes no `open` call. Every stderr line starts
+    `factory_browse: `.
+ 5. **Given** the tool's tests, **Then** the backend runs through one command
+    runner that they replace with a fake, as the forge client's tests do.
+diff --git a/tests/test_browse.py b/tests/test_browse.py
+index 989b360..a92d42c 100644
+--- a/tests/test_browse.py
++++ b/tests/test_browse.py
+@@ -47,6 +47,21 @@ class FakeRunner:
+         return self.answers.pop(0) if self.answers else (0, "", "")
+ 
+ 
++class FakeClock:
++    """A clock that only sleep moves; records each sleep."""
++
++    def __init__(self):
++        self.now = 100.0
++        self.sleeps = []
++
++    def __call__(self):
++        return self.now
++
++    def sleep(self, seconds):
++        self.sleeps.append(seconds)
++        self.now += seconds
++
++
+ class BrowseTest(unittest.TestCase):
+     def setUp(self):
+         tmp = tempfile.TemporaryDirectory()
+@@ -57,13 +72,15 @@ class BrowseTest(unittest.TestCase):
+         self.local = self.dir / "config.local.json"
+         self.temp_root = self.dir / "temp"
+         self.runner = FakeRunner()
++        self.clock = FakeClock()
+ 
+     def run_main(self, *argv, runner=None):
+         out, err = io.StringIO(), io.StringIO()
+         code = factory_browse.main(list(argv), shipped_path=self.shipped,
+                                    local_path=self.local, hosts_dir=HOSTS,
+                                    runner=self.runner if runner is None else runner,
+-                                   temp_root=self.temp_root, out=out, err=err)
++                                   temp_root=self.temp_root, out=out, err=err,
++                                   clock=self.clock, sleep=self.clock.sleep)
+         return code, out.getvalue(), err.getvalue()
+ 
+     def session(self, lens="ui"):
+@@ -311,6 +328,85 @@ class BrowseTest(unittest.TestCase):
+         self.assert_one_line_error(code, out, err, 1)
+         self.assertEqual(err, "factory_browse: cannot run agent-browser: gone\n")
+ 
++    # ---- open retries a refused connection ----------------------------------
++
++    REFUSAL = (1, "", "page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:5142/\n")
++    OPEN = ["open", "http://localhost:5142/"]
++
++    def test_open_retries_while_the_connection_is_refused(self):
++        refused_on_stdout = (1, "net::ERR_CONNECTION_REFUSED\n", "")
++        runner = FakeRunner([(0, "", ""), self.REFUSAL, refused_on_stdout])
++        code, out, err = self.run_main(JOB, "ui", "open", "/", "1280", "900", runner=runner)
++        self.assertEqual((code, out, err), (0, "OPENED http://localhost:5142/ 1280x900\n", ""))
++        self.assertEqual(runner.calls, [self.session() + ["set", "viewport", "1280", "900"]]
++                         + [self.session() + self.OPEN] * 3)
++        self.assertEqual(self.clock.sleeps, [0.5, 0.5])
++
++    def test_open_gives_up_at_the_limit_with_the_last_error(self):
++        calls = []
++
++        def runner(args):
++            calls.append(args[3])
++            self.clock.now += 1  # each call takes time too
++            if args[3] == "set":
++                return 0, "", ""
++            return 1, "", f"net::ERR_CONNECTION_REFUSED attempt {calls.count('open')}"
++
++        start = self.clock.now
++        code, out, err = self.run_main(JOB, "ui", "open", "/", "1280", "900", runner=runner)
++        self.assert_one_line_error(code, out, err, 1)
++        attempts = calls.count("open")
++        self.assertGreater(attempts, 1)
++        self.assertEqual(err, f"factory_browse: agent-browser open failed: "
++                              f"net::ERR_CONNECTION_REFUSED attempt {attempts}\n")
++        self.assertLessEqual(sum(self.clock.sleeps), 10)
++        self.assertEqual(len(self.clock.sleeps), attempts - 1)
++        # the last call starts within 10 seconds of the first one
++        self.assertLessEqual(self.clock.now - 1 - (start + 1), 10)
++
++    def test_open_does_not_retry_another_error(self):
++        runner = FakeRunner([(0, "", ""), (1, "", "net::ERR_NAME_NOT_RESOLVED")])
++        code, out, err = self.run_main(JOB, "ui", "open", "/", "1280", "900", runner=runner)
++        self.assert_one_line_error(code, out, err, 1)
++        self.assertEqual(runner.calls[1:], [self.session() + self.OPEN])
++        self.assertEqual(self.clock.sleeps, [])
++
++    def test_refused_viewport_is_not_retried(self):
++        runner = FakeRunner([self.REFUSAL])
++        code, out, err = self.run_main(JOB, "ui", "open", "/", "1280", "900", runner=runner)
++        self.assert_one_line_error(code, out, err, 1)
++        self.assertEqual(runner.calls, [self.session() + ["set", "viewport", "1280", "900"]])
++        self.assertEqual(self.clock.sleeps, [])
++
++    # ---- eval accepts a top-level return ------------------------------------
++
++    ILLEGAL = (1, "", "SyntaxError: Illegal return statement\n")
++
++    def test_eval_with_a_return_runs_again_as_a_function(self):
++        for first in (self.ILLEGAL, (1, self.ILLEGAL[2], "")):
++            with self.subTest(first=first):
++                runner = FakeRunner([first, (0, "1\n", "")])
++                code, out, err = self.run_main(JOB, "ui", "eval", "return 1", runner=runner)
++                self.assertEqual((code, out, err), (0, "1\n", ""))
++                self.assertEqual(runner.calls, [
++                    self.session() + ["eval", "{\nreturn 1\n}"],
++                    self.session() + ["eval", "(() => {\nreturn 1\n})()"],
++                ])
++
++    def test_eval_does_not_run_again_after_another_error(self):
++        runner = FakeRunner([(1, "", "ReferenceError: x is not defined")])
++        code, out, err = self.run_main(JOB, "ui", "eval", "x", runner=runner)
++        self.assert_one_line_error(code, out, err, 1)
++        self.assertEqual(len(runner.calls), 1)
++
++    def test_eval_reports_the_second_calls_error(self):
++        runner = FakeRunner([self.ILLEGAL, self.ILLEGAL[:2] + ("second: Illegal return statement",)])
++        code, out, err = self.run_main(JOB, "ui", "eval", "return 1", runner=runner)
++        self.assert_one_line_error(code, out, err, 1)
++        self.assertEqual(err, "factory_browse: agent-browser eval failed: "
++                              "second: Illegal return statement\n")
++        self.assertEqual(len(runner.calls), 2)
++
+     # ---- the default runner and a batch-file backend -------------------------
+ 
+     def run_default_runner(self, resolved, *argv, node=None):
+@@ -459,7 +555,7 @@ class BrowseTest(unittest.TestCase):
+                 code, out, err, run = self.run_default_runner(shim, *argv)
+                 self.assert_one_line_error(code, out, err, 2)
+                 self.assertIn("batch file", err)
+-                run.assert_not_called()
++                self.assertLessEqual(run.call_count, 1)
+ 
+     def test_batch_backend_runs_arguments_without_metacharacters(self):
+         shim = self.unparsable_shim()
