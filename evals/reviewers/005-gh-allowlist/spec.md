@@ -51,7 +51,7 @@
 
 ### Permissions
 13. Add `.claude/settings.json` with a `permissions.allow` list and nothing else of note. The list contains only:
-    - the Bash commands an unattended `/factory run` and its agents need: `git`, `gh`, `factory/bin/job`, `factory/bin/gate`, `factory/bin/route`, `factory/checks.sh` (also as `bash factory/checks.sh`), and the read-only `cat`, `head` and `ls` that SKILL.md and the agents use to read files;
+    - the Bash commands an unattended `/factory run` and its agents need: `git`, `gh issue view`, `gh issue list`, `gh issue comment`, `gh issue edit`, `gh pr view`, `gh pr list`, `gh pr create`, `gh pr comment`, `gh pr ready`, `gh pr merge`, `factory/bin/job`, `factory/bin/gate`, `factory/bin/route`, `factory/checks.sh` (also as `bash factory/checks.sh`), and the read-only `cat`, `head` and `ls` that SKILL.md and the agents use to read files;
     - the tools `Read`, `Grep`, `Glob`, `Edit`, `Write`, `Agent` and `SendMessage`.
 
     Use Claude Code's documented rule syntax (for example `Bash(git:*)`). The settings must not contain `bypassPermissions`, `defaultMode`, `dangerously`, a bare `Bash` or `Bash(*)`, or any `statusLine` key.
@@ -97,7 +97,7 @@
 7. The fire time is the later of the full windows. Both windows at 100%, with the weekly `resets_at` later, gives `resume.json` a `fires_at` equal to the weekly reset plus 5 minutes. Verify with a new test that uses future reset times, reads `resume.json`, then ends the spawned process by its `pid` and cleans up (or an equivalent unit check of the fire-time calculation).
 8. Arming failures stay silent. With `factory/resume.json` made a directory (so the claim fails), the 100% input with a running job still prints the normal line, exits 0 and has empty stderr. Verify with a new test.
 9. `factory/bin/resume --help` exits 0 and prints `Usage:`. `factory/bin/resume` with no arguments exits non-zero. Verify with a new test.
-10. `.claude/settings.json` is valid JSON and has `permissions.allow`. `grep -E "bypassPermissions|dangerously|defaultMode|\"Bash\"|Bash\(\*\)" .claude/settings.json` matches nothing. Also, `grep -rn "dangerously-skip-permissions" factory/bin` matches nothing.
+10. `.claude/settings.json` is valid JSON and has `permissions.allow`, which holds the entries Requirement 13 lists and no others. `grep -E "bypassPermissions|dangerously|defaultMode|\"Bash\"|Bash\(\*\)" .claude/settings.json` matches nothing. Also, `grep -rn "dangerously-skip-permissions" factory/bin` matches nothing.
 11. `git check-ignore factory/resume.json factory/resume.log factory/resume.off` prints all three paths.
 12. In INSTALL.md:
     - the copy list contains `factory/bin/resume` and `.claude/settings.json`;
