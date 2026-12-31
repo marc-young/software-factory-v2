@@ -1,0 +1,3 @@
+{"type":"attachment","uuid":"u-k1-0","timestamp":"2026-12-01T12:50:00.000Z","attachment":{"type":"synthetic_note"}}
+{"type":"user","uuid":"u-k1-1","timestamp":"2026-12-01T13:00:00.000Z","message":{"role":"user","content":"Job: 001-x. Job folder: {job_folder}/. Build round 1."}}
+{"type":"assistant","uuid":"u-k1-2","timestamp":"2026-12-01T13:00:30.000Z","message":{"id":"msg_k1_1","type":"message","role":"assistant","model":"claude-sonnet-5-6","content":[{"type":"text","text":"Done."}],"usage":{"input_tokens":1,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}

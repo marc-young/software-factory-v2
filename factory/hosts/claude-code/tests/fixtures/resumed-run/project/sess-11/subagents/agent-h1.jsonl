@@ -1,0 +1,5 @@
+{"type":"attachment","uuid":"u-h1-0","timestamp":"2026-12-01T10:55:00.000Z","attachment":{"type":"synthetic_note"}}
+{"type":"user","uuid":"u-h1-1","timestamp":"2026-12-01T11:00:00.000Z","message":{"role":"user","content":"Job: 001-x. Build round 1."}}
+{"type":"assistant","uuid":"u-h1-2","timestamp":"2026-12-01T11:00:05.000Z","message":{"id":"msg_h1_1","type":"message","role":"assistant","model":"claude-sonnet-5-6","content":[{"type":"text","text":"Done."}],"usage":{"input_tokens":1,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}
+{"type":"user","uuid":"u-h1-3","timestamp":"2026-12-01T11:30:00.000Z","message":{"role":"user","content":"Job: 001-x. Build round 2."}}
+{"type":"assistant","uuid":"u-h1-4","timestamp":"2026-12-01T11:30:05.000Z","message":{"id":"msg_h1_2","type":"message","role":"assistant","model":"claude-sonnet-5-6","content":[{"type":"text","text":"Done again."}],"usage":{"input_tokens":1,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}

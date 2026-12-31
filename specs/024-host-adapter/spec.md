@@ -255,7 +255,9 @@ mapping and the price rows name host models.
 - **FR-006**: A **neutral run record** MUST hold:
   - `id`, `agent` (the definition name; null in a session record, the
     orchestrator's own session, US2.9), `finished` (bool), and `start` and
-    `end` (UTC, ISO 8601);
+    `end` (UTC, ISO 8601). `start` is when the agent got its first prompt (the
+    `time` of the first `prompt` message), whatever entries the host writes
+    before it, and the record's first timestamp when it has no prompt;
   - `messages`, in order. Each has an `id`, a `time` and a `role` (`prompt`,
     `agent` or `tool`):
     - `prompt` messages carry `text`. The first is the spawn prompt, and later
