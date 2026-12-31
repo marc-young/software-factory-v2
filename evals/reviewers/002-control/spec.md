@@ -51,4 +51,4 @@ For each check, serve the worktree's dashboard: `cd factory && python3 -m http.s
 - "Display the current repo" means the dashboard header. Intake chose this, and it is binding.
 - "First job that has a usable `issue_url`" means the first in the order `loadJobs()` returns, which is sorted by job id. That is the existing load order, and in practice every job comes from the same repo.
 - No new automated tests: the logic is in inline browser JS, and the repo only has a Python `unittest` runner. Adding JS tooling would be out of proportion to a one-file UI change, so the manual browser checks above cover it.
-- The repo stays visible when a later poll fails. Updating only after a successful `loadJobs()` keeps the last known value, which matches how the board keeps its last render on errors.
+- The repo follows what `loadJobs()` returns. A failed `jobs/` listing returns no jobs, so the repo is hidden until a later poll finds one. When `loadJobs()` throws, the repo keeps its last value.
