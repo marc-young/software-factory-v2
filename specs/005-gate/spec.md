@@ -261,6 +261,69 @@ and the hit.
    the Gate judges the file as in US2. A branch that also changes
    `factory/UPSTREAM` is judged by US6, never US7.
 
+---
+
+### User Story 8 - The gate record lists test changes (Priority: P2)
+
+Tests are not protected, so a branch can delete, skip or weaken them and still
+pass. With the optional `test_changes` setting, the gate record says what the
+branch did to its test files, so a reader sees it. It is information only.
+
+`test_changes` is an object with exactly the keys `paths` (an array of glob
+patterns for test files), `test` (a regular expression with at least one
+capture group; group 1 is a test's name), `skip` and `assertion` (regular
+expressions).
+
+**Independent Test**: temporary repositories and a fake adapter. Make branches
+that delete a test file, remove or move a test, add a skip line, remove an
+assertion line or only add test files, and run the Gate and the merge-time run
+with the setting absent, valid and malformed. Check the record, the verdict and
+the exit status.
+
+**Acceptance Scenarios**:
+
+1. **Given** `test_changes` is present and isn't as above (any other type,
+   `null` included, a missing or unknown key, a wrong value type, a regex that
+   doesn't compile or a `test` regex with no group), **When** a round's run or
+   a merge-time run starts, **Then** it exits 2 before the checks run, with one
+   line naming `test_changes`, and writes no record or log. The Gate makes this
+   check itself; other tools don't.
+2. **Given** a valid setting, **Then** the compared files are the branch's
+   changed paths that match a `paths` pattern (matched as `protected_paths`,
+   FR-005). Their contents come from git objects at the merge base and at HEAD,
+   never the working tree, decoded as UTF-8 with replacement, CRLF read as LF;
+   a side that doesn't exist or isn't a blob has no lines. Each regex is
+   searched in one line at a time, so a line counts at most once. A `test`
+   match whose group 1 took no part is ignored.
+3. **Given** the comparison, **Then** the record's `## Test changes` section,
+   after `## Protected paths` and before `## Reruns` and `## checks.sh`, lists
+   one line per item, in this order:
+   - `- deleted: <path>` for a deleted file, or `- modified: <path>` for any
+     other change but an add, in diff order, mixed;
+   - `- removed test: <name>` for each name with fewer definition lines, summed
+     over all compared files, at HEAD than at the merge base, once, in the
+     order names first appear at the merge base;
+   - `- more skip lines: <path> (<before> -> <after>)` for each file on both
+     sides with more `skip` lines at HEAD;
+   - `- fewer assertion lines: <path> (<before> -> <after>)` for each file on
+     both sides with fewer `assertion` lines at HEAD.
+
+   Added files are never listed, but their test names count at HEAD, so a test
+   moved to a new file is not removed. A rename is a delete plus an add.
+4. **Given** nothing to list, **Then** the section is `None.`. **Given** no
+   `test_changes` setting, **Then** it is `Not configured.`.
+5. **Given** the setting is configured, **Then** the last line of `## Summary`
+   is `- Test changes: <a> files modified or deleted, <b> tests removed, <c>
+   files with more skip lines, <d> files with fewer assertion lines.`, zeros
+   included, the words unchanged for 1. Without the setting there is no such
+   line.
+6. **Given** any run, **Then** the verdict, reasons, printed line, exit code,
+   header lines, reruns and log are the same with the setting absent or
+   configured, whatever is listed.
+7. **Given** a merge-time run, **Then** `merge-checks.md` has the same section
+   and Summary line. The record the Ledger writes when it skips that run (007)
+   has neither.
+
 ## Requirements *(mandatory)*
 
 - **FR-001**: The Gate MUST run the main checkout's project checks script with
@@ -284,9 +347,11 @@ and the hit.
   then a blank line, then `## Summary` (checks passed/failed with exit and
   seconds; protected paths changed or none, and the allowance when US6
   applied, or `- <file> only adds the allowlist entries for the new tools
-  <paths>.` when US7 applied; the short commit; the flaky tests, if any), `## Protected paths`,
-  `## Reruns` when US5.6 applies, and `## checks.sh` with the last 80 lines of
-  the first checks run.
+  <paths>.` when US7 applied; the short commit; the flaky tests, if any; and,
+  last, the `- Test changes: ...` counts line when `test_changes` is set,
+  US8.5), `## Protected paths`, `## Test changes` (always, US8), `## Reruns`
+  when US5.6 applies, and `## checks.sh` with the last 80 lines of the first
+  checks run.
 - **FR-007**: A merge-time run (007) MUST write the same record as
   `merge-checks.md` (and its log), noting that the branch was synced with the
   base.
@@ -308,8 +373,10 @@ and the hit.
 
 - The project's checks script is fast, deterministic, non-interactive, and
   rewrites no files. That is the project's duty, stated in 022.
-- Tests are **not** protected: features must be able to change them. The code
-  reviewer catches weakened tests (014).
+- Tests are **not** protected: features must be able to change them. With
+  `test_changes` set, the Gate lists test changes (US8), as information only.
+  The code reviewer still catches weakened tests (014), including an assertion
+  loosened in place, which the Gate doesn't detect.
 - Naming failing tests is the checks script's promise that every other step
   (lint, build, the rest of the suite) ran and passed: the Gate trusts a
   non-empty list to mean "only these tests failed". More than 20 failing tests

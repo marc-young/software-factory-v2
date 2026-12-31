@@ -1044,8 +1044,8 @@ class GateTest(GateFixture):
         code, out, err = self.run_gate()
         self.assertEqual((code, err), (0, ""), out)
         text = self.record_text()
-        self.assertEqual(self.headings(text), ["## Summary", "## Protected paths", "## Reruns",
-                                               "## checks.sh"])
+        self.assertEqual(self.headings(text), ["## Summary", "## Protected paths",
+                                               "## Test changes", "## Reruns", "## checks.sh"])
         reruns = self.section(text, "## Reruns").split("\n")
         self.assertEqual(reruns[:4], [
             "Tests:",
@@ -1078,7 +1078,8 @@ class GateTest(GateFixture):
         text = self.record_text()
         self.assertNotIn("FLAKY:", text)
         self.assertEqual(text.split("\n")[2], "")
-        self.assertEqual(self.headings(text), ["## Summary", "## Protected paths", "## checks.sh"])
+        self.assertEqual(self.headings(text), ["## Summary", "## Protected paths",
+                                               "## Test changes", "## checks.sh"])
         self.assertNotIn("=====", self.log_text())
 
     def test_us5_7_no_rerun_without_script_names_or_with_a_protected_hit(self):
