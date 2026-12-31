@@ -6,8 +6,9 @@ read_run_log(project_root, env) returns (records, warnings), whose
 run_records_dir(project_root, env) returns the folder those records come from,
 and whose read_session(project_root, marker, env) returns (record, warnings):
 the neutral record, with agent None, of the main session (the orchestrator's
-own session, never a subagent run) holding a tool result whose first line is
-marker, or None when there is none.
+own session, never a subagent run) holding a tool result with a line equal to
+marker (of several, the one with the earliest such result), or None when there
+is none.
 When it supports usage-limit data (H9), a limits_status.py whose translate(text)
 turns the host's raw limits data into neutral windows, {"short": ..., "long": ...}.
 """

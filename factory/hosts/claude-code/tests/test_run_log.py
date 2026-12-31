@@ -34,6 +34,34 @@ def expected(case):
     return json.loads((FIXTURES / case / "expected.json").read_text(encoding="utf-8"))
 
 
+MARKER = "RUN 20261201-100000"
+
+
+def _entry(kind, clock, message):
+    return {"type": kind, "uuid": f"u-{clock}", "timestamp": f"2026-12-01T{clock}.000Z", "message": message}
+
+
+def prompt_entry(clock, text):
+    return _entry("user", clock, {"content": text})
+
+
+def result_entry(clock, content):
+    block = {"type": "tool_result", "tool_use_id": "toolu_1", "content": content}
+    return _entry("user", clock, {"content": [block]})
+
+
+def agent_entry(clock, text):
+    usage = {"input_tokens": 1, "output_tokens": 1}
+    message = {"id": f"msg-{clock}", "model": "m", "usage": usage, "content": text}
+    return _entry("assistant", clock, message)
+
+
+def write_transcript(host, name, entries):
+    path = host.home / "projects" / key(host.project) / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8", newline="\n")
+
+
 class HostHome:
     """A temporary host home and a temporary project, with fixture cases copied in."""
 
@@ -205,6 +233,54 @@ class SessionTest(TestCase):
 
     def test_project_without_sessions_gives_no_record(self):
         self.assertEqual(HostHome(self).session("RUN 20261201-100000"), (None, []))
+
+    def test_marker_on_the_first_line_of_a_tool_result_is_found(self):
+        host = HostHome(self)
+        write_transcript(host, "sess-a.jsonl", [result_entry("10:00:00", f"{MARKER}\nmore output")])
+        record, warnings = host.session(MARKER)
+        self.assertEqual((record["id"], warnings), ("sess-a", []))
+
+    def test_marker_on_a_later_line_of_a_tool_result_is_found(self):
+        host = HostHome(self)
+        content = [{"type": "text", "text": "pulled\r\n"}, {"type": "text", "text": f"{MARKER}\r\ndone"}]
+        write_transcript(host, "sess-a.jsonl", [result_entry("10:00:00", content)])
+        record, warnings = host.session(MARKER)
+        self.assertEqual((record["id"], warnings), ("sess-a", []))
+        self.assertEqual(record["messages"], [{"id": "toolu_1", "time": "2026-12-01T10:00:00.000Z",
+                                               "role": "tool", "call_id": "toolu_1", "ok": True,
+                                               "first_line": "pulled"}])
+
+    def test_marker_inside_other_text_on_a_line_is_not_found(self):
+        host = HostHome(self)
+        text = f"ok\n{MARKER}: cost 1.00 USD, peak context 5 tokens\nsaw {MARKER}\n {MARKER}"
+        write_transcript(host, "sess-a.jsonl", [result_entry("10:00:00", text)])
+        self.assertEqual(host.session(MARKER), (None, []))
+
+    def test_marker_only_in_a_prompt_is_not_found(self):
+        host = HostHome(self)
+        write_transcript(host, "sess-a.jsonl", [prompt_entry("10:00:00", MARKER)])
+        self.assertEqual(host.session(MARKER), (None, []))
+
+    def test_marker_only_in_an_agent_message_is_not_found(self):
+        host = HostHome(self)
+        write_transcript(host, "sess-a.jsonl", [agent_entry("10:00:00", MARKER)])
+        self.assertEqual(host.session(MARKER), (None, []))
+
+    def test_marker_only_in_a_subagent_tool_result_is_not_found(self):
+        host = HostHome(self)
+        write_transcript(host, "sess-a.jsonl", [prompt_entry("10:00:00", "go")])
+        write_transcript(host, "sess-a/subagents/agent-m1.jsonl", [result_entry("10:00:01", MARKER)])
+        self.assertEqual(host.session(MARKER), (None, []))
+
+    def test_earliest_matching_tool_result_wins_over_path_order(self):
+        host = HostHome(self)
+        # sess-a starts first, but its matching result is the later one.
+        write_transcript(host, "sess-a.jsonl", [prompt_entry("09:00:00", "go"),
+                                                result_entry("11:00:00", f"log\n{MARKER}")])
+        write_transcript(host, "sess-b.jsonl", [result_entry("10:00:00", f"log\n{MARKER}"),
+                                                result_entry("12:00:00", MARKER)])
+        record, warnings = host.session(MARKER)
+        self.assertEqual((record["id"], warnings), ("sess-b", []))
 
 
 class DeclarationsTest(unittest.TestCase):

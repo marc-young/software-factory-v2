@@ -1,8 +1,9 @@
 """Claude Code run-log translator (spec 024 US2, FR-006).
 
 Reads the subagent transcripts Claude Code keeps for one project and returns
-neutral run records, and finds the main-session transcript that holds a marker
-line (the orchestrator's own record). Transcripts are not a documented
+neutral run records, and finds the main-session transcript with a tool result
+that holds a marker line (the orchestrator's own record; the earliest such
+result wins). Transcripts are not a documented
 interface, so anything the translator can't read leaves that run out with one
 warning line.
 """
@@ -69,23 +70,37 @@ def read_run_log(project_root, env=None):
 
 
 def read_session(project_root, marker, env=None):
-    """Return (record, warnings): the first main session, by path, with a tool result whose first
-    line is marker, as a neutral record with agent None; record is None when there is none."""
+    """Return (record, warnings): of the main sessions with a tool result that has a line equal to
+    marker, the one whose such result is earliest (path order on a tie), as a neutral record with
+    agent None; record is None when there is none."""
     rules = DECLARATIONS["run_records"]
     folder = run_records_dir(project_root, env)
-    warnings = []
+    found, found_time, warnings = None, None, []
     for transcript in sorted(folder.glob(rules["sessions"])):
         try:
             text = _read(transcript)
             if marker not in text:
                 continue
-            record = _run_record(transcript.stem, None, _parse(text))
+            entries = _parse(text)
+            record = _run_record(transcript.stem, None, entries)
         except Unparseable as e:
             warnings.append(_warning(transcript, e))
             continue
-        if any(m["role"] == "tool" and m["first_line"] == marker for m in record["messages"]):
-            return record, warnings
-    return None, warnings
+        time = _marker_time(entries, marker)
+        if time is not None and (found_time is None or time < found_time):
+            found, found_time = record, time
+    return found, warnings
+
+
+def _marker_time(entries, marker):
+    """The earliest time of a tool result with a line equal to marker, or None. The entries have
+    already made a record, so their shape is known to be good."""
+    times = [_utc(entry["timestamp"]) for _, entry in entries
+             if entry.get("type") == "user" and entry.get("isMeta") is not True
+             and isinstance(entry["message"]["content"], list)
+             for block in entry["message"]["content"]
+             if block["type"] == "tool_result" and marker in _result_lines(block)]
+    return min(times, default=None)
 
 
 def _warning(transcript, error):
@@ -316,14 +331,18 @@ def _tool_call(block):
     return call
 
 
-def _tool_message(block, time):
-    call_id = _text(block["tool_use_id"])
+def _result_lines(block):
     result = block.get("content")
     if result is None:
         result = ""
     elif isinstance(result, list):
         result = "\n".join(_text(b["text"]) for b in result if b["type"] == "text")
-    lines = _text(result).splitlines()
+    return _text(result).splitlines()
+
+
+def _tool_message(block, time):
+    call_id = _text(block["tool_use_id"])
+    lines = _result_lines(block)
     return {
         "id": call_id,
         "time": time,
