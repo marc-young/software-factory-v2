@@ -1,7 +1,30 @@
+diff --git a/.claude/agents/approver.md b/.claude/agents/approver.md
+index c77ce7a..4273acb 100644
+--- a/.claude/agents/approver.md
++++ b/.claude/agents/approver.md
+@@ -17,7 +17,8 @@ the file counts as no result (for a reviewer, no review), even if the reply
+ contains a verdict. Write the file first, then give your one-line reply.
+
+ APPROVE means the factory merges the PR with no human looking: it syncs the
+-branch with the base, runs `factory/checks.sh` again, and runs `gh pr merge`.
++branch with the base, runs `factory/checks.sh` again if that changed the
++branch, and runs `gh pr merge`.
+ So approve only what you would merge yourself. ESCALATE marks the PR ready and
+ labels the issue for a human. Don't escalate to be safe: the human should get a
+ real decision to make, not a second review of a change that is fine.
 diff --git a/.claude/skills/factory/SKILL.md b/.claude/skills/factory/SKILL.md
-index 8612641..66a4700 100644
+index 8612641..0777a20 100644
 --- a/.claude/skills/factory/SKILL.md
 +++ b/.claude/skills/factory/SKILL.md
+@@ -28,7 +28,7 @@ spec-writer (opus) → spec.md
+ builder (opus)     → commits; the first push opens a draft PR "Closes #<n>"
+ gate (script)      → checks.sh; FAIL → builder gets the log, no reviewers spawned
+ reviewers (routed) → parallel, WAIT FOR ALL; CHANGES → builder → gate → reviewers
+-approver (opus)    → APPROVE: sync origin/<base>, gate, gh pr merge
++approver (opus)    → APPROVE: sync origin/<base>, gate if that changed it, gh pr merge
+                      ESCALATE: PR ready, decision as PR comment, label factory:needs-human
+ ```
+
 @@ -188,8 +188,8 @@ every reviewer has finished:
  `decision.md` is missing, apply the missing-file rule):
  
