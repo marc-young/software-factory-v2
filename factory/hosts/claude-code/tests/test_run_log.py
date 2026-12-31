@@ -9,6 +9,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import io
 import json
 import os
 import re
@@ -16,12 +17,14 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ADAPTER_DIR = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path.insert(0, str(ADAPTER_DIR.parent.parent / "bin"))
 
 import factory_hosts
+import factory_ledger
 
 ADAPTER = factory_hosts.load_adapter(ADAPTER_DIR.name)
 
@@ -186,6 +189,60 @@ class RunLogTest(TestCase):
             self.assertEqual(module.project_key("C:\\Repos\\x-y"), "C--Repos-x-y")
         else:
             self.assertEqual(module.project_key("/home/u/my.repo"), "-home-u-my-repo")
+
+
+class StartTest(TestCase):
+    """A record starts at its first prompt (spec 024 FR-006)."""
+
+    def test_entries_before_the_first_prompt_do_not_move_start_earlier(self):
+        record = self.assert_case("early-attachment")[0]
+        self.assertEqual(record["start"], record["messages"][0]["time"])
+        self.assertEqual(record["end"], record["messages"][-1]["time"])
+
+    def test_a_transcript_beginning_with_its_prompt_starts_there(self):
+        record = self.assert_case("synthetic")[0]
+        self.assertEqual(record["start"], "2026-11-30T12:00:00.000Z")
+
+    def test_a_resumed_run_starts_at_its_first_prompt(self):
+        record = self.assert_case("resumed-run")[0]
+        prompts = [m for m in record["messages"] if m["role"] == "prompt"]
+        self.assertEqual(len(prompts), 2)
+        self.assertEqual(record["start"], prompts[0]["time"])
+
+    def test_a_record_without_a_prompt_starts_at_the_first_timestamp(self):
+        record = self.assert_case("no-prompt")[0]
+        self.assertEqual([m["role"] for m in record["messages"]], ["agent"])
+        self.assertEqual(record["start"], "2026-12-01T12:00:00.000Z")
+
+    def test_sync_corrects_a_saved_early_start_and_the_machine_time(self):
+        host = HostHome(self).add("sync-early-start")
+        job = host.project / "factory" / "jobs" / "001-x"
+        job.mkdir(parents=True)
+        env = {"CLAUDE_CONFIG_DIR": str(host.home)}
+        transcript = ADAPTER.run_records_dir(host.project, env) / "sess-13" / "subagents" / "agent-k1.jsonl"
+        text = transcript.read_text(encoding="utf-8").replace("{job_folder}", job.as_posix())
+        transcript.write_text(text, encoding="utf-8", newline="\n")
+        phases = {"intake": 0.0, "spec": 0.0, "build": 630.0, "gate": 0.0, "review": 0.0, "approve": 0.0}
+        record = {"id": "001-x", "issue": 1, "title": "x", "stage": "build", "round": 1,
+                  "machine_seconds": 630.0, "machine_phases": phases}
+        row = {"id": "k1", "agent": "builder", "round": 1, "start": "2026-12-01T12:50:00.000Z",
+               "end": "2026-12-01T13:00:30.000Z", "machine_seconds": 630.0}
+        (job / "job.json").write_text(json.dumps(record), encoding="utf-8", newline="\n")
+        (job / "agent-runs.json").write_text(json.dumps({"runs": [row]}), encoding="utf-8", newline="\n")
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env):
+            code = factory_ledger.main(
+                ["sync", "001-x"], jobs_dir=job.parent, shipped_path=ADAPTER_DIR.parent.parent / "config.json",
+                local_path=host.project / "factory" / "config.local.json", adapter=ADAPTER, out=out, err=err)
+
+        self.assertEqual((code, err.getvalue()), (0, ""))
+        [saved] = json.loads((job / "agent-runs.json").read_text(encoding="utf-8"))["runs"]
+        self.assertEqual(saved["start"], "2026-12-01T13:00:00.000Z")
+        self.assertEqual(saved["machine_seconds"], 30.0)
+        record = json.loads((job / "job.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["machine_seconds"], 30.0)
+        self.assertEqual(record["machine_phases"], {**phases, "build": 30.0})
 
 
 class SessionTest(TestCase):

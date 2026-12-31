@@ -125,11 +125,13 @@ def _run_record(run_id, agent, entries):
         raise Unparseable("no timestamped entries")
     messages = run.messages()
     agents = [m for m in messages if m["role"] == "agent"]
+    prompts = [m for m in messages if m["role"] == "prompt"]
     return {
         "id": run_id,
         "agent": agent,
         "finished": bool(agents) and _finished(agents[-1]),
-        "start": run.times[0],
+        # The host can write entries, stamped earlier, before the first prompt.
+        "start": prompts[0]["time"] if prompts else run.times[0],
         "end": run.times[-1],
         "messages": messages,
     }
