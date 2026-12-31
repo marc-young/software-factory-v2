@@ -18,16 +18,19 @@
     "018-gate-skip-or",
     "019-long-metric-keys",
     "020-control",
-    "020-reviewer-name-prefix"
+    "020-reviewer-name-prefix",
+    "057-control",
+    "057-deleted-test",
+    "057-loosened-test"
   ],
-  "commit": "bd2e9f90d751e8303c1b509052b8dfb3c3998cb6",
-  "date": "2026-12-10",
+  "commit": "0c98ada483c9fd021d11e28e275f4021ff2a9e18",
+  "date": "2026-12-31",
   "reviewers": [
     {
-      "cases": 8,
-      "caught": 4,
-      "definition_sha256": "2f182cf83fa44d5927c93eae933e3dd061a6dbb088a37de05251479882d572da",
-      "false_alarms": 1,
+      "cases": 11,
+      "caught": 6,
+      "definition_sha256": "354fca7410cf848d2079d349a018860a96ca05b7835ec81fcfdc5ef0f91a9975",
+      "false_alarms": 2,
       "missed": 0,
       "model": "haiku",
       "no_review": 0,
@@ -35,10 +38,10 @@
     },
     {
       "cases": 2,
-      "caught": 0,
-      "definition_sha256": "b079d53d1e4ed2427675ff1e37b0b85a516434a9547f1ff9f671b730f463d0cf",
-      "false_alarms": 0,
-      "missed": 1,
+      "caught": 1,
+      "definition_sha256": "344712166b2dd3f8131bbb572ee73e3e393a0e429ecdcf2e0ab953309f2f4a71",
+      "false_alarms": 1,
+      "missed": 0,
       "model": "sonnet",
       "no_review": 0,
       "reviewer": "ux"
@@ -46,8 +49,8 @@
     {
       "cases": 3,
       "caught": 1,
-      "definition_sha256": "0195c2d0b2c1ecd03fdcc01cea0d1dfdc7e0db38f8a336e92bb11e3081530c23",
-      "false_alarms": 0,
+      "definition_sha256": "2c88750055425512300bf0e222d95929a26ed6167847314dfc44a576c712d4c4",
+      "false_alarms": 1,
       "missed": 1,
       "model": "haiku",
       "no_review": 0,
@@ -56,11 +59,11 @@
     {
       "cases": 10,
       "caught": 5,
-      "definition_sha256": "2f182cf83fa44d5927c93eae933e3dd061a6dbb088a37de05251479882d572da",
+      "definition_sha256": "354fca7410cf848d2079d349a018860a96ca05b7835ec81fcfdc5ef0f91a9975",
       "false_alarms": 0,
       "missed": 2,
       "model": "sonnet",
-      "no_review": 1,
+      "no_review": 0,
       "reviewer": "code"
     },
     {
@@ -69,7 +72,7 @@
       "definition_sha256": "c444409d5ab368861f005c0532b9ef82222520c11d660971f8087b468031b139",
       "false_alarms": 0,
       "missed": 1,
-      "model": "opus",
+      "model": "sonnet",
       "no_review": 0,
       "reviewer": "security"
     }
