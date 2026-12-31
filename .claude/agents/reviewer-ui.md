@@ -137,8 +137,15 @@ for:
 - it matches the app's colors, type scale, spacing, radii and backgrounds;
 - it uses the existing styling system rather than one-off CSS, or hard-coded
   colors where a theme value exists;
-- alignment, rhythm, hierarchy, and no overflow at phone width;
+- alignment, rhythm, hierarchy, and no overflow at desktop width and at phone
+  width, both of the page and of an element out of its container (a card, chip,
+  cell or panel);
 - readable contrast.
+
+When the change shows text whose length varies, look at it with the longest
+value the spec or the code allows, without spaces when spaces aren't
+guaranteed, using fixture data in your own temp folder. Name the long values
+you tried in the `LOOKED AT` line.
 
 ## The verdict
 

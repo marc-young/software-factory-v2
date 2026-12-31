@@ -119,8 +119,13 @@ suite, which already passed.
 6. **UI** checks, with screenshots at desktop and phone widths: it matches the
    app's colors, type scale, spacing, radii and backgrounds; it uses the
    existing styling system rather than one-off CSS or hard-coded colors where a
-   theme value exists; alignment, rhythm, hierarchy, no overflow at phone
-   width; readable contrast.
+   theme value exists; alignment, rhythm, hierarchy, no overflow at desktop
+   width or at phone width, both of the page and of an element out of its
+   container (a card, chip, cell or panel); readable contrast. When the change
+   shows text whose length varies, the reviewer looks at it with the longest
+   value the spec or the code allows, without spaces when spaces aren't
+   guaranteed, using fixture data in its own temp folder, and names the long
+   values it tried in the `LOOKED AT` line.
 7. **Given** either lens, **Then** it never signs in or submits forms, because
    the dev server may talk to real services.
 
