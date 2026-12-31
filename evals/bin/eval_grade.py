@@ -6,13 +6,12 @@
 For every case eval_prepare recorded under the eval root, in case-name order,
 it takes the eval job from the one folder under <folder>/factory/jobs/ of the
 checkout recorded for the case. For every reviewer routed to that job, the
-grade reads the review's verdict and
-matches the case's expected findings by keyword only: no model call, no agent.
-It prints one row per case and reviewer, then one summary row per reviewer and
-model, each followed by a comparison with the committed baseline when there is
-one. Cost comes from the host adapter's run log, or is n/a. --save rewrites the
-baseline from this grade. It never runs a Job Ledger command and writes nothing
-but the baseline under --save.
+grade reads the review's verdict and matches the case's expected findings by
+keyword only: no model call, no agent. It prints one row per case and reviewer,
+then one summary row per reviewer and model, each followed by a comparison with
+the committed baseline when there is one. Cost comes from the host adapter's
+run log, or is n/a. --save rewrites the baseline from this grade. It never runs
+a Job Ledger command and writes nothing but the baseline under --save.
 
 Exit codes: 0 graded (a baseline warning included), 1 no prepared cases, bad
 arguments, an unreadable prepared case, configuration or adapter, or a failed
@@ -107,7 +106,7 @@ def read_job(root, folder, case):
         raise GradeError(one_line(f"{case}: {jobs} must hold one job folder, "
                                   f"found {len(found)}"))
     job_dir = found[0]
-    job =read_json(job_dir / "job.json", f"{case}: {job_dir / 'job.json'}")
+    job = read_json(job_dir / "job.json", f"{case}: {job_dir / 'job.json'}")
     routed = job.get("routed") if isinstance(job, dict) else None
     if (not isinstance(routed, dict)
             or not all(isinstance(v, dict) and isinstance(v.get("model"), str)
