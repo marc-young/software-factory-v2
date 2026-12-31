@@ -4,7 +4,9 @@
     python3 -B eval_grade.py --save    grade, then rewrite the baseline
 
 For every case eval_prepare recorded under the eval root, in case-name order,
-and every reviewer routed to it, the grade reads the review's verdict and
+it takes the eval job from the one folder under <folder>/factory/jobs/ of the
+checkout recorded for the case. For every reviewer routed to that job, the
+grade reads the review's verdict and
 matches the case's expected findings by keyword only: no model call, no agent.
 It prints one row per case and reviewer, then one summary row per reviewer and
 model, each followed by a comparison with the committed baseline when there is
@@ -92,12 +94,20 @@ def read_case(cases_root, case):
     return record
 
 
-def read_job(root, folder, case, job_id):
+def read_job(root, folder, case):
     """(job dir, routed {reviewer: model}) of the prepared eval job."""
-    if not folder or Path(folder).name != folder or Path(job_id).name != job_id:
+    if not folder or Path(folder).name != folder:
         raise GradeError(f"{case}: prepared folder {eval_cases.quote(folder)} is not valid")
-    job_dir = Path(root) / folder / "factory" / "jobs" / job_id
-    job = read_json(job_dir / "job.json", f"{case}: {job_dir / 'job.json'}")
+    jobs = Path(root) / folder / "factory" / "jobs"
+    try:
+        found = [path for path in jobs.iterdir() if path.is_dir()]
+    except OSError as e:
+        raise GradeError(one_line(f"{case}: {jobs} can't be read: {e.strerror or e}")) from None
+    if len(found) != 1:
+        raise GradeError(one_line(f"{case}: {jobs} must hold one job folder, "
+                                  f"found {len(found)}"))
+    job_dir = found[0]
+    job =read_json(job_dir / "job.json", f"{case}: {job_dir / 'job.json'}")
     routed = job.get("routed") if isinstance(job, dict) else None
     if (not isinstance(routed, dict)
             or not all(isinstance(v, dict) and isinstance(v.get("model"), str)
@@ -121,7 +131,7 @@ def prepared_cases(root, cases_root):
             raise GradeError(one_line(f"{root / eval_prepare.RECORD_FILE}: folder {folder} "
                                       f"holds {json.dumps(case)}, not a case name"))
         record = read_case(cases_root, case)
-        job_dir, routed = read_job(root, folder, case, record["source_job"])
+        job_dir, routed = read_job(root, folder, case)
         cases.append((case, record, job_dir, routed))
     return cases
 

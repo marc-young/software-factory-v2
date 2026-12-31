@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "evals" / "bin"))
 
 import eval_cases
 import eval_prepare
+import factory_browse
 import factory_config
 import factory_hosts
 import factory_jobs
@@ -153,9 +154,9 @@ class PrepareTest(unittest.TestCase):
         job_id, job_dir, checkout, workspace = self.paths(header)
         root = self.root.resolve().as_posix()
         self.assertEqual(header, (
-            f"Job: 012-cart-totals. Job folder: {job_dir.as_posix()}/. Main checkout: "
+            f"Job: 001-cart-totals. Job folder: {job_dir.as_posix()}/. Main checkout: "
             f"{checkout.as_posix()}. Worktree: {workspace.as_posix()}. Branch: "
-            f"factory/012-cart-totals. Base: origin/main. Issue: #12."))
+            f"factory/001-cart-totals. Base: origin/main. Issue: #1."))
         for path in (job_dir, checkout, workspace):
             self.assertTrue(path.as_posix().startswith(root + "/"), path)
         self.assertEqual(job_dir, checkout / "factory" / "jobs" / job_id)
@@ -169,7 +170,9 @@ class PrepareTest(unittest.TestCase):
             self.assertTrue(path.exists(), path)
         self.assertEqual(list(checkout.rglob("__pycache__")), [])
         job = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
-        self.assertEqual((job["stage"], job["round"], job["issue"]), ("review", 1, 12))
+        self.assertEqual((job["stage"], job["round"], job["issue"]), ("review", 1, 1))
+        self.assertEqual((job["id"], job["branch"]),
+                         ("001-cart-totals", "factory/001-cart-totals"))
         self.assertEqual(job["workspace"], workspace.as_posix())
         self.assertEqual(job["routed"], {"code": {"tier": "medium", "model": model}})
         self.assertEqual(job["reviews"], {"code": "pending"})
@@ -206,6 +209,34 @@ class PrepareTest(unittest.TestCase):
             f"ui {routed['ui']['model']} port {port + 2}"))
         _, reviewers = self.prepare("11-buttons", "ui")
         self.assertEqual(reviewers, f"reviewers: ui {routed['ui']['model']} port {port + 2}")
+
+    def test_us2_1_printed_ports_are_the_browser_tools_ports(self):
+        self.make_case("10-first")
+        for name in ("11-buttons", "12-menu"):
+            self.make_case(name, risk="low", surfaces=["ui"], reviewers=["code", "ux", "ui"])
+        for name in ("11-buttons", "12-menu"):
+            header, reviewers = self.prepare(name)
+            job_id, _, checkout, _ = self.paths(header)
+            factory = checkout / "factory"
+            config = factory_config.load("test_eval_prepare", factory / "config.json",
+                                         factory / "config.local.json",
+                                         factory_config.HostRegistry(factory / "hosts"))
+            printed = {}
+            for entry in reviewers.removeprefix("reviewers: ").split(", "):
+                words = entry.split()
+                if "port" in words:
+                    printed[words[0]] = int(words[-1])
+            self.assertEqual(printed, {lens: factory_browse.port(config, job_id, lens)
+                                       for lens in ("ux", "ui")})
+
+    def test_us2_1_shared_source_job_gets_different_ids_and_sessions(self):
+        self.make_case("12-control", expect="PASS", findings=[])
+        self.make_case("12-off-by-one")
+        ids = [self.paths(self.prepare(name)[0])[0]
+               for name in ("12-control", "12-off-by-one")]
+        self.assertEqual(ids, ["001-cart-totals", "002-cart-totals"])
+        sessions = {factory_browse.session_name(job_id, "ux") for job_id in ids}
+        self.assertEqual(len(sessions), 2, sessions)
 
     def test_prints_only_the_case_reviewers_the_router_routes(self):
         self.make_case("12-ui-only", risk="low", surfaces=[], reviewers=["code", "ux"])
@@ -366,7 +397,7 @@ class PrepareTest(unittest.TestCase):
         first = self.paths(self.prepare("12-off-by-one")[0])
         second = self.paths(self.prepare("12-control")[0])
         self.assertNotEqual(first[2], second[2])
-        self.assertEqual(first[0], second[0])
+        self.assertNotEqual(first[0], second[0])
         code, out, err = self.run_tool("--clean")
         self.assertEqual((code, out, err), (0, ["removed 2 prepared cases"], ""))
         self.assertFalse(self.root.exists())

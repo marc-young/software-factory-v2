@@ -126,8 +126,10 @@ python3 -B evals/bin/eval_prepare.py --clean
   Router and configuration, and builds a fake main checkout for it under the
   eval root: a copy of the factory's tools, configuration and host adapters,
   holding one job in review, round 1, with the case's spec and a stub build
-  report. The job id is the case's `source_job`, which must be a job id
-  (`<digits>-<slug>`); its issue number is the id's leading digits. The job's
+  report. The job id is `<k>-<slug>`: `<k>` is the case's position in
+  `--list`, three digits, and `<slug>` comes from the case's `source_job`,
+  which must be a job id (`<digits>-<slug>`). Its issue number is `<k>`, and
+  cases that share a `source_job` still get different ids. The job's
   workspace is a standalone git repository at `<checkout>/.worktrees/<id>`:
   HEAD is detached at one commit on `base` that holds the patch, and
   `origin/<base_branch>` is `base`. It has no other ref. A reviewer saves its
@@ -141,7 +143,7 @@ A prepared case prints two lines: the job header line, as the factory gives it
 to a reviewer, and the reviewers:
 
 ```text
-Job: 012-cart-totals. Job folder: /tmp/factory-review-runs/1/factory/jobs/012-cart-totals/. Main checkout: /tmp/factory-review-runs/1. Worktree: /tmp/factory-review-runs/1/.worktrees/012-cart-totals. Branch: factory/012-cart-totals. Base: origin/main. Issue: #12.
+Job: 003-cart-totals. Job folder: /tmp/factory-review-runs/1/factory/jobs/003-cart-totals/. Main checkout: /tmp/factory-review-runs/1. Worktree: /tmp/factory-review-runs/1/.worktrees/003-cart-totals. Branch: factory/003-cart-totals. Base: origin/main. Issue: #3.
 reviewers: code <model>, ux <model> port 5131, ui <model> port 5132
 ```
 
@@ -149,7 +151,9 @@ Each `<model>` is the host model the reviewer's routed tier maps to. The
 printed reviewers are the case's `reviewers` that the Router routes today, in
 routing order; a `<reviewer>` keeps only that one. A ux or ui entry has its
 port: `ports.base + ports.step * k` plus the reviewer's offset, where `k` is
-the case's position in `--list`, so cases running at once never share a port.
+the case's position in `--list`, the number in its job id. That is the port
+the browser tool opens for that id, and cases running at once never share a
+port or a browser session.
 When no reviewer is left, it prints one `skip: ` line, creates nothing and
 exits 0.
 
@@ -180,7 +184,9 @@ python3 -B evals/bin/eval_grade.py --save
 Grading is keyword matching only: it makes no model call and spawns no agent.
 It grades every case in `prepared.json` under the eval root, in case-name
 order, and every reviewer routed to it, in routing order. It runs no Job
-Ledger command and writes nothing, except the baseline under `--save`.
+Ledger command and writes nothing, except the baseline under `--save`. A
+case's eval job is the one folder under `factory/jobs/` in the folder that
+`prepared.json` records for it, so adding a case after prepare changes nothing.
 
 The verdict is the first line of the eval job's `round-1/review-<r>.md`,
 `VERDICT: PASS` or `VERDICT: CHANGES`. A missing review, one that isn't UTF-8
