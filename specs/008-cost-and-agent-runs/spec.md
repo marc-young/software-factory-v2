@@ -201,8 +201,9 @@ and a fake adapter whose session read returns a fixture neutral record; run
    `RUN <id>`, where `<id>` is the UTC time as `YYYYMMDD-HHMMSS` (with `-2`,
    `-3`, ... when that summary exists). It needs no configuration, forge or
    git.
-2. **Given** an orchestrator record holding the `RUN <id>` line, **When**
-   `run-end <id>` runs, **Then** the summary gets its `end` and the usage,
+2. **Given** an orchestrator record holding the `RUN <id>` line as a whole
+   line of any of its tool results, not only the first line (024 US2.9),
+   **When** `run-end <id>` runs, **Then** the summary gets its `end` and the usage,
    turns, peak context and cost of the record's agent messages with a model
    timed within `[start, end]`, and the command prints
    `RUN <id>: cost <c> USD, peak context <p> tokens`.

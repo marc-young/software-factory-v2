@@ -124,11 +124,13 @@ temporary host home, and the neutral records they must produce.
    so tests never read real records.
 9. **Given** a marker line (`RUN <id>`, 008 US5), **When** the orchestrator's
    session record is requested, **Then** the adapter returns the neutral
-   record (FR-006, `agent` null) of the first main session, in path order,
-   holding a tool result whose first line equals the marker, parsed like a
-   subagent run (dedupe, synthetic messages, wrappers, error ends). With no
-   such session the record is none and there is no warning. A main session
-   that holds the marker but can't be parsed is skipped with one warning line.
+   record (FR-006, `agent` null) of a main session holding a tool result with
+   any whole line equal to the marker, parsed like a subagent run (dedupe,
+   synthetic messages, wrappers, error ends). When several main sessions hold
+   one, it returns the session whose matching tool result is earliest (the
+   first in path order on a tie). With no such session the record is none and
+   there is no warning. A main session that holds the marker but can't be
+   parsed is skipped with one warning line.
    A subagent transcript is never a session record, and the run log (scenario
    1) never includes a main session.
 

@@ -5,6 +5,11 @@ Changes that installed projects must act on, newest first. Head each entry
 and ignore lines, which the updater makes) and `### Manual steps` (anything
 else). The updater reads the entries newer than a project's pin.
 
+## #256: Run summary: find the orchestrator's session when RUN <id> isn't the first output line
+
+### Manual steps
+- Render the host-loaded files again after updating: `python3 -B factory/bin/factory_render.py`.
+
 ## #250: Gate: list changed, removed and skipped tests in the gate record
 
 ### Manual steps
