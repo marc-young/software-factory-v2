@@ -5,6 +5,11 @@ Changes that installed projects must act on, newest first. Head each entry
 and ignore lines, which the updater makes) and `### Manual steps` (anything
 else). The updater reads the entries newer than a project's pin.
 
+## #250: Gate: list changed, removed and skipped tests in the gate record
+
+### Manual steps
+- To have the gate record list test changes, add `test_changes` to `factory/config.local.json`. It takes exactly four keys: `paths` (glob patterns for your test files, matched like `protected_paths`), `test` (a regex for a line that defines a test, with the test's name in group 1), `skip` (a regex for a line that skips a test) and `assertion` (a regex for a line that asserts). Without it the record says `Not configured.`; a malformed value makes the Gate exit 2. It changes no verdict. An example for Python `unittest`: `"test_changes": {"paths": ["tests/test_*.py"], "test": "^\\s*(?:async\\s+)?def\\s+(test_\\w+)", "skip": "\\bskip(?:If|Unless|Test)?\\b|\\bexpectedFailure\\b", "assertion": "\\bself\\.(?:assert\\w+|fail)\\b"}`.
+
 ## #241: Orchestrator: add /factory update
 
 ### Manual steps

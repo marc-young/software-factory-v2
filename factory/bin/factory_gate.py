@@ -1,4 +1,4 @@
-"""The Gate: the project checks decide the round (spec 005 User Stories 1, 2, 4, 5, 6 and 7).
+"""The Gate: the project checks decide the round (spec 005 User Stories 1, 2 and 4 to 8).
 
 The Gate runs the main checkout's factory/checks.sh, never the workspace's
 copy, with the job's workspace as the working directory: started with the
@@ -101,6 +101,22 @@ When it was considered and doesn't apply, the hit reads
 The verdict is PASS only when no protected path changed and the checks exit
 0 or every test they named passed on a rerun (a flaky pass).
 
+Test changes (User Story 8): the optional setting test_changes is an object
+with exactly the keys paths (an array of glob patterns), test (a regular
+expression whose group 1 is a test's name), skip and assertion (regular
+expressions). A present value that isn't that, null included, or a regex that
+doesn't compile, is an environment error (exit 2, nothing written), raised
+before the checks run. The compared files are the branch's changed paths that
+match a paths pattern (as protected_paths match). Both sides, at the merge base
+and at HEAD, come from git objects, never the working tree, read as UTF-8 with
+replacement, CRLF as LF; a side that is no blob has no lines. Each regex is
+searched in one line at a time, so a line counts once. The record lists, in
+this order: each compared file deleted, or changed other than by an add; each
+test name with fewer definition lines, over all compared files, at HEAD; each
+file on both sides with more skip lines; and each with fewer assertion lines.
+It is information only: it changes no verdict, reason, printed line or exit
+code.
+
     python3 -B factory_gate.py <job>
 
 <job> is a job id or an issue number. The job's record must have a round of
@@ -121,12 +137,22 @@ overwriting both when the Gate runs again:
     - <file> only adds the allowlist entries for the new tools <paths>. (US7 only)
     - the short commit
     - Flaky tests: <t1>, <t2> (passed after <n> rerun attempt(s)). (flaky only)
+    - Test changes: <a> files modified or deleted, <b> tests removed, <c>
+      files with more skip lines, <d> files with fewer assertion lines. (only
+      with test_changes set, on one line)
 
     ## Protected paths
     - <status letter> <path>: factory-owned
     - <status letter> <path>: matches protected pattern <first pattern matched>
     allowed: <file> adds ... (US6 or US7, after any hits)
     (or None.)
+
+    ## Test changes
+    - deleted: <path>  or  - modified: <path>   (in diff order)
+    - removed test: <name>
+    - more skip lines: <path> (<before> -> <after>)
+    - fewer assertion lines: <path> (<before> -> <after>)
+    (or None., or Not configured. without test_changes)
 
     ## Reruns (when the Gate reran, or skipped over 20 named tests)
     Tests:
@@ -172,7 +198,7 @@ import shutil
 import subprocess
 import tempfile
 import time
-from collections import namedtuple
+from collections import Counter, namedtuple
 from pathlib import Path
 
 import factory_changelog
@@ -220,6 +246,9 @@ NEW_TOOL = re.compile(r"factory/bin/factory_[A-Za-z0-9_]+\.py")
 ANY_TOOL = re.compile(r"factory/bin/factory_[^/]*\.py")
 TOOL_ENTRIES = "permissions_tool_entries"
 TOOL_PLACEHOLDER = "{path}"
+# 005 US8: the optional setting that says what a test file and its lines are.
+TEST_CHANGES = "test_changes"
+TEST_CHANGES_KEYS = ("paths", "test", "skip", "assertion")
 
 
 class GateError(Exception):
@@ -336,6 +365,86 @@ def branch_changes(workspace, base):
     fields = out.decode("utf-8", "replace").split("\0")
     changes = [(fields[i][:1], fields[i + 1]) for i in range(0, len(fields) - 1, 2)]
     return head, merge_base, changes
+
+
+# ---- test changes (US8) ------------------------------------------------------------
+
+# test, skip and assertion are compiled patterns.
+TestSettings = namedtuple("TestSettings", TEST_CHANGES_KEYS)
+# lines is the ## Test changes body; the rest are the ## Summary counts.
+TestChanges = namedtuple("TestChanges", "lines files removed skips assertions")
+
+
+def test_settings(config):
+    """The checked test_changes setting, or None when absent; raise GateError otherwise."""
+    if TEST_CHANGES not in config:
+        return None
+    value = config[TEST_CHANGES]
+    if not isinstance(value, dict) or set(value) != set(TEST_CHANGES_KEYS):
+        raise GateError(f"{TEST_CHANGES} must be an object with exactly the keys "
+                        f"{', '.join(TEST_CHANGES_KEYS)}, found {factory_config.quote(value)}")
+    paths = value["paths"]
+    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+        raise GateError(f"{TEST_CHANGES}.paths must be an array of strings, found "
+                        f"{factory_config.quote(paths)}")
+    patterns = {}
+    for key in TEST_CHANGES_KEYS[1:]:
+        if not isinstance(value[key], str):
+            raise GateError(f"{TEST_CHANGES}.{key} must be a string, found "
+                            f"{factory_config.quote(value[key])}")
+        try:
+            patterns[key] = re.compile(value[key])
+        except (re.error, OverflowError, RecursionError) as e:
+            raise GateError(one_line(f"{TEST_CHANGES}.{key} is not a regular expression: "
+                                     f"{e}")) from None
+    if not patterns["test"].groups:
+        raise GateError(f"{TEST_CHANGES}.test needs a capture group for the test's name")
+    return TestSettings(paths, **patterns)
+
+
+def lines_at(workspace, commit, path):
+    """The lines of path's blob at commit; none when it is missing or no blob."""
+    code, out = factory_jobs.git(workspace, "cat-file", "blob", f"{commit}:{path}", check=False)
+    return output_lines(out.decode("utf-8", "replace")) if code == 0 else []
+
+
+def matching_lines(pattern, lines):
+    return sum(1 for line in lines if pattern.search(line))
+
+
+def test_names(pattern, lines):
+    """The test name of each definition line."""
+    matches = (pattern.search(line) for line in lines)
+    return [m.group(1) for m in matches if m and m.group(1) is not None]
+
+
+def compare_tests(workspace, merge_base, head, changes, settings):
+    """What the branch changed in its test files, from git objects (US8)."""
+    files, skips, assertions = [], [], []
+    before_names, after_names = Counter(), Counter()
+    for status, path in changes:
+        if matching_pattern(path, settings.paths) is None:
+            continue
+        before = lines_at(workspace, merge_base, path)
+        after = lines_at(workspace, head, path)
+        before_names.update(test_names(settings.test, before))
+        after_names.update(test_names(settings.test, after))
+        if status == "A":
+            continue
+        files.append(f"- {'deleted' if status == 'D' else 'modified'}: {path}")
+        if status == "D":
+            continue
+        old, new = matching_lines(settings.skip, before), matching_lines(settings.skip, after)
+        if new > old:
+            skips.append(f"- more skip lines: {path} ({old} -> {new})")
+        old = matching_lines(settings.assertion, before)
+        new = matching_lines(settings.assertion, after)
+        if new < old:
+            assertions.append(f"- fewer assertion lines: {path} ({old} -> {new})")
+    removed = [f"- removed test: {name}" for name, count in before_names.items()
+               if after_names[name] < count]
+    return TestChanges(files + removed + skips + assertions, len(files), len(removed),
+                       len(skips), len(assertions))
 
 
 # ---- the applied-step allowance (US6) ----------------------------------------------
@@ -848,11 +957,12 @@ def hit_entry(path, pattern):
 
 
 def record_text(verdict, head, code, seconds, hits, output, flaky=None, reruns=None,
-                synced=None, allowance=None):
+                synced=None, allowance=None, tests=None):
     """The record. flaky is (tests, attempts) on a flaky pass; reruns the ## Reruns lines.
 
     synced is the merge-time run's ## Summary line about the sync, else None.
     allowance is the US6 or US7 Allowance when it was considered, else None.
+    tests is the US8 TestChanges, or None when test_changes isn't set.
     """
     allowed = allowance is not None and allowance.reason is None
     passed = "passed" if code == 0 else "failed"
@@ -882,11 +992,17 @@ def record_text(verdict, head, code, seconds, hits, output, flaky=None, reruns=N
     if flaky is not None:
         lines.append(f"- Flaky tests: {', '.join(flaky[0])} "
                      f"(passed after {attempts_word(flaky[1])}).")
+    if tests is not None:
+        lines.append(f"- Test changes: {tests.files} files modified or deleted, "
+                     f"{tests.removed} tests removed, {tests.skips} files with more skip "
+                     f"lines, {tests.assertions} files with fewer assertion lines.")
     lines += ["", "## Protected paths"]
     protected = [hit_line(*hit, allowance) for hit in hits]
     if allowed:
         protected.append(allowed_line(allowance))
     lines += protected or ["None."]
+    lines += ["", "## Test changes"]
+    lines += ["Not configured."] if tests is None else tests.lines or ["None."]
     if reruns is not None:
         lines += [""] + reruns
     lines += ["", "## checks.sh", marks] + tail + [marks]
@@ -921,6 +1037,7 @@ def decide(caller, jobs_dir, job, config, hosts_dir, project_root, env):
     """
     checks_environment = checks_env(env, checks_mode(caller, config.get("gate_checks_mode")))
     rerun_environment = checks_env(env, checks_mode("rerun", config.get("gate_checks_mode")))
+    settings = test_settings(config)
     record_name, log_name = (RECORD, LOG) if caller == "gate" else (MERGE_RECORD, MERGE_LOG)
     job_dir = factory_jobs.find_job(jobs_dir, job)
     record = factory_jobs.read_record(job_dir)
@@ -950,6 +1067,9 @@ def decide(caller, jobs_dir, job, config, hosts_dir, project_root, env):
                                        adapter)
     if allowance is not None and allowance.reason is None:
         hits = [hit for hit in hits if hit[1] != permissions]
+    tests = None
+    if settings is not None:
+        tests = compare_tests(workspace, merge_base, head, changes, settings)
     code, seconds, output, named = run_checks(shell, script, workspace, checks_environment)
 
     rerun_script = Path(project_root) / RERUN
@@ -966,7 +1086,7 @@ def decide(caller, jobs_dir, job, config, hosts_dir, project_root, env):
     verdict = "PASS" if (code == 0 or flaky is not None) and not hits else "FAIL"
     factory_jobs.write_text(folder / log_name, log_text(output, attempts))
     factory_jobs.write_text(folder / record_name, record_text(
-        verdict, head, code, seconds, hits, output, flaky, reruns, synced, allowance))
+        verdict, head, code, seconds, hits, output, flaky, reruns, synced, allowance, tests))
     reasons = []
     if code != 0 and flaky is None:
         reasons.append(f"checks exited {code}")
