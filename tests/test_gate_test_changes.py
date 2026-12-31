@@ -7,10 +7,11 @@ sys.dont_write_bytecode = True
 import json
 import os
 
-import factory_config
-import factory_gate
+# tests.test_gate puts factory/bin on sys.path, so it comes first.
 from tests.test_gate import JOB, GateFixture
 from tests.test_ledger_create import git
+import factory_config
+import factory_gate
 
 SETTING = {
     "paths": ["tests/*.t"],
