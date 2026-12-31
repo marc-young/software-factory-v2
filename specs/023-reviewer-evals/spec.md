@@ -46,7 +46,14 @@ this repository. With it, the base is the full 40-character commit SHA.
    stub build report) and a detached workspace at the base with the patch
    committed. It prints the job header line and `reviewers: <r> <model>, ...`
    (the host model each reviewer's tier maps to),
-   routed as the Router would route them today.
+   routed as the Router would route them today. The eval job's id is the
+   case's 1-based position in the `--list` order, zero-padded to three digits,
+   then the slug of its source job (`003-<slug>`), so cases with one source job
+   get different ids; its issue number is that position. A ux or ui entry also
+   has `port <p>`, the port the browser tool (014) computes for that id and
+   lens. Grading (User Story 3) takes a prepared job from the one folder under
+   its checkout's `factory/jobs/`, so it never recomputes the case's position,
+   which changes when a case that sorts earlier is added.
 2. **Given** a reviewer filter that the case isn't for, **Then** it prints
    `skip: ...` and creates nothing. An unknown case, a missing base, a patch
    that doesn't apply, an unknown reviewer or bad arguments fail cleanly.

@@ -15,9 +15,11 @@ origin/<base_branch> at the base. It prints the job header line and the
 reviewers line. A reviewer saves through the copied Ledger, so its review lands
 under the eval root.
 
-The checkout's folder is a number, and the job id is the case's source job, so
-nothing a reviewer sees names the case. The record file under the eval root
-says which case each folder holds; a rebuild and --clean use it.
+The checkout's folder is a number, and the job id is the case's position in
+--list, three digits, then the slug of its source job, so nothing a reviewer
+sees names the case. Its number is the one the ux and ui ports come from, so
+they are the browser tool's ports for that id. The record file under the eval
+root says which case each folder holds; a rebuild and --clean use it.
 
 Exit codes: 0 done (skip: included), 1 a case that can't be prepared, 2 bad
 arguments, an unknown case or reviewer, or an eval root inside the repository.
@@ -54,7 +56,7 @@ SOURCE_FACTORY = EVALS_DIR.parent / "factory"
 # No `eval` in the name: the header's paths must not hint at an eval (FR-002).
 DEFAULT_ROOT = Path(tempfile.gettempdir()) / "factory-review-runs"
 RECORD_FILE = "prepared.json"
-JOB_ID = re.compile(r"(\d+)-[a-z0-9-]+")
+JOB_ID = re.compile(r"(\d+)-([a-z0-9-]+)")
 BUILD_STUB = ("STATUS: READY (round 1)\n\n## Summary\n"
               "- The branch implements the spec. See the diff.\n")
 AUTHOR = {"GIT_AUTHOR_NAME": "Builder", "GIT_AUTHOR_EMAIL": "builder@localhost",
@@ -266,9 +268,8 @@ def build_workspace(workspace, repo, base, base_branch, patch):
     git(workspace, "checkout", "-q", "--detach", commit)
 
 
-def build(checkout, source, repo, folder, record, config, chosen):
+def build(checkout, source, repo, folder, job_id, record, config, chosen):
     """The fake main checkout with its one job and workspace. Return (job dir, workspace)."""
-    job_id = record["source_job"]
     factory = checkout / "factory"
     copy_factory(source, factory)
     job_dir = factory / "jobs" / job_id
@@ -319,7 +320,9 @@ def prepare(root, cases_root, repo, source, case, reviewer):
     chosen, skip = select(config, case, record, reviewer)
     if skip:
         return [skip]
-    ports = port_base(config, case_names(cases_root).index(case) + 1)
+    position = case_names(cases_root).index(case) + 1
+    ports = port_base(config, position)
+    job_id = f"{position:03d}-{JOB_ID.fullmatch(record['source_job']).group(2)}"
     root = Path(root)
     prepared = read_prepared(root) if root.is_dir() else {}
     for name in [name for name, held in prepared.items() if held == case]:
@@ -332,7 +335,8 @@ def prepare(root, cases_root, repo, source, case, reviewer):
     checkout = root / str(number)
     try:
         checkout.mkdir(parents=True)
-        job_dir, workspace = build(checkout, source, repo, folder, record, config, chosen)
+        job_dir, workspace = build(checkout, source, repo, folder, job_id, record, config,
+                                   chosen)
         prepared[checkout.name] = case
         save_prepared(root, prepared)
     except BaseException as e:
@@ -343,7 +347,7 @@ def prepare(root, cases_root, repo, source, case, reviewer):
         if isinstance(e, OSError):
             raise PrepareError(one_line(f"{case}: {e}")) from None
         raise
-    return [header(record["source_job"], job_dir, checkout, workspace, config["base_branch"]),
+    return [header(job_id, job_dir, checkout, workspace, config["base_branch"]),
             reviewers_line(chosen, ports)]
 
 

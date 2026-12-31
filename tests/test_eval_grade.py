@@ -409,6 +409,14 @@ class GradeTest(unittest.TestCase):
                                            "1. app.py:2 The slice skips the first item.\n")
         return job_dir
 
+    def test_us3_1_finds_the_job_after_an_earlier_case_is_added(self):
+        job_dir = self.prepare()
+        self.assertEqual(job_dir.name, "001-cart-totals")
+        (self.cases / "11-earlier").mkdir()
+        rows, _ = self.tables(self.grade())
+        self.assertEqual([(row[0], row[4], row[5]) for row in rows],
+                         [("12-off-by-one", "CHANGES", "caught")])
+
     def test_us3_4_save_writes_the_baseline(self):
         self.prepare()
         out = self.grade("--save")
@@ -475,6 +483,17 @@ class GradeTest(unittest.TestCase):
         job_dir = self.make_case("12-off-by-one", reviews={"code": CAUGHT})
         (job_dir / "job.json").write_bytes(b"{not json")
         self.assertFails([], "12-off-by-one")
+
+    def test_us3_5_not_exactly_one_job_folder_exits_1(self):
+        job_dir = self.make_case("12-off-by-one", reviews={"code": CAUGHT})
+        extra = job_dir.parent / "013-other"
+        extra.mkdir()
+        self.assertFails([], "12-off-by-one: ")
+        extra.rmdir()
+        job_dir.rename(job_dir.parent.parent / "moved")
+        self.assertFails([], "12-off-by-one: ")
+        job_dir.parent.rmdir()
+        self.assertFails([], "12-off-by-one: ")
 
     def test_help_exits_0(self):
         code, out, err = self.run_tool("--help")
