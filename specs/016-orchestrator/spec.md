@@ -53,7 +53,8 @@ tells the user.
    it behaves the same, run-start and run-end (scenario 6) included, and ends
    when nothing is queued or running.
 6. **Given** the run starts, **Then**, before the resume booking, the
-   orchestrator runs the Ledger's `run-start` (008 US5) and keeps the run id
+   orchestrator runs the Ledger's `run-start` (008 US5) as one shell call on
+   its own, with nothing before or after it, and keeps the run id
    from its `RUN <id>` line; a failure is reported in one line, and the run
    goes on without a summary. **Given** the end-of-run report, **Then**, after
    what waits on a human, it runs `run-end <id>` with that id and relays its

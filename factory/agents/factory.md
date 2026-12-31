@@ -67,10 +67,10 @@ run.
 
 ## `/factory run`
 
-1. **Run start.** Run `python3 -B factory/bin/factory_ledger.py run-start`,
-   and keep the run id from its `RUN <id>` line in this conversation. When it
-   fails, report the failure in one line, and the run goes on without a
-   summary.
+1. **Run start.** Run `python3 -B factory/bin/factory_ledger.py run-start`
+   as one shell call on its own, with nothing before or after it, and keep the
+   run id from its `RUN <id>` line in this conversation. When it fails, report
+   the failure in one line, and the run goes on without a summary.
 2. **Resume booking.** Refresh the resume booking (018).
 3. **Update check.** Run the update check (021) once, unless the update
    off-switch file `factory/update.off` exists:

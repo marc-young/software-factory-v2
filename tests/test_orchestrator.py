@@ -127,9 +127,10 @@ class OrchestratorTest(unittest.TestCase):
             "There is no update check.",
         )
 
-    RUN_START = (f"**Run start.** Run `{LEDGER} run-start`, and keep the run id from its "
-                 "`RUN <id>` line in this conversation. When it fails, report the failure in one "
-                 "line, and the run goes on without a summary.")
+    RUN_START = (f"**Run start.** Run `{LEDGER} run-start` as one shell call on its own, with "
+                 "nothing before or after it, and keep the run id from its `RUN <id>` line in this "
+                 "conversation. When it fails, report the failure in one line, and the run goes on "
+                 "without a summary.")
     RUN_END = (f"The run summary: `{LEDGER} run-end <id>`, with the run id from `run-start`. "
                "Relay its line. When it fails, or the run id was lost, report that in one line.")
 
