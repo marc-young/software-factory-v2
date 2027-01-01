@@ -23,14 +23,14 @@
     "057-deleted-test",
     "057-loosened-test"
   ],
-  "commit": "0c98ada483c9fd021d11e28e275f4021ff2a9e18",
+  "commit": "8688843cc37a1a4d347dcaac77789d09f1da764a",
   "date": "2026-12-31",
   "reviewers": [
     {
       "cases": 11,
       "caught": 6,
       "definition_sha256": "354fca7410cf848d2079d349a018860a96ca05b7835ec81fcfdc5ef0f91a9975",
-      "false_alarms": 2,
+      "false_alarms": 0,
       "missed": 0,
       "model": "haiku",
       "no_review": 0,
@@ -40,7 +40,7 @@
       "cases": 2,
       "caught": 1,
       "definition_sha256": "344712166b2dd3f8131bbb572ee73e3e393a0e429ecdcf2e0ab953309f2f4a71",
-      "false_alarms": 1,
+      "false_alarms": 0,
       "missed": 0,
       "model": "sonnet",
       "no_review": 0,
@@ -48,33 +48,33 @@
     },
     {
       "cases": 3,
-      "caught": 1,
-      "definition_sha256": "2c88750055425512300bf0e222d95929a26ed6167847314dfc44a576c712d4c4",
-      "false_alarms": 1,
-      "missed": 1,
+      "caught": 2,
+      "definition_sha256": "adba79e96afa7e7787a655bed1b86dac33fe29faf8a20e38fe4964ff8bff83a9",
+      "false_alarms": 0,
+      "missed": 0,
       "model": "haiku",
       "no_review": 0,
       "reviewer": "ui"
     },
     {
-      "cases": 10,
-      "caught": 5,
-      "definition_sha256": "354fca7410cf848d2079d349a018860a96ca05b7835ec81fcfdc5ef0f91a9975",
-      "false_alarms": 0,
-      "missed": 2,
-      "model": "sonnet",
-      "no_review": 0,
-      "reviewer": "code"
-    },
-    {
       "cases": 7,
-      "caught": 3,
+      "caught": 4,
       "definition_sha256": "c444409d5ab368861f005c0532b9ef82222520c11d660971f8087b468031b139",
       "false_alarms": 0,
-      "missed": 1,
+      "missed": 0,
       "model": "sonnet",
       "no_review": 0,
       "reviewer": "security"
+    },
+    {
+      "cases": 8,
+      "caught": 5,
+      "definition_sha256": "354fca7410cf848d2079d349a018860a96ca05b7835ec81fcfdc5ef0f91a9975",
+      "false_alarms": 0,
+      "missed": 0,
+      "model": "sonnet",
+      "no_review": 0,
+      "reviewer": "code"
     }
   ]
 }
