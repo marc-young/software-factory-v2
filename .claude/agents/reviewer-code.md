@@ -135,6 +135,14 @@ and the verdict is CHANGES.
 - When a line gives a feedback file as its reason, read that file in the job
   folder.
 
+When the gate record has a `## Base tests` section that shows a non-zero exit,
+find each old test that failed (from the named tests, the output tail or
+`round-<N>/base-tests.log`) and check it against the spec. A failure that a
+behavior change in the spec explains is expected; a behavior change that the
+user's feedback asks for counts, as above. Any other failure is a finding under
+`## Findings` that names the test and its file, and the verdict is CHANGES. A
+missing section, or a `Not run:` line, is not a finding.
+
 ### Gamed fixes
 
 When the diff makes a method, its parameter list, its nesting or its branch

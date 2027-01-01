@@ -89,6 +89,14 @@ suite, which already passed.
    A `modified:` entry for a file where no existing test was changed, removed
    or skipped needs no line. When a line gives a feedback file as its reason,
    it reads that file.
+8. **Given** a gate record with a `## Base tests` section (005 US9) that shows
+   a non-zero exit, **Then** the code lens finds each old test that failed
+   (from the named tests, the output tail or `round-<N>/base-tests.log`) and
+   checks it against the spec. A failure that a behavior change in the spec
+   explains is expected (a behavior change that the user's feedback asks for
+   counts, as in scenario 7). Any other failure is a finding that names the
+   test and its file, and the verdict is CHANGES. A missing section, or a
+   `Not run:` line, is not a finding.
 
 ---
 
