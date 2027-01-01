@@ -239,7 +239,8 @@ class InstallGuideTest(unittest.TestCase):
                        "`FACTORY_FAILED_TESTS`", "reads as empty when unset",
                        "only when every other step ran and passed",
                        "keeps that path and removes the variable",
-                       "before running project code"):
+                       "before running project code", "`test_changes.run_base_tests`",
+                       "must work from a clean checkout"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.text)
 

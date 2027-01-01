@@ -366,6 +366,9 @@ The Gate runs `factory/checks.sh` in each job's workspace.
   writes them only when every other step ran and passed.
 - It keeps that path and removes the variable (`unset FACTORY_FAILED_TESTS`)
   before running project code, so the branch's tests can't write to the file.
+- With `test_changes.run_base_tests` in the config, the checks also run in a
+  fresh temporary worktree, so they must work from a clean checkout, with no
+  untracked installs such as a package folder.
 
 ### The rerun script's contract
 

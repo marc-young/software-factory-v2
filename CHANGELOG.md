@@ -5,6 +5,12 @@ Changes that installed projects must act on, newest first. Head each entry
 and ignore lines, which the updater makes) and `### Manual steps` (anything
 else). The updater reads the entries newer than a project's pin.
 
+## #PRNUM: Gate: run the base branch's tests against the new code
+
+### Manual steps
+- Render the host-loaded files again after updating: `python3 -B factory/bin/factory_render.py`.
+- To have the Gate run the base branch's tests, set `"run_base_tests": true` inside `test_changes` in `factory/config.local.json`. It is off by default. It costs a second full checks run in a round whose checks pass and whose branch modified or deleted a test file, and it needs checks that work from a clean checkout (no untracked installs such as a package folder). It changes no verdict.
+
 ## #268: Builder, code reviewer and approver: justify every changed existing test
 
 ### Manual steps

@@ -172,7 +172,8 @@ checks-script skeleton with bash in an empty temporary folder.
   tests' names to the file named in `FACTORY_FAILED_TESTS`, which it reads
   as empty when unset, only when every other step ran and passed; it keeps
   the path and removes the variable before running project code, so the
-  branch's tests can't write to it.
+  branch's tests can't write to it. With `test_changes.run_base_tests` (005
+  US9), the checks must work from a clean checkout.
 - **FR-007**: The guide MUST state the rerun script's contract (005 US5): it
   gets test names as arguments and its own `FACTORY_FAILED_TESTS` file, names
   the tests that still fail there, and exits non-zero when any does. It is
