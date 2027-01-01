@@ -116,7 +116,7 @@ single error line and the non-zero exit.
   | `stuck_runs` | `{elapsed_seconds: 5400, idle_seconds: 900}` (absent) | Stuck-run thresholds for 008 and 017 |
   | `upstream_url` | absent | Overrides the default upstream for 021, 019, the Gate's applied-step allowance (005 US6) and the spec writer's overlap check (012) |
   | `otel_export` | absent | Turns on the OpenTelemetry export (027): a folder path or an http(s) endpoint URL |
-  | `test_changes` | absent | `{paths, test, skip, assertion}`: the test files and the lines that define, skip and assert a test, so the gate record lists test changes (005 US8) |
+  | `test_changes` | absent | `{paths, test, skip, assertion}`: the test files and the lines that define, skip and assert a test, so the gate record lists test changes (005 US8); optionally `run_base_tests` (a boolean, default `false`), so the Gate also runs the base branch's tests (005 US9) |
 
 ### Key Entities
 
