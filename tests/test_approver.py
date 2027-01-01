@@ -225,6 +225,22 @@ class ApproverTest(unittest.TestCase):
             "to confirm that the factory may run them.",
         )
 
+    def test_us1_10_unjustified_test_change_escalates(self):
+        self.assert_in_order(
+            "## When to ESCALATE",
+            "ESCALATE when an existing test was changed, removed or skipped without a "
+            "reason that the spec supports. `## For the human` names each such test.",
+            "An existing test is a test present at the base.",
+            "The only two reasons are these: the spec changes the behavior the test checks, "
+            "or a refactor moves what the test calls.",
+            "A behavior change that the user's feedback asks for counts as one the spec "
+            "makes.",
+            "A new test needs no reason.",
+            "A change to a helper, fixture or set-up counts only when it changes what an "
+            "existing test checks, and then it counts for each such test.",
+            "## Update issues",
+        )
+
     def test_us1_9_the_rule_matches_the_gates_allowed_line(self):
         rule = re.search(r"has an `(\w+:)` line that ends `([^`]*<paths>[^`]*)`", self.text)
         self.assertIsNotNone(rule, "the approver states no new-tool allowed: rule")

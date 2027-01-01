@@ -179,6 +179,8 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual((job_dir / "spec.md").read_bytes(), SPEC)
         self.assertTrue((job_dir / "build.md").read_text(encoding="utf-8")
                         .startswith("STATUS: READY (round 1)\n\n## Summary\n"))
+        self.assertTrue((job_dir / "build.md").read_text(encoding="utf-8")
+                        .endswith("\n\n## Changed tests\nNone.\n"))
         self.assertTrue((job_dir / "round-1").is_dir())
 
         self.assertEqual(git(workspace, "rev-parse", "HEAD^"), self.base)

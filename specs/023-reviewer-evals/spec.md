@@ -43,7 +43,8 @@ this repository. With it, the base is the full 40-character commit SHA.
 1. **Given** `prepare <case> [<reviewer>]`, **Then** it builds, in a temp folder
    **outside** the repository, a fake main checkout (a copy of the tools and
    config holding one eval job in review, round 1, with the case's spec and a
-   stub build report) and a detached workspace at the base with the patch
+   stub build report, which says `## Changed tests` `None.`) and a detached
+   workspace at the base with the patch
    committed. It prints the job header line and `reviewers: <r> <model>, ...`
    (the host model each reviewer's tier maps to),
    routed as the Router would route them today. The eval job's id is the

@@ -75,6 +75,14 @@ touch each escalation category. Check the first line of the decision and its
    `## For the human` names each new tool and its entries and asks the human
    to confirm that the factory may run them. A test ties this rule's wording
    to the line the Gate writes, so a change to either one fails it.
+10. **Given** an existing test (a test present at the base) that was changed,
+    removed or skipped without a reason that the spec supports, **Then**
+    `ESCALATE`, and `## For the human` names each such test. The only reasons
+    are that the spec changes the behavior the test checks (a behavior change
+    that the user's feedback asks for counts as one the spec makes), or that a
+    refactor moves what the test calls. A new test needs no reason, and a
+    change to a helper, fixture or set-up counts only when it changes what an
+    existing test checks, for each such test.
 
 ## Requirements *(mandatory)*
 
