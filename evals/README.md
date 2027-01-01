@@ -126,7 +126,7 @@ python3 -B evals/bin/eval_prepare.py --clean
   Router and configuration, and builds a fake main checkout for it under the
   eval root: a copy of the factory's tools, configuration and host adapters,
   holding one job in review, round 1, with the case's spec and a stub build
-  report. The job id is `<k>-<slug>`: `<k>` is the case's position in
+  report, whose `## Changed tests` section says `None.`. The job id is `<k>-<slug>`: `<k>` is the case's position in
   `--list`, three digits, and `<slug>` comes from the case's `source_job`,
   which must be a job id (`<digits>-<slug>`). Its issue number is `<k>`, and
   cases that share a `source_job` still get different ids. The job's

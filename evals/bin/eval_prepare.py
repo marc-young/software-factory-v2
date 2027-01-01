@@ -58,7 +58,8 @@ DEFAULT_ROOT = Path(tempfile.gettempdir()) / "factory-review-runs"
 RECORD_FILE = "prepared.json"
 JOB_ID = re.compile(r"(\d+)-([a-z0-9-]+)")
 BUILD_STUB = ("STATUS: READY (round 1)\n\n## Summary\n"
-              "- The branch implements the spec. See the diff.\n")
+              "- The branch implements the spec. See the diff.\n\n"
+              "## Changed tests\nNone.\n")
 AUTHOR = {"GIT_AUTHOR_NAME": "Builder", "GIT_AUTHOR_EMAIL": "builder@localhost",
           "GIT_COMMITTER_NAME": "Builder", "GIT_COMMITTER_EMAIL": "builder@localhost"}
 MESSAGE = "Implement the spec"
