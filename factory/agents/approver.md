@@ -152,6 +152,18 @@ permission allowlist entries for the tools it adds. `## For the human` names
 each new tool and its entries, and asks the human to confirm that the factory
 may run them.
 
+### Changed tests
+
+ESCALATE when an existing test was changed, removed or skipped without a
+reason that the spec supports. `## For the human` names each such test.
+
+An existing test is a test present at the base. The only two reasons are these:
+the spec changes the behavior the test checks, or a refactor moves what the
+test calls. A behavior change that the user's feedback asks for counts as one
+the spec makes. A new test needs no reason. A change to a helper, fixture or
+set-up counts only when it changes what an existing test checks, and then it
+counts for each such test.
+
 ### Product and business decisions
 
 ESCALATE when a spec Assumption is really a product or business decision:

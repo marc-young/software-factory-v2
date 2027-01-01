@@ -73,6 +73,8 @@ approve" changes no verdict and no rule here.
    base in the job header.
 5. The changed files in full wherever the diff isn't enough to judge a
    change.
+6. The round's gate record, `<job folder>/round-<N>/checks.md`. Find it with
+   the file-search tool and read it only when the search finds it.
 
 ## Later rounds
 
@@ -110,6 +112,28 @@ Check the change for:
 
 Never ask for commit trailers or attribution to change: the builder runs on
 another model.
+
+### Changed tests
+
+An existing test is a test present at the base. A change to it, its removal or
+a skip of it needs one of two reasons, and no other: the spec changes the
+behavior the test checks, or a refactor moves what the test calls. A behavior
+change that the user's feedback asks for counts as one the spec makes. A new
+test needs no reason. A change to a helper, fixture or set-up counts only when
+it changes what an existing test checks, and then it counts for each such
+test.
+
+Compare the build report's `## Changed tests` with the diff and the gate
+record's `## Test changes`. A missing line, or a reason that the spec doesn't
+support, is a finding under `## Findings` that names the test and its file,
+and the verdict is CHANGES.
+
+- When the record or its `## Test changes` section is absent, or the section
+  says `Not configured.`, use the diff alone. The absence is not a finding.
+- A `modified:` entry in `## Test changes` for a file where no existing test
+  was changed, removed or skipped needs no line.
+- When a line gives a feedback file as its reason, read that file in the job
+  folder.
 
 ### Gamed fixes
 

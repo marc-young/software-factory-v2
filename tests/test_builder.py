@@ -230,6 +230,33 @@ class BuilderTest(unittest.TestCase):
             "Never hand back a READY build you know will fail the Gate.",
         )
 
+    def test_us2_5_changes_an_existing_test_only_for_two_reasons(self):
+        self.assert_states(
+            "Never delete, skip, loosen or special-case an existing test to make it pass.",
+            "An existing test is a test present at the base.",
+            "Change, remove or skip one only for one of two reasons: the spec changes the "
+            "behavior the test checks, or a refactor moves what the test calls.",
+            "A behavior change that the user's feedback asks for counts as one the spec "
+            "makes.",
+            "A new test needs no reason.",
+            "A change to a helper, fixture or set-up counts only when it changes what an "
+            "existing test checks, and then it counts for each such test.",
+        )
+
+    def test_fr001_report_lists_changed_tests(self):
+        self.assert_in_order(
+            self.template(),
+            "## Changes",
+            "## Changed tests",
+            "One line for each existing test that was modified, removed or skipped: the "
+            "test, what changed, and the spec requirement or reason (for a change that "
+            "feedback asks for, the `feedback-<k>.md` file).",
+            "Write None. when there are none.",
+            "New tests need no line.",
+            "Cover the whole branch against the base, not only the latest round.",
+            "## Acceptance criteria",
+        )
+
     def test_fr001_status_line_matches_the_ledger(self):
         self.assert_states(
             "`STATUS: READY (round <N>)` or `STATUS: BLOCKED (round <N>)`",

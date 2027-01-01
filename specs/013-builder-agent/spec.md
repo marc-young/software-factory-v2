@@ -84,6 +84,14 @@ with a fake forge, and check the branch, the PR call and the report.
    When the cause can't be fixed within the spec's scope, the report is
    BLOCKED, naming the check and the finding under `## Blocked`. It never
    hands back a READY build it knows will fail the Gate.
+5. **Given** an existing test (a test present at the base), **Then** the
+   builder never deletes, skips, loosens or special-cases it to make it pass.
+   It changes, removes or skips one only for one of two reasons: the spec
+   changes the behavior the test checks (a behavior change that the user's
+   feedback asks for counts as one the spec makes), or a refactor moves what
+   the test calls. A new test needs no reason. A change to a helper, fixture
+   or set-up counts only when it changes what an existing test checks, and
+   then it counts for each such test.
 
 ## Requirements *(mandatory)*
 
@@ -94,12 +102,18 @@ with a fake forge, and check the branch, the PR call and the report.
   # Build: <spec title>
   ## Summary
   ## Changes
+  ## Changed tests         (one line per existing test, or None.)
   ## Acceptance criteria   (1. [x] <criterion>: <evidence>)
   ## Validation
   ## Log                   (### Round <N> per round, earlier rounds kept)
   ## Blocked               (BLOCKED only)
   ```
   `<N>` is the round from the prompt. The Ledger refuses a report from another
+  round. `## Changed tests` gives each existing test that was modified,
+  removed or skipped one line: the test, what changed, and the spec
+  requirement or reason (for a change that feedback asks for, the
+  `feedback-<k>.md` file). It says `None.` when there are none. New tests need
+  no line. It covers the whole branch against the base, not only the latest
   round.
 - **FR-002**: The builder MUST make the simplest change that fully meets the
   spec, matching the surrounding code's idioms, naming, imports and comment

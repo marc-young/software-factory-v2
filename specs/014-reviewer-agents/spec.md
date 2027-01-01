@@ -73,6 +73,22 @@ suite, which already passed.
    as one shell call with nothing else in that call, never tests the Ledger,
    Python or heredocs first, and never calls `review` without the heredoc,
    because the Ledger reads standard input until it ends.
+7. **Given** a review of a round, **Then** the code lens reads the round's gate
+   record (`round-<N>/checks.md`, only when the file search finds it) and
+   compares the build report's `## Changed tests` with the diff and the
+   record's `## Test changes`. An existing test (a test present at the base)
+   that is changed, removed or skipped needs one of two reasons: the spec
+   changes the behavior it checks (a behavior change that the user's feedback
+   asks for counts as one the spec makes), or a refactor moves what it calls.
+   A new test needs none, and a change to a helper, fixture or set-up counts
+   only when it changes what an existing test checks, for each such test. A
+   missing line, or a reason that the spec doesn't support, is a finding that
+   names the test and its file, and the verdict is CHANGES. When the record or
+   its `## Test changes` section is absent, or the section says
+   `Not configured.`, it uses the diff alone, and the absence is not a finding.
+   A `modified:` entry for a file where no existing test was changed, removed
+   or skipped needs no line. When a line gives a feedback file as its reason,
+   it reads that file.
 
 ---
 
