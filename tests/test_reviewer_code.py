@@ -167,6 +167,18 @@ class ReviewerCodeTest(unittest.TestCase):
             "file-search tool and read it only when the search finds it."
         )
 
+    def test_us2_8_failed_base_tests_are_checked_against_the_spec(self):
+        self.assert_states(
+            "When the gate record has a `## Base tests` section that shows a non-zero exit, "
+            "find each old test that failed (from the named tests, the output tail or "
+            "`round-<N>/base-tests.log`) and check it against the spec.",
+            "A failure that a behavior change in the spec explains is expected; a behavior "
+            "change that the user's feedback asks for counts, as above.",
+            "Any other failure is a finding under `## Findings` that names the test and its "
+            "file, and the verdict is CHANGES.",
+            "A missing section, or a `Not run:` line, is not a finding.",
+        )
+
     def test_us2_7_changed_tests_need_a_reason(self):
         self.assert_states(
             "An existing test is a test present at the base.",

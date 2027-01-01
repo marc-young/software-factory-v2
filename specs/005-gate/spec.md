@@ -269,10 +269,12 @@ Tests are not protected, so a branch can delete, skip or weaken them and still
 pass. With the optional `test_changes` setting, the gate record says what the
 branch did to its test files, so a reader sees it. It is information only.
 
-`test_changes` is an object with exactly the keys `paths` (an array of glob
-patterns for test files), `test` (a regular expression with at least one
-capture group; group 1 is a test's name), `skip` and `assertion` (regular
-expressions).
+`test_changes` is an object with the keys `paths` (an array of glob patterns
+for test files), `test` (a regular expression with at least one capture group;
+group 1 is a test's name), `skip` and `assertion` (regular expressions), all
+four required, and optionally `run_base_tests` (a JSON boolean, default
+`false`; US9). With `run_base_tests`, the checks must work from a clean
+checkout, because untracked installs are not in the temporary worktree.
 
 **Independent Test**: temporary repositories and a fake adapter. Make branches
 that delete a test file, remove or move a test, add a skip line, remove an
@@ -283,8 +285,9 @@ the exit status.
 **Acceptance Scenarios**:
 
 1. **Given** `test_changes` is present and isn't as above (any other type,
-   `null` included, a missing or unknown key, a wrong value type, a regex that
-   doesn't compile or a `test` regex with no group), **When** a round's run or
+   `null` included, a missing required key, an unknown key, a wrong value type,
+   a `run_base_tests` that isn't a boolean, a regex that doesn't compile or a
+   `test` regex with no group), **When** a round's run or
    a merge-time run starts, **Then** it exits 2 before the checks run, with one
    line naming `test_changes`, and writes no record or log. The Gate makes this
    check itself; other tools don't.
@@ -324,6 +327,60 @@ the exit status.
    and Summary line. The record the Ledger writes when it skips that run (007)
    has neither.
 
+---
+
+### User Story 9 - The base branch's tests run against the new code (Priority: P2)
+
+A branch can rewrite an old assertion to match new, wrong behavior and still
+pass. With `test_changes.run_base_tests`, the Gate also runs the checks with
+the branch's modified and deleted test files as they were at the merge base,
+and the record says what failed. It is information only: the code reviewer
+checks each failing old test against the spec (014).
+
+**Independent Test**: temporary repositories, a fake adapter and a fake checks
+script. Make branches that break an old assertion, delete a test file, only add
+test files or fail the checks, and run the Gate and the merge-time run with the
+setting on, off and malformed, and with a worktree that can't be prepared.
+Check the record, the log, the verdict, the exit status, and that the
+workspace is unchanged and the temporary worktree is gone.
+
+**Acceptance Scenarios**:
+
+1. **Given** all of these, **Then** the Gate makes a second run of the checks:
+   `run_base_tests` is `true`; the run is a round's run, not a merge-time run;
+   the round's checks passed (exit 0, or a flaky pass); and at least one
+   changed path that matches `paths` has a status other than `A`.
+2. **Given** a second run, **Then** the Gate creates a new folder in the system
+   temporary folder and, in it, a detached worktree of the record's `COMMIT` in
+   a folder named for the job id. In that worktree only, it restores every
+   modified and deleted file that matches `paths` from the merge base, each
+   path taken literally, not as a pattern. It runs the main checkout's checks
+   script there, with `FACTORY_CHECKS=full` in every `gate_checks_mode` and a
+   new `FACTORY_FAILED_TESTS` file, once, with no reruns.
+3. **Given** a passing run, a failing run, a failed preparation or an exception
+   passing through, **Then** the temporary worktree, its folder and its git
+   registration are removed, and the job's workspace (files, index, HEAD,
+   branch) is unchanged.
+4. **Given** the second run happened, **Then** `round-<N>/base-tests.log` holds
+   its full output, and `checks.md` ends with this section, after the
+   `## checks.sh` block:
+   - the heading `## Base tests`;
+   - `Restored from the merge base:` and one `- <path>` line per restored
+     file, in diff order;
+   - `Exit <code> after <seconds> seconds.` with one decimal;
+   - `Failed tests:` and one `- <name>` line per test named through
+     `FACTORY_FAILED_TESTS`, or the one line `Failed tests: none named.`;
+   - the last 80 lines of the output in a fenced block, with the fence rule of
+     `## checks.sh`.
+5. **Given** the worktree can't be prepared, or the second run can't be started
+   or saved, **Then** the section is `## Base tests` and one line
+   `Not run: <reason>`, and the round goes on.
+6. **Given** any run, **Then** the second run changes no verdict, reason,
+   printed line, exit code, header line, `## Summary` line, other section or
+   `checks.log`. When scenario 1 doesn't hold, the record has no `## Base
+   tests` section and no `base-tests.log` is written. A merge-time run writes
+   neither.
+
 ## Requirements *(mandatory)*
 
 - **FR-001**: The Gate MUST run the main checkout's project checks script with
@@ -351,10 +408,11 @@ the exit status.
   last, the `- Test changes: ...` counts line when `test_changes` is set,
   US8.5), `## Protected paths`, `## Test changes` (always, US8), `## Reruns`
   when US5.6 applies, and `## checks.sh` with the last 80 lines of the first
-  checks run.
+  checks run, then `## Base tests` when US9.1 applies. The base tests' full
+  output is `round-<N>/base-tests.log` (US9.4).
 - **FR-007**: A merge-time run (007) MUST write the same record as
   `merge-checks.md` (and its log), noting that the branch was synced with the
-  base.
+  base. It makes no base tests' run (US9).
 - **FR-008**: Exit codes: 0 pass, 1 fail, 2 usage or environment error.
 - **FR-009**: The verdict is PASS only when no protected file changed **and**
   the checks exit 0 or every test they named passed on a rerun (US5).
@@ -376,7 +434,12 @@ the exit status.
 - Tests are **not** protected: features must be able to change them. With
   `test_changes` set, the Gate lists test changes (US8), as information only.
   The code reviewer still catches weakened tests (014), including an assertion
-  loosened in place, which the Gate doesn't detect.
+  loosened in place, which the Gate doesn't detect. With `run_base_tests`, an
+  old test can also fail for another reason, such as a changed shared helper or
+  a check that depends on the branch or the path, so a failure is a thing to
+  check, not a verdict (US9).
+- The base tests' run costs a second full checks run, so it is off by default.
+  Its seconds are not gate machine time (008).
 - Naming failing tests is the checks script's promise that every other step
   (lint, build, the rest of the suite) ran and passed: the Gate trusts a
   non-empty list to mean "only these tests failed". More than 20 failing tests
